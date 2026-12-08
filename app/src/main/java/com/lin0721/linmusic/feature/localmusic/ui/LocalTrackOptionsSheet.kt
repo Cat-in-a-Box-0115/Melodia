@@ -12,18 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.rounded.PlaylistRemove
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.feature.localmusic.domain.LocalTrack
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
@@ -47,6 +40,17 @@ import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import kotlinx.coroutines.launch
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.AddToQueue
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.Favorite
+import com.lin0721.linmusic.core.ui.icons.FavoriteFilled
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.PlaylistRemove
+import com.lin0721.linmusic.core.ui.icons.Share
+import com.lin0721.linmusic.core.ui.icons.Info
 
 // 本地曲目操作面板
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,8 +66,11 @@ fun LocalTrackOptionsSheet(
     onDetailClick: () -> Unit,
     onDeleteClick: () -> Unit,
     onAddToPlaylistClick: () -> Unit,
+    isLiked: Boolean = false,
+    onToggleLikeClick: (() -> Unit)? = null,
     onRemoveFromPlaylistClick: (() -> Unit)? = null
 ) {
+    val strings = S.localMusic
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
@@ -113,7 +120,7 @@ fun LocalTrackOptionsSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = track.artist,
+                        text = strings.displayArtist(track.artist),
                         color = MelodiaColors.TextSecondary,
                         fontSize = 13.sp,
                         maxLines = 1,
@@ -128,30 +135,39 @@ fun LocalTrackOptionsSheet(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = MelodiaSpacing.sm)
             )
 
-            SheetOptionRow(icon = Icons.Rounded.PlayArrow, label = "播放") {
+            SheetOptionRow(icon = MelodiaIcons.Play, label = strings.play) {
                 runThenHide(onPlayClick)
             }
-            SheetOptionRow(icon = Icons.AutoMirrored.Rounded.PlaylistPlay, label = "下一首播放") {
+            SheetOptionRow(icon = MelodiaIcons.AddToQueue, label = strings.optionPlayNext) {
                 runThenHide(onPlayNextClick)
             }
-            SheetOptionRow(icon = Icons.AutoMirrored.Rounded.PlaylistAdd, label = "加入本地歌单") {
+            if (onToggleLikeClick != null) {
+                SheetOptionRow(
+                    icon = if (isLiked) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+                    label = if (isLiked) strings.optionUnlike else strings.optionLike,
+                    tint = if (isLiked) MaterialTheme.colorScheme.primary else MelodiaColors.TextPrimary.copy(alpha = 0.7f)
+                ) {
+                    runThenHide(onToggleLikeClick)
+                }
+            }
+            SheetOptionRow(icon = MelodiaIcons.PlaylistAdd, label = strings.optionAddToLocalPlaylist) {
                 runThenHide(onAddToPlaylistClick)
             }
             if (onRemoveFromPlaylistClick != null) {
-                SheetOptionRow(icon = Icons.Rounded.PlaylistRemove, label = "从歌单移除") {
+                SheetOptionRow(icon = MelodiaIcons.PlaylistRemove, label = strings.optionRemoveFromPlaylist) {
                     runThenHide(onRemoveFromPlaylistClick)
                 }
             }
-            SheetOptionRow(icon = Icons.Rounded.Share, label = "分享文件") {
+            SheetOptionRow(icon = MelodiaIcons.Share, label = strings.optionShareFile) {
                 runThenHide(onShareClick)
             }
-            SheetOptionRow(icon = Icons.Rounded.Edit, label = "编辑标签") {
+            SheetOptionRow(icon = MelodiaIcons.Edit, label = strings.optionEditTags) {
                 runThenHide(onEditTagsClick)
             }
-            SheetOptionRow(icon = Icons.Rounded.Info, label = "查看详情") {
+            SheetOptionRow(icon = MelodiaIcons.Info, label = strings.optionViewDetails) {
                 runThenHide(onDetailClick)
             }
-            SheetOptionRow(icon = Icons.Rounded.DeleteOutline, label = "删除", tint = MelodiaColors.Accent) {
+            SheetOptionRow(icon = MelodiaIcons.Delete, label = strings.optionDelete, tint = MelodiaColors.Accent) {
                 runThenHide(onDeleteClick)
             }
         }

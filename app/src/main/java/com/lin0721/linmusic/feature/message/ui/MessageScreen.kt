@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -23,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.ErrorState
 import com.lin0721.linmusic.core.ui.components.FilterChipsRow
@@ -30,17 +29,22 @@ import com.lin0721.linmusic.core.ui.components.SecondaryScreenScaffold
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
-// 消息：通知、@我、评论回复。私信为只读，留待第二期
+// 消息：私信、通知、@我、评论回复
 @Composable
 fun MessageScreen(
     onBack: () -> Unit,
     onUserClick: (Long) -> Unit,
-    viewModel: MessageViewModel = koinViewModel()
+    onConversationClick: (Long) -> Unit,
+    viewModel: MessageViewModel = koinViewModel(),
+    unreadMonitor: PrivateUnreadMonitor = koinInject()
 ) {
     val isLoggedIn by viewModel.isLoggedIn.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val songNames by viewModel.songNames.collectAsStateWithLifecycle()
+    val privateUnreadCount by unreadMonitor.unreadCount.collectAsStateWithLifecycle()
 
     LaunchedEffect(viewModel) {
         viewModel.toastEvent.collect { ToastManager.showToast(it) }
@@ -50,42 +54,67 @@ fun MessageScreen(
         if (isLoggedIn == true) viewModel.ensureLoaded(selectedTab)
     }
 
-    SecondaryScreenScaffold(title = "消息", onBack = onBack) {
+    val m = S.social.message
+    val tabTitles = remember(m) { MessageTab.entries.map { it.localizedTitle(m) } }
+
+    SecondaryScreenScaffold(title = m.title, onBack = onBack) {
         when (isLoggedIn) {
             null -> Unit
 
             false -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 EmptyState(
-                    icon = Icons.Rounded.Notifications,
-                    title = "请先登录",
-                    subtitle = "登录后查看通知、@我与评论回复"
+                    icon = MelodiaIcons.Messages,
+                    title = m.loginRequiredTitle,
+                    subtitle = m.loginRequiredSubtitle
                 )
             }
 
             true -> {
                 FilterChipsRow(
-                    items = MessageTab.entries.map { it.title },
+                    items = tabTitles,
                     selectedIndex = selectedTab.ordinal,
                     onSelected = { viewModel.selectTab(MessageTab.entries[it]) },
+                    badges = if (privateUnreadCount > 0) {
+                        mapOf(MessageTab.PRIVATE.ordinal to privateUnreadCount)
+                    } else {
+                        emptyMap()
+                    },
+                    onBadgeDismiss = { index ->
+                        if (index == MessageTab.PRIVATE.ordinal) {
+                            unreadMonitor.markAllRead()
+                        }
+                    },
                     modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
                 )
 
                 when (selectedTab) {
+                    MessageTab.PRIVATE -> MessageList(
+                        pager = viewModel.privatePager,
+                        emptyTitle = m.emptyPrivateTitle,
+                        itemKey = { it.user.uid }
+                    ) { item ->
+                        PrivateConversationRow(
+                            item = item,
+                            onClick = { onConversationClick(item.user.uid) },
+                            onDismissUnread = { unreadMonitor.markConversationRead(item) }
+                        )
+                    }
+
                     MessageTab.NOTICE -> MessageList(
                         pager = viewModel.noticePager,
-                        emptyTitle = "还没有通知",
+                        emptyTitle = m.emptyNoticeTitle,
                         itemKey = { it.id }
                     ) { item -> NoticeRow(item, songNames, onUserClick) }
 
                     MessageTab.FORWARD -> MessageList(
                         pager = viewModel.forwardPager,
-                        emptyTitle = "还没有人@你",
+                        emptyTitle = m.emptyForwardTitle,
                         itemKey = { it.key }
                     ) { item -> ForwardMessageRow(item, onUserClick) }
 
                     MessageTab.COMMENT -> MessageList(
                         pager = viewModel.commentPager,
-                        emptyTitle = "还没有收到评论回复",
+                        emptyTitle = m.emptyCommentTitle,
                         itemKey = { it.commentId }
                     ) { item -> CommentMessageRow(item, onUserClick) }
                 }
@@ -124,7 +153,7 @@ private fun <T> MessageList(
         is MessageListState.Success -> {
             if (current.items.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyState(icon = Icons.Rounded.Notifications, title = emptyTitle)
+                    EmptyState(icon = MelodiaIcons.Messages, title = emptyTitle)
                 }
             } else {
                 val listState = rememberLazyListState()

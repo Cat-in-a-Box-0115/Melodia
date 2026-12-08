@@ -10,14 +10,10 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.rounded.*
-import androidx.compose.material.icons.outlined.Timer
-import androidx.compose.material.icons.rounded.AllInclusive
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -37,14 +33,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
+import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlayMode
+import com.lin0721.linmusic.core.player.PlaySource
+import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.playSourceText
+import com.lin0721.linmusic.core.player.resolveQueueSourceDestination
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.songquality.qualitySongId
 import com.lin0721.linmusic.core.player.formatSleepTimerRemaining
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
+import com.lin0721.linmusic.feature.podcast.domain.PodcastProgressEntry
+import com.lin0721.linmusic.feature.podcast.domain.formatQueuePodcastMeta
 import com.lin0721.linmusic.core.ui.components.DraggableSongRow
 import com.lin0721.linmusic.core.ui.components.SongRowData
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
@@ -54,9 +61,21 @@ import com.lin0721.linmusic.core.ui.components.SwipeDeleteBackground
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
+import com.lin0721.linmusic.core.ui.icons.Repeat
+import com.lin0721.linmusic.core.ui.icons.RepeatOne
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.Sort
+import com.lin0721.linmusic.core.ui.icons.Timer
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Infinity
+import com.lin0721.linmusic.core.ui.icons.Sparkle
 
 // 有效屏幕高度低于该值（dp）视为低高度屏幕
 private const val SHORT_SCREEN_HEIGHT_DP = 480
@@ -69,34 +88,34 @@ fun PlayQueueSheet(
     currentIndex: Int,
     playMode: PlayMode,
     playContext: String?,
+    playSource: PlaySource? = null,
+    onSourceClick: (() -> Unit)? = null,
     isPlaying: Boolean,
     sleepTimerRemaining: Long,
+    podcastProgress: Map<Long, PodcastProgressEntry> = emptyMap(),
+    currentPositionFlow: StateFlow<Long>? = null,
+    currentDurationMs: Long = 0L,
     onPlayAtIndex: (Int) -> Unit,
-    onRemoveAtIndex: (Int) -> Unit,
+    // 按 songId 删，连划时下标会过期；返回 false 则回弹
+    onRemoveSong: (Long) -> Boolean,
     onMoveItem: (from: Int, to: Int) -> Unit,
+    onReverseQueue: (() -> Unit)? = null,
     onToggleShuffle: () -> Unit,
     onClearQueue: () -> Unit,
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
+    personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    onDisablePersonalFm: () -> Unit = {},
+    onPersonalFmModeClick: () -> Unit = {},
     onShowTimerClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val motion = LocalUiMotion.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val isRoaming = playContext == "similar_roaming"
-
-    LaunchedEffect(currentIndex) {
-        if (isRoaming) {
-            listState.scrollToItem(0)
-        } else if (currentIndex in queue.indices) {
-            // 已播放占用的项数 = 1 (已播放头部) + currentIndex (已播放的歌曲数量)
-            val scrollIndex = if (currentIndex > 0) currentIndex + 1 else 0
-            listState.scrollToItem(scrollIndex)
-        }
-    }
-
+    val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
+    val isPodcastContext = playContext == PlaybackController.CONTEXT_PODCAST
     // 拖拽状态
     var draggedIndex by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -106,6 +125,31 @@ fun PlayQueueSheet(
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
     var showClearConfirmDialog by remember { mutableStateOf(false) }
+
+    var listRevision by remember { mutableIntStateOf(0) }
+    val isShuffle = playMode == PlayMode.SHUFFLE
+    var lastIsShuffle by remember { mutableStateOf(isShuffle) }
+    var lastPlayContext by remember { mutableStateOf(playContext) }
+    // 切换随机、反转队列或切换播放上下文时重建 LazyListState，配合 key(listRevision) 清理旧 animateItem 退场残留层
+    if (isShuffle != lastIsShuffle || playContext != lastPlayContext) {
+        lastIsShuffle = isShuffle
+        lastPlayContext = playContext
+        draggedIndex = -1
+        settlingIndex = -1
+        dragOffset = 0f
+        listRevision++
+    }
+    val listState = remember(listRevision) { LazyListState() }
+
+    LaunchedEffect(currentIndex, isPersonalFm, listRevision) {
+        if (isRoaming || isPersonalFm) {
+            listState.scrollToItem(0)
+        } else if (currentIndex in queue.indices) {
+            // 已播放占用的项数 = 1 (已播放头部) + currentIndex (已播放的歌曲数量)
+            val scrollIndex = if (currentIndex > 0) currentIndex + 1 else 0
+            listState.scrollToItem(scrollIndex)
+        }
+    }
 
     // 只有"接下来播放"段可拖，越界判定全部以这段的首尾为准
     val upcomingStart = currentIndex + 1
@@ -120,7 +164,7 @@ fun PlayQueueSheet(
     }
 
     // 边缘检测和 composed range 都取自 layoutInfo，必须先换算
-    val playedBlockCount = if (!isRoaming && currentIndex > 0) 1 + currentIndex else 0
+    val playedBlockCount = if (!isRoaming && !isPersonalFm && currentIndex > 0) 1 + currentIndex else 0
     val currentBlockCount = if (currentIndex in queue.indices) 2 else 0
     val upcomingFirstLazyIndex = playedBlockCount + currentBlockCount + 1
     fun lazyIndexOf(queueIndex: Int): Int = upcomingFirstLazyIndex + (queueIndex - upcomingStart)
@@ -234,29 +278,32 @@ fun PlayQueueSheet(
         }
     }
 
+    val queueStrings = S.player.queue
+    val coreStrings = S.player.core
+    val commonStrings = S.common
     if (showClearConfirmDialog) {
         AlertDialog(
             onDismissRequest = { showClearConfirmDialog = false },
-            title = { Text("清空播放队列", color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("确定要清空播放队列吗？", color = MelodiaColors.TextSecondary, fontSize = 14.sp) },
+            title = { Text(queueStrings.clearQueueDialogTitle, color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            text = { Text(queueStrings.clearQueueDialogMessage, color = MelodiaColors.TextSecondary, fontSize = 14.sp) },
             confirmButton = {
                 MelodiaTextButton(
                     onClick = {
                         onClearQueue()
                         showClearConfirmDialog = false
                     },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MelodiaColors.Accent)
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text("是的", fontWeight = FontWeight.Bold)
+                    Text(queueStrings.clearQueueConfirmYes, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 MelodiaTextButton(onClick = { showClearConfirmDialog = false }) {
-                    Text("取消", color = MelodiaColors.TextPrimary)
+                    Text(commonStrings.cancel, color = MaterialTheme.colorScheme.onSurface)
                 }
             },
-            containerColor = MelodiaColors.Surface,
-            shape = RoundedCornerShape(10.dp)
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium
         )
     }
 
@@ -278,20 +325,63 @@ fun PlayQueueSheet(
                 .fillMaxWidth()
                 .fillMaxHeight(if (fillsHeight) 1f else 0.7f)
         ) {
+            val displayQueueSize = if (isPersonalFm) {
+                if (currentIndex in queue.indices) 1 else 0
+            } else {
+                queue.size
+            }
+            val isIntelligence = playContext == "intelligence"
             QueueHeader(
-                queueSize = queue.size,
+                queueSize = displayQueueSize,
+                showReverseButton = !isPersonalFm && !isRoaming && !isIntelligence && displayQueueSize > 1 && onReverseQueue != null,
+                showClearButton = !isPersonalFm && displayQueueSize > 1,
                 compact = isShortScreen,
+                onReverseClick = {
+                    draggedIndex = -1
+                    settlingIndex = -1
+                    dragOffset = 0f
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onReverseQueue?.invoke()
+                    listRevision++
+                },
                 onClearClick = { showClearConfirmDialog = true },
                 onDismiss = onDismiss
             )
 
+            val currentItem = queue.getOrNull(currentIndex)
+            val sourceDestination = remember(playSource, playContext, currentItem, coreStrings) {
+                resolveQueueSourceDestination(playSource, playContext, currentItem)
+            }
+            val sourceLabel = sourceDestination?.label
+                ?: playContext?.takeIf { it != PlaybackController.CONTEXT_PODCAST }
+
             PlayModeInfoRow(
                 playMode = playMode,
                 playContext = playContext,
+                sourceLabel = sourceLabel,
+                onSourceClick = if (onSourceClick != null && sourceDestination != null) {
+                    {
+                        scope.launch {
+                            sheetState.hide()
+                            onDismiss()
+                            onSourceClick()
+                        }
+                    }
+                } else {
+                    null
+                },
+                personalFmMode = personalFmMode,
                 compact = isShortScreen,
                 onToggleShuffle = onToggleShuffle,
                 onDisableRoaming = onDisableRoaming,
-                onDisableIntelligence = onDisableIntelligence
+                onDisableIntelligence = onDisableIntelligence,
+                onPersonalFmModeClick = {
+                    scope.launch {
+                        sheetState.hide()
+                        onDismiss()
+                        onPersonalFmModeClick()
+                    }
+                }
             )
 
             HorizontalDivider(
@@ -299,19 +389,20 @@ fun PlayQueueSheet(
                 modifier = Modifier.padding(horizontal = MelodiaSpacing.md)
             )
 
-            LazyColumn(
-                state = listState,
-                // 拖拽时滚动完全交给自动滚屏协程接管
-                userScrollEnabled = !isDraggingActive,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(bottom = 8.dp)
-            ) {
-                // 1. "已播放" (仅在非漫游模式下显示)
-                if (!isRoaming && currentIndex > 0) {
+            key(listRevision) {
+                LazyColumn(
+                    state = listState,
+                    // 拖拽时滚动完全交给自动滚屏协程接管
+                    userScrollEnabled = !isDraggingActive,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(bottom = 8.dp)
+                ) {
+                // 1. "已播放" (仅在非漫游且非私人FM模式下显示)
+                if (!isRoaming && !isPersonalFm && currentIndex > 0) {
                     item(key = "header_played") {
-                        SectionLabel("已播放")
+                        SectionLabel(queueStrings.sectionPlayed)
                     }
                     itemsIndexed(
                         items = queue.subList(0, currentIndex),
@@ -320,22 +411,21 @@ fun PlayQueueSheet(
                         val dismissState = rememberSwipeToDismissBoxState(
                             confirmValueChange = { value ->
                                 if (value == SwipeToDismissBoxValue.EndToStart) {
-                                    onRemoveAtIndex(idx)
-                                    true
+                                    onRemoveSong(item.songId)
                                 } else false
                             }
                         )
                         SwipeToDismissBox(
                             state = dismissState,
-                            backgroundContent = { SwipeDeleteBackground() },
+                            backgroundContent = { SwipeDeleteBackground(dismissState) },
                             enableDismissFromStartToEnd = false
                         ) {
                             DraggableSongRow(
-                                data = SongRowData(
-                                    id = item.songId,
-                                    title = item.title,
-                                    artist = item.artist,
-                                    coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
+                                data = rememberQueueSongRowData(
+                                    item = item,
+                                    isCurrent = false,
+                                    isPodcastContext = isPodcastContext,
+                                    podcastProgress = podcastProgress
                                 ),
                                 isCurrent = false,
                                 isPlaying = false,
@@ -354,20 +444,28 @@ fun PlayQueueSheet(
                 // 2. "正在播放"
                 if (currentIndex in queue.indices) {
                     item(key = "header_current") {
-                        SectionLabel("正在播放")
+                        SectionLabel(queueStrings.sectionNowPlaying)
                     }
                     item(key = "current_${queue[currentIndex].songId}") {
-                        if (isRoaming) {
-                            // 漫游模式下禁用侧滑删除
+                        val currentItem = queue[currentIndex]
+                        val isCurrentPodcast = isPodcastContext || currentItem.radioId > 0L
+                        val livePositionMs = if (isCurrentPodcast && currentPositionFlow != null) {
+                            currentPositionFlow.collectAsStateWithLifecycle().value
+                        } else {
+                            0L
+                        }
+                        val currentRowData = rememberQueueSongRowData(
+                            item = currentItem,
+                            isCurrent = true,
+                            isPodcastContext = isPodcastContext,
+                            podcastProgress = podcastProgress,
+                            currentPositionMs = livePositionMs,
+                            currentDurationMs = currentDurationMs
+                        )
+                        if (isRoaming || isPersonalFm) {
+                            // 漫游及私人FM模式下禁用侧滑删除
                             DraggableSongRow(
-                                data = SongRowData(
-                                    id = queue[currentIndex].songId,
-                                    title = queue[currentIndex].title,
-                                    artist = queue[currentIndex].artist,
-                                    coverUrl = rememberQueueItemCoverUrl(
-                                        queue[currentIndex].coverUrl, queue[currentIndex].songId, queue[currentIndex].localUri
-                                    )
-                                ),
+                                data = currentRowData,
                                 isCurrent = true,
                                 isPlaying = isPlaying,
                                 isPlayed = false,
@@ -382,25 +480,17 @@ fun PlayQueueSheet(
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = { value ->
                                     if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        onRemoveAtIndex(currentIndex)
-                                        true
+                                        onRemoveSong(currentItem.songId)
                                     } else false
                                 }
                             )
                             SwipeToDismissBox(
                                 state = dismissState,
-                                backgroundContent = { SwipeDeleteBackground() },
+                                backgroundContent = { SwipeDeleteBackground(dismissState) },
                                 enableDismissFromStartToEnd = false
                             ) {
                                 DraggableSongRow(
-                                    data = SongRowData(
-                                        id = queue[currentIndex].songId,
-                                        title = queue[currentIndex].title,
-                                        artist = queue[currentIndex].artist,
-                                        coverUrl = rememberQueueItemCoverUrl(
-                                            queue[currentIndex].coverUrl, queue[currentIndex].songId, queue[currentIndex].localUri
-                                        )
-                                    ),
+                                    data = currentRowData,
                                     isCurrent = true,
                                     isPlaying = isPlaying,
                                     isPlayed = false,
@@ -416,13 +506,16 @@ fun PlayQueueSheet(
                     }
                 }
 
-                // 3. "接下来播放" (仅在非漫游模式下显示)
-                if (!isRoaming) {
+                // 3. "接下来播放" (仅在非漫游且非私人FM模式下显示)
+                if (!isRoaming && !isPersonalFm) {
                     if (upcomingStart < queue.size) {
                         item(key = "header_upcoming") {
                             SectionLabel(
-                                if (playMode == PlayMode.SHUFFLE) "× 随机播放来源：${playContext ?: ""}"
-                                else "接下来播放"
+                                if (playMode == PlayMode.SHUFFLE) {
+                                    queueStrings.shuffleSourceHeader(playSourceText(playContext, "").second)
+                                } else {
+                                    queueStrings.sectionUpNext
+                                }
                             )
                         }
                         itemsIndexed(
@@ -435,8 +528,7 @@ fun PlayQueueSheet(
                             val dismissState = rememberSwipeToDismissBoxState(
                                 confirmValueChange = { value ->
                                     if (value == SwipeToDismissBoxValue.EndToStart) {
-                                        onRemoveAtIndex(actualIndex)
-                                        true
+                                        onRemoveSong(item.songId)
                                     } else false
                                 }
                             )
@@ -446,17 +538,17 @@ fun PlayQueueSheet(
                             ) {
                                 SwipeToDismissBox(
                                     state = dismissState,
-                                    backgroundContent = { SwipeDeleteBackground() },
+                                    backgroundContent = { SwipeDeleteBackground(dismissState) },
                                     enableDismissFromStartToEnd = false,
                                     // 拖拽期间关掉侧滑
                                     enableDismissFromEndToStart = !isDraggingActive
                                 ) {
                                     DraggableSongRow(
-                                        data = SongRowData(
-                                            id = item.songId,
-                                            title = item.title,
-                                            artist = item.artist,
-                                            coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri)
+                                        data = rememberQueueSongRowData(
+                                            item = item,
+                                            isCurrent = false,
+                                            isPodcastContext = isPodcastContext,
+                                            podcastProgress = podcastProgress
                                         ),
                                         isCurrent = false,
                                         isPlaying = false,
@@ -511,6 +603,7 @@ fun PlayQueueSheet(
                     }
                 }
             }
+            }
 
             BottomActionRow(
                 playMode = playMode,
@@ -519,6 +612,7 @@ fun PlayQueueSheet(
                 onToggleShuffle = onToggleShuffle,
                 onDisableRoaming = onDisableRoaming,
                 onDisableIntelligence = onDisableIntelligence,
+                onDisablePersonalFm = onDisablePersonalFm,
                 onShowTimerClick = {
                     scope.launch {
                         sheetState.hide()
@@ -534,10 +628,14 @@ fun PlayQueueSheet(
 @Composable
 private fun QueueHeader(
     queueSize: Int,
+    showReverseButton: Boolean = false,
+    showClearButton: Boolean = queueSize > 1,
     compact: Boolean,
+    onReverseClick: () -> Unit = {},
     onClearClick: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val queueStrings = S.player.queue
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -545,20 +643,34 @@ private fun QueueHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "队列",
+            queueStrings.queueTitle,
             color = MelodiaColors.TextPrimary,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
             modifier = Modifier.weight(1f)
         )
-        if (queueSize > 1) {
+        if (showReverseButton) {
+            MelodiaIconButton(
+                onClick = onReverseClick,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = MelodiaIcons.Sort,
+                    contentDescription = queueStrings.reverseOrderDesc,
+                    tint = MelodiaColors.TextSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        if (showClearButton) {
             MelodiaIconButton(
                 onClick = onClearClick,
                 modifier = Modifier.size(32.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.DeleteOutline,
-                    contentDescription = "清空队列",
+                    imageVector = MelodiaIcons.Delete,
+                    contentDescription = queueStrings.clearQueueDesc,
                     tint = MelodiaColors.TextSecondary,
                     modifier = Modifier.size(20.dp)
                 )
@@ -566,13 +678,13 @@ private fun QueueHeader(
             Spacer(modifier = Modifier.width(8.dp))
         }
         Text(
-            "共 $queueSize 首",
+            queueStrings.queueTotalCount(queueSize),
             color = MelodiaColors.TextSecondary,
             fontSize = 13.sp,
             modifier = Modifier.padding(end = MelodiaSpacing.sm)
         )
         MelodiaIconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-            Icon(Icons.Rounded.Close, contentDescription = null, tint = MelodiaColors.TextSecondary, modifier = Modifier.size(20.dp))
+            Icon(MelodiaIcons.Close, contentDescription = null, tint = MelodiaColors.TextSecondary, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -581,10 +693,14 @@ private fun QueueHeader(
 private fun PlayModeInfoRow(
     playMode: PlayMode,
     playContext: String?,
+    sourceLabel: String? = playContext,
+    onSourceClick: (() -> Unit)? = null,
+    personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     compact: Boolean,
     onToggleShuffle: () -> Unit,
     onDisableRoaming: () -> Unit,
-    onDisableIntelligence: () -> Unit
+    onDisableIntelligence: () -> Unit,
+    onPersonalFmModeClick: () -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -592,14 +708,18 @@ private fun PlayModeInfoRow(
             .padding(horizontal = 20.dp, vertical = if (compact) 2.dp else MelodiaSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val queueStrings = S.player.queue
+        val coreStrings = S.player.core
         val isRoaming = playContext == "similar_roaming"
         val isIntelligence = playContext == "intelligence"
+        val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
         val (icon, label) = when {
-            isRoaming -> Icons.Rounded.AllInclusive to "相似歌曲漫游"
-            isIntelligence -> Icons.Rounded.AutoAwesome to "心动模式"
-            playMode == PlayMode.LIST_LOOP -> Icons.Default.Repeat to "列表循环"
-            playMode == PlayMode.SINGLE_LOOP -> Icons.Default.RepeatOne to "单曲循环"
-            else -> Icons.Default.Shuffle to "随机播放"
+            isPersonalFm -> MelodiaIcons.Radio to queueStrings.queueModePersonalFm(queueStrings.fmModeName(personalFmMode))
+            isRoaming -> MelodiaIcons.Infinity to queueStrings.queueModeRoaming
+            isIntelligence -> MelodiaIcons.Sparkle to queueStrings.queueModeHeart
+            playMode == PlayMode.LIST_LOOP -> MelodiaIcons.Repeat to coreStrings.playModeListLoop
+            playMode == PlayMode.SINGLE_LOOP -> MelodiaIcons.RepeatOne to coreStrings.playModeSingleLoop
+            else -> MelodiaIcons.Shuffle to coreStrings.playModeShuffle
         }
         Row(
             modifier = Modifier
@@ -607,6 +727,7 @@ private fun PlayModeInfoRow(
                 .background(MelodiaColors.Surface)
                 .clickable {
                     when {
+                        isPersonalFm -> onPersonalFmModeClick()
                         isRoaming -> onDisableRoaming()
                         isIntelligence -> onDisableIntelligence()
                         else -> onToggleShuffle()
@@ -619,16 +740,39 @@ private fun PlayModeInfoRow(
             Spacer(Modifier.width(6.dp))
             Text(label, color = MelodiaColors.TextPrimary, fontSize = 12.sp)
         }
-        if (!playContext.isNullOrBlank() && !isRoaming && !isIntelligence) {
+        if (!sourceLabel.isNullOrBlank() && !isRoaming && !isIntelligence && !isPersonalFm) {
             Spacer(Modifier.width(12.dp))
-            Text(
-                "来自：$playContext",
-                color = MelodiaColors.TextSecondary,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
+            val sourceModifier = if (onSourceClick != null) {
+                Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onSourceClick)
+                    .padding(horizontal = 6.dp, vertical = 4.dp)
+            } else {
+                Modifier.weight(1f)
+            }
+            Row(
+                modifier = sourceModifier,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    queueStrings.fromSourceLabel(sourceLabel),
+                    color = if (onSourceClick != null) MelodiaColors.TextPrimary else MelodiaColors.TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (onSourceClick != null) {
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        MelodiaIcons.ChevronRight,
+                        contentDescription = queueStrings.jumpToSourceDesc,
+                        tint = MelodiaColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -639,7 +783,11 @@ private fun SectionLabel(text: String) {
         text = text,
         color = MelodiaColors.TextSecondary,
         fontSize = 12.sp,
-        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .zIndex(0.5f)
+            .background(MelodiaColors.Background)
+            .padding(horizontal = 20.dp, vertical = 10.dp)
     )
 }
 
@@ -651,6 +799,7 @@ private fun BottomActionRow(
     onToggleShuffle: () -> Unit,
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
+    onDisablePersonalFm: () -> Unit = {},
     onShowTimerClick: () -> Unit
 ) {
     Row(
@@ -661,11 +810,13 @@ private fun BottomActionRow(
     ) {
         val isRoaming = playContext == "similar_roaming"
         val isIntelligence = playContext == "intelligence"
-        val shuffleActive = isRoaming || isIntelligence || playMode == PlayMode.SHUFFLE
+        val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
+        val shuffleActive = isRoaming || isIntelligence || isPersonalFm || playMode == PlayMode.SHUFFLE
         val shuffleContent = if (shuffleActive) MelodiaColors.OnAccent else MelodiaColors.TextPrimary
         MelodiaButton(
             onClick = {
                 when {
+                    isPersonalFm -> onDisablePersonalFm()
                     isRoaming -> onDisableRoaming()
                     isIntelligence -> onDisableIntelligence()
                     else -> onToggleShuffle()
@@ -681,20 +832,24 @@ private fun BottomActionRow(
         ) {
             Icon(
                 imageVector = when {
-                    isRoaming -> Icons.Rounded.AllInclusive
-                    isIntelligence -> Icons.Rounded.AutoAwesome
-                    else -> Icons.Default.Shuffle
+                    isPersonalFm -> MelodiaIcons.Radio
+                    isRoaming -> MelodiaIcons.Infinity
+                    isIntelligence -> MelodiaIcons.Sparkle
+                    else -> MelodiaIcons.Shuffle
                 },
                 contentDescription = null,
                 tint = shuffleContent,
                 modifier = Modifier.size(18.dp)
             )
             Spacer(Modifier.width(8.dp))
+            val queueStrings = S.player.queue
+            val coreStrings = S.player.core
             Text(
                 when {
-                    isRoaming -> "关闭漫游"
-                    isIntelligence -> "关闭心动模式"
-                    else -> "随机播放"
+                    isPersonalFm -> queueStrings.exitPersonalFm
+                    isRoaming -> queueStrings.exitRoaming
+                    isIntelligence -> queueStrings.exitHeartMode
+                    else -> coreStrings.playModeShuffle
                 },
                 color = shuffleContent,
                 fontSize = 13.sp
@@ -703,7 +858,7 @@ private fun BottomActionRow(
         val timerText = if (sleepTimerRemaining > 0L) {
             formatSleepTimerRemaining(sleepTimerRemaining)
         } else {
-            "定时器"
+            S.player.queue.timerShortcut
         }
         MelodiaButton(
             onClick = onShowTimerClick,
@@ -713,9 +868,41 @@ private fun BottomActionRow(
                 .weight(1f)
                 .height(44.dp)
         ) {
-            Icon(Icons.Outlined.Timer, contentDescription = null, tint = MelodiaColors.TextPrimary, modifier = Modifier.size(18.dp))
+            Icon(MelodiaIcons.Timer, contentDescription = null, tint = MelodiaColors.TextPrimary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(timerText, color = MelodiaColors.TextPrimary, fontSize = 13.sp)
         }
     }
 }
+
+@Composable
+private fun rememberQueueSongRowData(
+    item: QueueItem,
+    isCurrent: Boolean,
+    isPodcastContext: Boolean,
+    podcastProgress: Map<Long, PodcastProgressEntry>,
+    currentPositionMs: Long = 0L,
+    currentDurationMs: Long = 0L
+): SongRowData {
+    val isPodcastItem = isPodcastContext || item.radioId > 0L
+    val podcastMetaText = if (isPodcastItem) {
+        formatQueuePodcastMeta(
+            itemDurationMs = item.durationMs,
+            progress = podcastProgress[item.songId],
+            livePositionMs = if (isCurrent) currentPositionMs else null,
+            liveDurationMs = if (isCurrent) currentDurationMs else null
+        ).displayText
+    } else {
+        null
+    }
+    return SongRowData(
+        id = item.songId,
+        title = item.title,
+        artist = item.artist,
+        coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri),
+        platform = item.effectivePlatform.takeIf { it != MusicPlatform.NETEASE },
+        qualitySongId = if (isPodcastItem) null else item.qualitySongId(),
+        subtitleSuffix = podcastMetaText
+    )
+}
+

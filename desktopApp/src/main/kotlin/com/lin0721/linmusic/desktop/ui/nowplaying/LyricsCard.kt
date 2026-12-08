@@ -60,7 +60,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 import com.lin0721.linmusic.desktop.ui.components.DesktopTooltip
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.icons.LyricCardIcons
@@ -90,12 +92,24 @@ fun LyricsCard(
     onOpenFullscreen: () -> Unit,
     onOpenLyricsView: () -> Unit,
     modifier: Modifier = Modifier,
+    showTranslation: Boolean = true,
     sourceLabel: String? = null
 ) {
     // 与全屏歌词同配方；配色在切换到沉浸主题之前按外层主题深浅算好
     val immersive = rememberImmersiveColors(base)
     ImmersiveTheme {
-        LyricsCardContent(lines, currentIndex, immersive, isPlaying, onSeek, onOpenFullscreen, onOpenLyricsView, modifier, sourceLabel)
+        LyricsCardContent(
+            lines = lines,
+            currentIndex = currentIndex,
+            immersive = immersive,
+            isPlaying = isPlaying,
+            onSeek = onSeek,
+            onOpenFullscreen = onOpenFullscreen,
+            onOpenLyricsView = onOpenLyricsView,
+            modifier = modifier,
+            showTranslation = showTranslation,
+            sourceLabel = sourceLabel
+        )
     }
 }
 
@@ -109,6 +123,7 @@ private fun LyricsCardContent(
     onOpenFullscreen: () -> Unit,
     onOpenLyricsView: () -> Unit,
     modifier: Modifier,
+    showTranslation: Boolean,
     sourceLabel: String?
 ) {
     // 漂移进度只在播放时推进，暂停即停在原处；仅在绘制阶段读取，不触发重组
@@ -136,13 +151,13 @@ private fun LyricsCardContent(
 
     val targetHeight = lyricViewportHeight(
         expanded = expanded,
-        currentHasTranslation = lines.getOrNull(currentIndex)?.translation != null,
+        currentHasTranslation = showTranslation && lines.getOrNull(currentIndex)?.translation != null,
         extraWrapLines = currentWrapLines - 1
     )
     val viewportHeight by animateDpAsState(targetHeight, tween(VIEWPORT_ANIM_MS, easing = FastOutSlowInEasing), label = "lyricViewport")
 
     InfoCard(
-        title = if (expanded) "歌词" else "歌词预览",
+        title = if (expanded) S.search.typeLyric else S.player.lyrics.lyricsPreviewTitle,
         modifier = modifier.hoverable(hoverSource),
         backdrop = {
             Box(
@@ -162,8 +177,8 @@ private fun LyricsCardContent(
         },
         headerTrailing = if (expanded) {
             {
-                HeaderIconButton(LyricCardIcons.Fullscreen, "全屏", hovered, onOpenFullscreen)
-                HeaderIconButton(LyricCardIcons.ExpandLyrics, "全屏歌词", hovered, onOpenLyricsView)
+                HeaderIconButton(LyricCardIcons.Fullscreen, S.desktop.lyricsViewFullscreenDesc, hovered, onOpenFullscreen)
+                HeaderIconButton(LyricCardIcons.ExpandLyrics, S.player.core.fullscreenLyricsDesc, hovered, onOpenLyricsView)
             }
         } else {
             null
@@ -179,6 +194,7 @@ private fun LyricsCardContent(
                 inactiveColor = inactiveColor,
                 contentColor = contentColor,
                 expanded = expanded,
+                showTranslation = showTranslation,
                 viewportHeight = viewportHeight,
                 onSeek = onSeek,
                 onCurrentLineLayout = { currentWrapLines = it }
@@ -192,7 +208,7 @@ private fun LyricsCardContent(
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     modifier = Modifier.height(32.dp)
                 ) {
-                    Text(if (expanded) "收起" else "显示更多", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(if (expanded) S.common.collapse else S.desktop.showMoreLyricsAction, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -255,6 +271,7 @@ private fun LyricList(
     inactiveColor: Color,
     contentColor: Color,
     expanded: Boolean,
+    showTranslation: Boolean,
     viewportHeight: Dp,
     onSeek: (Long) -> Unit,
     onCurrentLineLayout: (Int) -> Unit
@@ -282,6 +299,7 @@ private fun LyricList(
                 line = line,
                 isCurrent = index == currentIndex,
                 look = lyricLineLook(index, currentIndex),
+                showTranslation = showTranslation,
                 inactiveColor = inactiveColor,
                 contentColor = contentColor,
                 onClick = { onSeek(line.timeMs) },
@@ -297,6 +315,7 @@ private fun LyricRow(
     line: LyricLine,
     isCurrent: Boolean,
     look: LyricLineLook,
+    showTranslation: Boolean,
     inactiveColor: Color,
     contentColor: Color,
     onClick: () -> Unit,
@@ -327,24 +346,29 @@ private fun LyricRow(
             .pointerHoverIcon(PointerIcon.Hand)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
     ) {
+        val lyricFont = LocalMelodiaFonts.current.lyrics
         Text(
             line.text,
             fontSize = mainSize,
             lineHeight = (mainSize.value * 1.35f).sp,
             color = textColor,
             fontWeight = FontWeight.ExtraBold,
+            fontFamily = lyricFont,
             textDecoration = if (hovered) TextDecoration.Underline else TextDecoration.None,
             onTextLayout = { if (isCurrent) onCurrentLineLayout(it.lineCount) },
             modifier = Modifier.fillMaxWidth()
         )
-        line.translation?.let { translation ->
-            Text(
-                translation,
-                fontSize = translationSize,
-                lineHeight = (translationSize.value * 1.35f).sp,
-                color = textColor.copy(alpha = translationAlpha),
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
-            )
+        if (showTranslation) {
+            line.translation?.let { translation ->
+                Text(
+                    translation,
+                    fontSize = translationSize,
+                    lineHeight = (translationSize.value * 1.35f).sp,
+                    fontFamily = lyricFont,
+                    color = textColor.copy(alpha = translationAlpha),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
+            }
         }
     }
 }

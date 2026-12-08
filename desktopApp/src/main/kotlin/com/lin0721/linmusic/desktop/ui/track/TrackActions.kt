@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectItem
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectState
@@ -18,14 +20,17 @@ import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 @Immutable
 class TrackActions(
     val likedSongIds: Set<Long>,
+    val onQuickLike: (Track) -> Unit,
     val onToggleLike: (Track) -> Unit,
     val onPlayNext: (Track) -> Unit,
-    // 收藏到歌单的二级菜单：展开时准备列表，点选即提交，新建走对话框
+    // 收藏到歌单的二级菜单及 ✓ 按钮弹窗
     val collectState: PlaylistCollectState,
     val onPrepareCollect: (Track) -> Unit,
     val onToggleCollect: (Track, PlaylistCollectItem) -> Unit,
+    val onSaveCollect: (Track, List<PlaylistCollectItem>) -> Unit,
+    val onCreateAndAdd: (Track, String) -> Unit,
     val onCreateCollect: (Track) -> Unit,
-    val onDownload: (Track) -> Unit,
+    val onDownloadAt: (Track, String) -> Unit,
     // 仅自建歌单传入，菜单才出现“从歌单中删除”
     val onRemove: ((Track) -> Unit)? = null,
     // 仅每日推荐传入，菜单才出现“减少推荐”
@@ -38,11 +43,13 @@ class TrackActions(
 fun rememberTrackActions(
     likedSongIds: Set<Long>,
     collectState: PlaylistCollectState,
+    onQuickLike: (songId: Long) -> Unit,
     onToggleLike: (songId: Long, like: Boolean) -> Unit,
     onPlayNext: (Track) -> Unit,
     onPrepareCollect: (songId: Long) -> Unit,
     onSaveCollect: (songId: Long, items: List<PlaylistCollectItem>) -> Unit,
     onCreateAndAdd: (name: String, songId: Long) -> Unit,
+    onDownloadAt: ((Track, String) -> Unit)? = null,
     onRemove: ((Track) -> Unit)? = null,
     onReduceRecommend: ((Track) -> Unit)? = null,
     extraMenuItems: (@Composable MenuScope.(Track, dismiss: () -> Unit) -> Unit)? = null
@@ -63,17 +70,20 @@ fun rememberTrackActions(
     }
 
     val requireLogin: (() -> Unit) -> Unit = { action ->
-        if (navigator.isLoggedIn) action() else navigator.showMessage("请先登录账号")
+        if (navigator.hasCloudAccount) action() else navigator.showMessage(AppI18n.current.playlist.toastLoginRequired)
     }
     return TrackActions(
         likedSongIds = likedSongIds,
+        onQuickLike = { track -> requireLogin { onQuickLike(track.id) } },
         onToggleLike = { track -> requireLogin { onToggleLike(track.id, track.id !in likedSongIds) } },
         onPlayNext = onPlayNext,
         collectState = collectState,
         onPrepareCollect = { track -> onPrepareCollect(track.id) },
         onToggleCollect = { track, item -> onSaveCollect(track.id, listOf(item)) },
+        onSaveCollect = { track, items -> onSaveCollect(track.id, items) },
+        onCreateAndAdd = { track, name -> onCreateAndAdd(name, track.id) },
         onCreateCollect = { track -> requireLogin { creatingFor = track } },
-        onDownload = navigator.downloadTrack,
+        onDownloadAt = onDownloadAt ?: navigator.downloadTrackAt,
         onRemove = onRemove,
         onReduceRecommend = onReduceRecommend,
         extraMenuItems = extraMenuItems

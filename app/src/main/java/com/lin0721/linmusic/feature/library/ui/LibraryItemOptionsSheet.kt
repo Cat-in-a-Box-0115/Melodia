@@ -6,14 +6,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,12 +18,22 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
+import com.lin0721.linmusic.core.ui.components.toSizedCoverUrl
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.FavoriteFilled
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Download
+import com.lin0721.linmusic.core.ui.icons.PushPin
+import com.lin0721.linmusic.core.ui.icons.Share
+import com.lin0721.linmusic.core.ui.icons.Sort
 
 // 菜单单项数据模型
 private data class LibraryOptionsMenuItem(
@@ -54,8 +56,11 @@ fun LibraryItemOptionsSheet(
     onDeletePlaylist: (Long) -> Unit,
     onUnsubscribePlaylist: (Long) -> Unit,
     onUnsubscribeAlbum: (Long) -> Unit,
-    onUnsubscribeArtist: (Long) -> Unit
+    onUnsubscribeArtist: (Long) -> Unit,
+    onDeleteItem: ((LibraryItem) -> Unit)? = null,
+    onUnsubscribeItem: ((LibraryItem) -> Unit)? = null
 ) {
+    val lib = S.library
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -82,7 +87,7 @@ fun LibraryItemOptionsSheet(
                 } else {
                     val shape = if (item.type == LibraryItemType.ARTIST) CircleShape else RoundedCornerShape(RadiusCompact)
                     SubcomposeAsyncImage(
-                        model = if (item.coverUrl.isNotEmpty()) "${item.coverUrl}?param=150y150" else null,
+                        model = item.coverUrl.toSizedCoverUrl("150y150"),
                         contentDescription = item.title,
                         contentScale = ContentScale.Crop,
                         loading = { CoverPlaceholder() },
@@ -108,8 +113,8 @@ fun LibraryItemOptionsSheet(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (item.isPinned) {
                             Icon(
-                                imageVector = Icons.Default.PushPin,
-                                contentDescription = "已置顶",
+                                imageVector = MelodiaIcons.PushPin,
+                                contentDescription = lib.pinnedDesc,
                                 tint = MelodiaColors.Success,
                                 modifier = Modifier
                                     .size(12.dp)
@@ -133,106 +138,89 @@ fun LibraryItemOptionsSheet(
             )
 
             // 2. 根据条目类型构建菜单项列表
+            val isNetease = item.platform == MusicPlatform.NETEASE
+            val isKugouRecent = item.entityId == KUGOU_RECENT_PLAYLIST_ID || item.id == KUGOU_RECENT_PLAYLIST_ID
             val menuItems = buildList {
-                val pinTitle = if (item.isPinned) "取消置顶" else "置顶"
+                val pinTitle = if (item.isPinned) lib.unpinAction else lib.pinAction
 
                 when (item.type) {
                     LibraryItemType.PLAYLIST -> {
-                        if (item.isLikedSongs) {
-                            // "我喜欢的音乐"：不提供删除，支持置顶、分享与下载
-                            add(
-                                LibraryOptionsMenuItem(
-                                    icon = Icons.Default.PushPin,
-                                    title = pinTitle,
-                                    onClick = {
-                                        onDismiss()
-                                        onTogglePin(item.id)
-                                    }
-                                )
+                        add(
+                            LibraryOptionsMenuItem(
+                                icon = MelodiaIcons.PushPin,
+                                title = pinTitle,
+                                onClick = {
+                                    onDismiss()
+                                    onTogglePin(item.id)
+                                }
                             )
+                        )
+                        if (!item.isLikedSongs && isNetease && !isKugouRecent) {
                             add(
                                 LibraryOptionsMenuItem(
-                                    icon = Icons.Default.Share,
-                                    title = "分享歌单",
-                                    onClick = {
-                                        onDismiss()
-                                        onShare(item)
-                                    }
-                                )
-                            )
-                            add(
-                                LibraryOptionsMenuItem(
-                                    icon = Icons.Default.Download,
-                                    title = "下载歌单",
-                                    onClick = {
-                                        onDismiss()
-                                        onDownload(item)
-                                    }
-                                )
-                            )
-                        } else {
-                            // 普通歌单：置顶、修改位置、分享、下载、删除/取消收藏
-                            add(
-                                LibraryOptionsMenuItem(
-                                    icon = Icons.Default.PushPin,
-                                    title = pinTitle,
-                                    onClick = {
-                                        onDismiss()
-                                        onTogglePin(item.id)
-                                    }
-                                )
-                            )
-                            add(
-                                LibraryOptionsMenuItem(
-                                    icon = Icons.Rounded.SwapVert,
-                                    title = "修改位置",
+                                    icon = MelodiaIcons.Sort,
+                                    title = lib.reorderAction,
                                     onClick = {
                                         onDismiss()
                                         onEditOrder()
                                     }
                                 )
                             )
+                        }
+                        if (isNetease && !isKugouRecent && item.id.toLongOrNull() != null) {
                             add(
                                 LibraryOptionsMenuItem(
-                                    icon = Icons.Default.Share,
-                                    title = "分享歌单",
+                                    icon = MelodiaIcons.Share,
+                                    title = lib.sharePlaylist,
                                     onClick = {
                                         onDismiss()
                                         onShare(item)
                                     }
                                 )
                             )
+                        }
+                        if (isNetease && !isKugouRecent) {
                             add(
                                 LibraryOptionsMenuItem(
-                                    icon = Icons.Default.Download,
-                                    title = "下载歌单",
+                                    icon = MelodiaIcons.Download,
+                                    title = lib.downloadPlaylist,
                                     onClick = {
                                         onDismiss()
                                         onDownload(item)
                                     }
                                 )
                             )
+                        }
+                        if (!item.isLikedSongs && !isKugouRecent) {
                             if (item.isOwnedByMe) {
                                 add(
                                     LibraryOptionsMenuItem(
-                                        icon = Icons.Default.Delete,
-                                        title = "删除歌单",
+                                        icon = MelodiaIcons.Delete,
+                                        title = lib.deletePlaylistTitle,
                                         isDestructive = true,
                                         onClick = {
                                             onDismiss()
-                                            item.id.toLongOrNull()?.let { onDeletePlaylist(it) }
+                                            if (onDeleteItem != null) {
+                                                onDeleteItem(item)
+                                            } else {
+                                                item.id.toLongOrNull()?.let { onDeletePlaylist(it) }
+                                            }
                                         }
                                     )
                                 )
                             } else {
                                 add(
                                     LibraryOptionsMenuItem(
-                                        icon = Icons.Default.Favorite,
-                                        title = "取消收藏歌单",
+                                        icon = MelodiaIcons.FavoriteFilled,
+                                        title = lib.uncollectPlaylist,
                                         isDestructive = true,
                                         onClick = {
                                             onDismiss()
-                                            item.id.toLongOrNull()?.let { onUnsubscribePlaylist(it) }
+                                            if (onUnsubscribeItem != null) {
+                                                onUnsubscribeItem(item)
+                                            } else {
+                                                item.id.toLongOrNull()?.let { onUnsubscribePlaylist(it) }
+                                            }
                                         }
                                     )
                                 )
@@ -241,10 +229,9 @@ fun LibraryItemOptionsSheet(
                     }
 
                     LibraryItemType.ALBUM -> {
-                        // 专辑：置顶、取消收藏、分享、下载
                         add(
                             LibraryOptionsMenuItem(
-                                icon = Icons.Default.PushPin,
+                                icon = MelodiaIcons.PushPin,
                                 title = pinTitle,
                                 onClick = {
                                     onDismiss()
@@ -252,44 +239,51 @@ fun LibraryItemOptionsSheet(
                                 }
                             )
                         )
-                        add(
-                            LibraryOptionsMenuItem(
-                                icon = Icons.Default.Favorite,
-                                title = "取消收藏专辑",
-                                isDestructive = true,
-                                onClick = {
-                                    onDismiss()
-                                    item.id.toLongOrNull()?.let { onUnsubscribeAlbum(it) }
-                                }
+                        if (isNetease) {
+                            add(
+                                LibraryOptionsMenuItem(
+                                    icon = MelodiaIcons.FavoriteFilled,
+                                    title = lib.uncollectAlbum,
+                                    isDestructive = true,
+                                    onClick = {
+                                        onDismiss()
+                                        if (onUnsubscribeItem != null) {
+                                            onUnsubscribeItem(item)
+                                        } else {
+                                            item.id.toLongOrNull()?.let { onUnsubscribeAlbum(it) }
+                                        }
+                                    }
+                                )
                             )
-                        )
-                        add(
-                            LibraryOptionsMenuItem(
-                                icon = Icons.Default.Share,
-                                title = "分享专辑",
-                                onClick = {
-                                    onDismiss()
-                                    onShare(item)
-                                }
+                            if (item.id.toLongOrNull() != null) {
+                                add(
+                                    LibraryOptionsMenuItem(
+                                        icon = MelodiaIcons.Share,
+                                        title = lib.shareAlbum,
+                                        onClick = {
+                                            onDismiss()
+                                            onShare(item)
+                                        }
+                                    )
+                                )
+                            }
+                            add(
+                                LibraryOptionsMenuItem(
+                                    icon = MelodiaIcons.Download,
+                                    title = lib.downloadAlbum,
+                                    onClick = {
+                                        onDismiss()
+                                        onDownload(item)
+                                    }
+                                )
                             )
-                        )
-                        add(
-                            LibraryOptionsMenuItem(
-                                icon = Icons.Default.Download,
-                                title = "下载专辑",
-                                onClick = {
-                                    onDismiss()
-                                    onDownload(item)
-                                }
-                            )
-                        )
+                        }
                     }
 
                     LibraryItemType.ARTIST -> {
-                        // 歌手：置顶、取消关注、分享
                         add(
                             LibraryOptionsMenuItem(
-                                icon = Icons.Default.PushPin,
+                                icon = MelodiaIcons.PushPin,
                                 title = pinTitle,
                                 onClick = {
                                     onDismiss()
@@ -299,25 +293,31 @@ fun LibraryItemOptionsSheet(
                         )
                         add(
                             LibraryOptionsMenuItem(
-                                icon = Icons.Default.Person,
-                                title = "取消关注歌手",
+                                icon = MelodiaIcons.Person,
+                                title = lib.unfollowArtist,
                                 isDestructive = true,
                                 onClick = {
                                     onDismiss()
-                                    item.id.toLongOrNull()?.let { onUnsubscribeArtist(it) }
+                                    if (onUnsubscribeItem != null) {
+                                        onUnsubscribeItem(item)
+                                    } else {
+                                        item.id.toLongOrNull()?.let { onUnsubscribeArtist(it) }
+                                    }
                                 }
                             )
                         )
-                        add(
-                            LibraryOptionsMenuItem(
-                                icon = Icons.Default.Share,
-                                title = "分享歌手",
-                                onClick = {
-                                    onDismiss()
-                                    onShare(item)
-                                }
+                        if (isNetease && item.id.toLongOrNull() != null) {
+                            add(
+                                LibraryOptionsMenuItem(
+                                    icon = MelodiaIcons.Share,
+                                    title = lib.shareArtist,
+                                    onClick = {
+                                        onDismiss()
+                                        onShare(item)
+                                    }
+                                )
                             )
-                        )
+                        }
                     }
                 }
             }

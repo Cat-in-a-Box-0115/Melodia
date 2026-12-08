@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +33,7 @@ import androidx.compose.ui.text.platform.SystemFont
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.share.ui.ShareCardTypographyOptions
 import com.lin0721.linmusic.core.share.ui.ShareFontOption
@@ -47,6 +46,8 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.skia.FontMgr
 import java.text.Collator
 import java.util.Locale
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronDown
 
 private const val TAG = "ShareFontPicker"
 
@@ -81,13 +82,13 @@ internal fun ShareFontPicker(current: ShareFontOption, onSelect: (ShareFontOptio
                 modifier = Modifier.widthIn(max = 180.dp)
             )
             Spacer(Modifier.width(4.dp))
-            Icon(Icons.Rounded.ExpandMore, contentDescription = null, tint = DesktopColors.TextGray, modifier = Modifier.size(18.dp))
+            Icon(MelodiaIcons.ChevronDown, contentDescription = null, tint = DesktopColors.TextGray, modifier = Modifier.size(18.dp))
         }
         DesktopMenu(expanded = open, onDismiss = close, width = 280.dp) {
             DialogTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索字体",
+                placeholder = S.desktop.fontSearchPlaceholder,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)
             )
             val keyword = query.trim()
@@ -114,7 +115,7 @@ internal fun ShareFontPicker(current: ShareFontOption, onSelect: (ShareFontOptio
                 }
             }
             if (presets.isEmpty() && installed.isEmpty()) {
-                Text("没有匹配的字体", color = DesktopColors.TextGray, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                Text(S.desktop.fontNoSearchMatch, color = DesktopColors.TextGray, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
             }
         }
     }

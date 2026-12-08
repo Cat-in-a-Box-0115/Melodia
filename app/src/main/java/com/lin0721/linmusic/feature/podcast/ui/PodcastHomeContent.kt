@@ -12,12 +12,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,8 +22,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
+import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
@@ -36,6 +35,8 @@ import com.lin0721.linmusic.feature.home.ui.LoadingIndicator
 import com.lin0721.linmusic.feature.podcast.domain.PodcastProgram
 import com.lin0721.linmusic.feature.podcast.domain.PodcastProgressEntry
 import com.lin0721.linmusic.feature.podcast.domain.PodcastRadio
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Headphones
 
 // 首页各处交互的出口，状态由 PodcastHomeViewModel 持有
 class PodcastHomeActions(
@@ -112,7 +113,7 @@ private fun LazyListScope.overviewSections(
     }
 
     if (state.continueListening.isNotEmpty()) {
-        item(key = "continue_title") { PodcastSectionTitle("继续收听") }
+        item(key = "continue_title") { PodcastSectionTitle(S.podcast.continueListeningTitle) }
         podcastGridItems(
             items = state.continueListening,
             columns = layout.tileColumns,
@@ -129,11 +130,11 @@ private fun LazyListScope.overviewSections(
     when (val picks = state.picks) {
         PodcastSection.Loading -> item(key = "picks_loading") { SectionLoading() }
         is PodcastSection.Error -> {
-            item(key = "picks_title") { PodcastSectionTitle("今日优选") }
+            item(key = "picks_title") { PodcastSectionTitle(S.podcast.todayPicksTitle) }
             item(key = "picks_error") { SectionError(picks.message, actions.onRetryPicks) }
         }
         is PodcastSection.Success -> if (picks.data.isNotEmpty()) {
-            item(key = "picks_title") { PodcastSectionTitle("今日优选") }
+            item(key = "picks_title") { PodcastSectionTitle(S.podcast.todayPicksTitle) }
             podcastEpisodeItems(
                 programs = picks.data.take(layout.pickLimit),
                 columns = layout.episodeColumns,
@@ -151,7 +152,7 @@ private fun LazyListScope.overviewSections(
         }
         is PodcastSection.Success -> groups.data.forEach { group ->
             item(key = "group_title_${group.categoryId}") {
-                PodcastSectionTitle(group.categoryName, "全部") {
+                PodcastSectionTitle(group.categoryName, S.podcast.seeAll) {
                     actions.onOpenCategory(group.categoryId, group.categoryName)
                 }
             }
@@ -167,7 +168,7 @@ private fun LazyListScope.overviewSections(
             SectionError(toplist.message, actions.onRetryToplist)
         }
         is PodcastSection.Success -> if (toplist.data.isNotEmpty()) {
-            item(key = "toplist_title") { PodcastSectionTitle("热门电台榜", "全部", actions.onOpenToplist) }
+            item(key = "toplist_title") { PodcastSectionTitle(S.podcast.hotRadioChartTitle, S.podcast.seeAll, actions.onOpenToplist) }
             item(key = "toplist_shelf") {
                 PodcastRadioShelf(radios = toplist.data, onClick = actions.onRadioClick, showRank = true)
             }
@@ -181,11 +182,11 @@ private fun LazyListScope.subscribedShelf(state: PodcastHomeState, actions: Podc
     when (val subscribed = state.subscribed) {
         PodcastSection.Loading -> Unit
         is PodcastSection.Error -> {
-            item(key = "subs_title") { PodcastSectionTitle("我的订阅") }
+            item(key = "subs_title") { PodcastSectionTitle(S.podcast.mySubscriptionsTitle) }
             item(key = "subs_error") { SectionError(subscribed.message, actions.onRetrySubscribed) }
         }
         is PodcastSection.Success -> if (subscribed.data.isNotEmpty()) {
-            item(key = "subs_title") { PodcastSectionTitle("我的订阅", "全部", actions.onOpenSubscribed) }
+            item(key = "subs_title") { PodcastSectionTitle(S.podcast.mySubscriptionsTitle, S.podcast.seeAll, actions.onOpenSubscribed) }
             item(key = "subs_shelf") {
                 PodcastRadioShelf(
                     radios = subscribed.data,
@@ -210,8 +211,8 @@ private fun LazyListScope.subscribedSections(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Text(text = "登录后查看你订阅的电台", color = MelodiaColors.TextSecondary, fontSize = 13.sp)
-                MelodiaButton(onClick = actions.onLoginClick) { Text("去登录") }
+                Text(text = S.podcast.loginToViewSubsHint, color = MelodiaColors.TextSecondary, fontSize = 13.sp)
+                MelodiaButton(onClick = actions.onLoginClick) { Text(S.podcast.goToLogin) }
             }
         }
         return
@@ -225,14 +226,14 @@ private fun LazyListScope.subscribedSections(
             if (subscribed.data.isEmpty()) {
                 item(key = "subs_empty") {
                     EmptyState(
-                        icon = Icons.Rounded.Headphones,
-                        title = "还没有订阅的电台",
-                        subtitle = "在电台详情页点「订阅」，更新会出现在这里"
+                        icon = MelodiaIcons.Headphones,
+                        title = S.podcast.emptySubsTitle,
+                        subtitle = S.podcast.emptySubsSubtitle
                     )
                 }
                 return
             }
-            item(key = "subs_title") { PodcastSectionTitle("我的订阅", "全部", actions.onOpenSubscribed) }
+            item(key = "subs_title") { PodcastSectionTitle(S.podcast.mySubscriptionsTitle, S.podcast.seeAll, actions.onOpenSubscribed) }
             podcastGridItems(subscribed.data, layout.radioColumns, "subs_grid") { radio, modifier ->
                 PodcastRadioCard(
                     radio = radio,
@@ -260,11 +261,11 @@ private fun LazyListScope.categorySections(
         }
         is PodcastSection.Success -> {
             if (radios.data.isEmpty()) {
-                item(key = "cat_empty") { SectionHint("这个分类暂时没有电台") }
+                item(key = "cat_empty") { SectionHint(S.podcast.emptyCategoryRadios) }
                 return
             }
             item(key = "cat_radios_title") {
-                PodcastSectionTitle("热门电台", "全部") { actions.onOpenCategory(filter.id, categoryName) }
+                PodcastSectionTitle(S.podcast.hotRadiosTitle, S.podcast.seeAll) { actions.onOpenCategory(filter.id, categoryName) }
             }
             podcastGridItems(radios.data, layout.radioColumns, "cat_radios") { radio, modifier ->
                 PodcastRadioCard(radio = radio, onClick = { actions.onRadioClick(radio) }, modifier = modifier)
@@ -292,12 +293,12 @@ internal fun SectionError(message: String, onRetry: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
-            text = message.ifBlank { "加载失败" },
+            text = message.ifBlank { S.podcast.loadFailed },
             color = MelodiaColors.TextSecondary,
             fontSize = 12.sp,
             textAlign = TextAlign.Center
         )
-        TextButton(onClick = onRetry) { Text("重试") }
+        MelodiaTextButton(onClick = onRetry) { Text(S.common.retry) }
     }
 }
 

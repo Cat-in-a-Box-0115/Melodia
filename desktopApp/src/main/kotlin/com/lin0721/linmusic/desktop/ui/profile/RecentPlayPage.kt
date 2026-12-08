@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
 import com.lin0721.linmusic.desktop.ui.artist.TabBar
@@ -63,7 +64,7 @@ fun RecentPlayPage(
 
     Column(modifier.fillMaxSize()) {
         Text(
-            "最近播放",
+            S.desktop.titleBarRecentPlay,
             color = DesktopColors.TextPrimary,
             fontSize = 32.sp,
             fontWeight = FontWeight.Bold,
@@ -83,7 +84,7 @@ fun RecentPlayPage(
             is RecentPlayUiState.Error -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(state.message, color = DesktopColors.TextGray)
-                    TextButton(onClick = viewModel::load) { Text("重试", color = DesktopColors.TextPrimary) }
+                    TextButton(onClick = viewModel::load) { Text(S.common.retry, color = DesktopColors.TextPrimary) }
                 }
             }
             is RecentPlayUiState.Success -> RecentContent(state, tab, viewModel, controller)
@@ -111,7 +112,7 @@ private fun RecentContent(
     }
     if (isEmpty) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("还没有${tab.label}播放记录", color = DesktopColors.TextGray, fontSize = 14.sp)
+            Text(S.explore.recent.emptyTitle(tab.label), color = DesktopColors.TextGray, fontSize = 14.sp)
         }
         return
     }
@@ -133,8 +134,12 @@ private fun RecentContent(
                         keyOf = RecentPlaylist::id,
                         cover = RecentPlaylist::coverUrl,
                         title = RecentPlaylist::name,
-                        subtitle = { "${it.creatorName} · ${it.playedAtText}" },
-                        onClick = { navigator.openPlaylist(it.id, it.name) }
+                        subtitle = { listOf(it.creatorName, it.playedAtText).filter(String::isNotBlank).joinToString(" · ") },
+                        overlayLikedHeart = RecentPlaylist::overlayLikedHeart,
+                        onClick = { item ->
+                            item.entityId?.let { navigator.openPlaylistEntity(it, item.name, false) }
+                                ?: navigator.openPlaylist(item.id, item.name)
+                        }
                     )
                     RecentTab.ALBUM -> cardItems(
                         groups = albumGroups,
@@ -142,8 +147,11 @@ private fun RecentContent(
                         keyOf = RecentAlbum::id,
                         cover = RecentAlbum::coverUrl,
                         title = RecentAlbum::name,
-                        subtitle = { "${it.artistName} · ${it.playedAtText}" },
-                        onClick = { navigator.openAlbum(it.id, it.name) }
+                        subtitle = { listOf(it.artistName, it.playedAtText).filter(String::isNotBlank).joinToString(" · ") },
+                        onClick = { item ->
+                            item.entityId?.let { navigator.openPlaylistEntity(it, item.name, true) }
+                                ?: navigator.openAlbum(item.id, item.name)
+                        }
                     )
                 }
             }
@@ -161,16 +169,20 @@ private fun LazyListScope.songItems(
     groups.forEach { group ->
         val startIndex = runningIndex
         runningIndex += group.items.size
-        stickyHeader(key = "songs_header_${group.label}_$startIndex") { DayHeader(group.label) }
+        // 酷狗听歌历史没有播放时间，无标签时不画分区头
+        if (group.label.isNotBlank()) {
+            stickyHeader(key = "songs_header_${group.label}_$startIndex") { DayHeader(group.label) }
+        }
         items(group.items.size, key = { "song_${group.items[it].track.id}_${group.items[it].playTime}_${startIndex + it}" }) { offset ->
             val song = group.items[offset]
             TrackRow(
                 index = startIndex + offset,
                 track = song.track,
+                qualitySongId = song.track.id.takeIf { song.unified == null },
                 isCurrent = currentSongId == song.track.id,
                 onPlay = { onPlay(song) },
                 modifier = Modifier.padding(horizontal = 16.dp),
-                addedAtText = song.playedAtText
+                addedAtText = song.playedAtText.ifBlank { null }
             )
         }
     }
@@ -184,10 +196,13 @@ private fun <T> LazyListScope.cardItems(
     cover: (T) -> String,
     title: (T) -> String,
     subtitle: (T) -> String,
+    overlayLikedHeart: (T) -> Boolean = { false },
     onClick: (T) -> Unit
 ) {
     groups.forEachIndexed { groupIndex, group ->
-        stickyHeader(key = "cards_header_${group.label}_$groupIndex") { DayHeader(group.label) }
+        if (group.label.isNotBlank()) {
+            stickyHeader(key = "cards_header_${group.label}_$groupIndex") { DayHeader(group.label) }
+        }
         val rows = group.items.chunked(columns)
         items(rows.size, key = { "cards_${groupIndex}_row_${keyOf(rows[it].first())}_$it" }) { rowIndex ->
             Row(
@@ -195,7 +210,12 @@ private fun <T> LazyListScope.cardItems(
                 horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 rows[rowIndex].forEach { item ->
-                    MediaCard(cover(item), title(item), subtitle(item)) { onClick(item) }
+                    MediaCard(
+                        cover(item),
+                        title(item),
+                        subtitle(item),
+                        overlayLikedHeart = overlayLikedHeart(item)
+                    ) { onClick(item) }
                 }
             }
         }
@@ -215,12 +235,18 @@ private fun DayHeader(label: String) {
 }
 
 @Composable
-private fun MediaCard(coverUrl: String, title: String, subtitle: String, onClick: () -> Unit) {
+private fun MediaCard(
+    coverUrl: String,
+    title: String,
+    subtitle: String,
+    overlayLikedHeart: Boolean = false,
+    onClick: () -> Unit
+) {
     Column(
         Modifier.width(MediaCardWidth).clip(RoundedCornerShape(6.dp)).pointerHoverIcon(PointerIcon.Hand)
             .clickable(onClick = onClick).padding(8.dp)
     ) {
-        Cover(coverUrl, MediaCardWidth - 16.dp, shape = RoundedCornerShape(4.dp))
+        Cover(coverUrl, MediaCardWidth - 16.dp, shape = RoundedCornerShape(4.dp), overlayLikedHeart = overlayLikedHeart)
         Text(
             title,
             color = DesktopColors.TextPrimary,

@@ -3,7 +3,6 @@ package com.lin0721.linmusic.desktop.ui.settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -12,8 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -26,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -38,12 +36,15 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.desktop.platform.HotkeyAction
 import com.lin0721.linmusic.desktop.platform.HotkeyCombo
 import com.lin0721.linmusic.desktop.ui.components.HoldTextInputFocus
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
 import java.awt.event.KeyEvent as AwtKeyEvent
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Close
 
 // 录制期间暂停全局热键，避免按下的组合被已注册的热键拦截
 @Composable
@@ -69,12 +70,14 @@ internal fun HotkeyEditor(
         }
     }
 
+    val d = S.desktop
+    val common = S.common
     HotkeyAction.entries.forEach { action ->
         val combo = hotkeyMap[action]
         val isFailed = combo != null && action in failed
         SettingRow(
-            title = action.label,
-            subtitle = if (isFailed) "已被其他程序占用，未生效" else null,
+            title = action.localizedLabel(d),
+            subtitle = if (isFailed) d.hotkeyOccupiedSubtitle else null,
             subtitleColor = DesktopColors.Accent
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -92,7 +95,7 @@ internal fun HotkeyEditor(
                         val conflict = updated.entries.firstOrNull { it.key != action && it.value == newCombo }?.key
                         if (conflict != null) {
                             updated[conflict] = null
-                            navigator.showMessage("${newCombo.label} 已从「${conflict.label}」移除")
+                            navigator.showMessage(d.hotkeyConflictReassigned(newCombo.label, conflict.localizedLabel(d)))
                         }
                         updated[action] = newCombo
                         onSave(updated)
@@ -106,8 +109,8 @@ internal fun HotkeyEditor(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        Icons.Rounded.Close,
-                        "清除",
+                        MelodiaIcons.Close,
+                        d.hotkeyClearDesc,
                         tint = if (combo != null) DesktopColors.TextGray else DesktopColors.SurfaceLight,
                         modifier = Modifier.size(16.dp)
                     )
@@ -116,7 +119,7 @@ internal fun HotkeyEditor(
         }
     }
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
-        SettingsActionButton("恢复默认", onClick = { onSave(HotkeyCombo.defaults) })
+        SettingsActionButton(common.resetToDefault, onClick = { onSave(HotkeyCombo.defaults) })
     }
 }
 
@@ -129,6 +132,7 @@ private fun HotkeyRecorder(
     onRecorded: (HotkeyCombo) -> Unit,
     onInvalid: (String) -> Unit
 ) {
+    val d = S.desktop
     val focusRequester = remember { FocusRequester() }
     HoldTextInputFocus(isRecording)
     LaunchedEffect(isRecording) {
@@ -143,7 +147,7 @@ private fun HotkeyRecorder(
             .onFocusChanged { if (!it.isFocused && isRecording) onCancel() }
             .onPreviewKeyEvent { event ->
                 if (!isRecording || event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                val awtCode = (event.nativeKeyEvent as? AwtKeyEvent)?.keyCode ?: return@onPreviewKeyEvent true
+                val awtCode = event.awtEventOrNull?.keyCode ?: return@onPreviewKeyEvent true
                 when (awtCode) {
                     AwtKeyEvent.VK_ESCAPE -> onCancel()
                     AwtKeyEvent.VK_CONTROL, AwtKeyEvent.VK_ALT, AwtKeyEvent.VK_SHIFT, AwtKeyEvent.VK_WINDOWS,
@@ -152,24 +156,23 @@ private fun HotkeyRecorder(
                         val vk = HotkeyCombo.keyCodeFromAwt(awtCode)
                         val modifiers = HotkeyCombo.modifiersOf(event.isCtrlPressed, event.isAltPressed, event.isShiftPressed)
                         when {
-                            !HotkeyCombo.isSupportedKey(vk) -> onInvalid("不支持该按键")
-                            !HotkeyCombo.isValid(modifiers, vk) -> onInvalid("快捷键需要包含 Ctrl 或 Alt")
+                            !HotkeyCombo.isSupportedKey(vk) -> onInvalid(d.hotkeyUnsupportedKey)
+                            !HotkeyCombo.isValid(modifiers, vk) -> onInvalid(d.hotkeyModifierRequired)
                             else -> onRecorded(HotkeyCombo(modifiers, vk))
                         }
                     }
                 }
                 true
             }
-            .focusable()
             .clickable(onClick = onStart)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             when {
-                isRecording -> "请按下组合键…"
+                isRecording -> d.hotkeyPromptPressKeys
                 combo != null -> combo.label
-                else -> "未设置"
+                else -> d.hotkeyUnset
             },
             color = when {
                 isRecording -> DesktopColors.Accent

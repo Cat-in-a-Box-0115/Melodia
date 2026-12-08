@@ -1,6 +1,7 @@
 package com.lin0721.linmusic.desktop.ui.podcast
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,30 +21,50 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.awtEventOrNull
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.onPointerEvent
+import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.desktop.ui.components.Cover
+import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
+import com.lin0721.linmusic.desktop.ui.components.DesktopTooltip
+import com.lin0721.linmusic.desktop.ui.components.DownloadQualityDropdown
+import com.lin0721.linmusic.desktop.ui.components.DownloadQualitySubMenu
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
+import com.lin0721.linmusic.desktop.ui.components.MenuDivider
+import com.lin0721.linmusic.desktop.ui.components.MenuItem
 import com.lin0721.linmusic.desktop.ui.components.onDoubleClick
 import com.lin0721.linmusic.desktop.ui.home.CardWidth
 import com.lin0721.linmusic.desktop.ui.home.HomeTabLoading
@@ -61,6 +82,13 @@ import com.lin0721.linmusic.feature.podcast.domain.formatRemaining
 import com.lin0721.linmusic.feature.podcast.domain.formatSubCount
 import com.lin0721.linmusic.feature.podcast.domain.podcastSubtitle
 import com.lin0721.linmusic.feature.podcast.ui.PodcastFilter
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Check
+import com.lin0721.linmusic.core.ui.icons.CheckCircleFilled
+import com.lin0721.linmusic.core.ui.icons.Checklist
+import com.lin0721.linmusic.core.ui.icons.Download
 
 internal val PodcastEdgePadding = 24.dp
 private val ProgressTrack: Color @Composable @ReadOnlyComposable get() = DesktopColors.Overlay.copy(alpha = 0.16f)
@@ -100,9 +128,9 @@ internal fun PodcastFilterBar(
         contentPadding = PaddingValues(horizontal = PodcastEdgePadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        item(key = "all") { OutlineChip("全部", filter == PodcastFilter.All) { onSelect(PodcastFilter.All) } }
+        item(key = "all") { OutlineChip(S.podcast.filterAll, filter == PodcastFilter.All) { onSelect(PodcastFilter.All) } }
         item(key = "subscribed") {
-            OutlineChip("已订阅", filter == PodcastFilter.Subscribed) { onSelect(PodcastFilter.Subscribed) }
+            OutlineChip(S.podcast.subscribedLabel, filter == PodcastFilter.Subscribed) { onSelect(PodcastFilter.Subscribed) }
         }
         itemsIndexed(categories, key = { _, item -> item.id }) { _, category ->
             OutlineChip(category.name, (filter as? PodcastFilter.Category)?.id == category.id) {
@@ -139,7 +167,7 @@ internal fun PodcastRadioTile(
                 PodcastBadge("$rank", Color.Black.copy(alpha = 0.55f), Modifier.align(Alignment.TopStart).padding(8.dp))
             }
             if (hasUpdate) {
-                PodcastBadge("新", DesktopColors.Accent, Modifier.align(Alignment.TopEnd).padding(8.dp))
+                PodcastBadge(S.podcast.newBadge, DesktopColors.Accent, Modifier.align(Alignment.TopEnd).padding(8.dp))
             }
         }
         Text(
@@ -151,7 +179,7 @@ internal fun PodcastRadioTile(
             modifier = Modifier.padding(top = 8.dp)
         )
         val meta = listOfNotNull(
-            radio.programCount.takeIf { it > 0 }?.let { "$it 期" },
+            radio.programCount.takeIf { it > 0 }?.let { S.podcast.episodeCount(it) },
             formatSubCount(radio.subCount).takeIf { it.isNotBlank() }
         ).joinToString(" · ")
         if (meta.isNotBlank()) {
@@ -242,76 +270,211 @@ internal fun PodcastContinueTile(entry: PodcastProgressEntry, onClick: () -> Uni
     }
 }
 
-// 节目表格行：序号（悬停变播放键）· 封面 · 标题与来源 · 日期 · 时长与进度。双击播放
+// 节目表格行：序号（悬停变播放键 / 多选态变复选框）· 封面 · 标题与来源 · 日期 · 时长与进度 · 下载/连选操作。双击播放
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PodcastProgramRow(
     program: PodcastProgram,
     progress: PodcastProgressEntry?,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
-    index: Int? = null
+    index: Int? = null,
+    isDownloaded: Boolean = false,
+    selectionActive: Boolean = false,
+    isSelected: Boolean = false,
+    showRangeToChip: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onSelectRangeTo: (() -> Unit)? = null,
+    onEnterSelection: (() -> Unit)? = null,
+    onDownloadAt: ((level: String) -> Unit)? = null
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(4.dp))
-            .background(if (hovered) DesktopColors.Hover else Color.Transparent)
-            .hoverable(interaction)
-            .onDoubleClick(onPlay)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
-            if (index != null && !hovered) {
-                Text("$index", color = DesktopColors.TextGray, fontSize = 14.sp, textAlign = TextAlign.Center)
-            }
-            HoverReveal(revealed = hovered) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "播放",
-                    tint = DesktopColors.TextPrimary,
-                    modifier = Modifier.size(22.dp).clickable(onClick = onPlay)
+    val density = LocalDensity.current
+    var rowHeightPx by remember { mutableIntStateOf(0) }
+    var contextMenuOffset by remember { mutableStateOf<DpOffset?>(null) }
+    var downloadMenuOpen by remember { mutableStateOf(false) }
+    var lastPressShift by remember { mutableStateOf(false) }
+    val hasMenu = !selectionActive && ((program.songId > 0L && onDownloadAt != null) || onEnterSelection != null)
+
+    Box(modifier = modifier.fillMaxWidth().onSizeChanged { rowHeightPx = it.height }) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(4.dp))
+                .background(
+                    when {
+                        selectionActive && isSelected -> DesktopColors.Accent.copy(alpha = 0.10f)
+                        hovered || contextMenuOffset != null || downloadMenuOpen -> DesktopColors.Hover
+                        else -> Color.Transparent
+                    }
                 )
+                .hoverable(interaction)
+                .onPointerEvent(PointerEventType.Press) { event ->
+                    if (hasMenu && event.buttons.isSecondaryPressed) {
+                        val position = event.changes.firstOrNull()?.position ?: return@onPointerEvent
+                        contextMenuOffset = with(density) {
+                            DpOffset(position.x.toDp(), (position.y - rowHeightPx).toDp())
+                        }
+                    } else if (selectionActive) {
+                        lastPressShift = event.awtEventOrNull?.isShiftDown == true
+                    }
+                }
+                .then(
+                    if (selectionActive) {
+                        Modifier.pointerHoverIcon(PointerIcon.Hand).clickable {
+                            val shiftDown = lastPressShift
+                            lastPressShift = false
+                            if (shiftDown && onSelectRangeTo != null) {
+                                onSelectRangeTo()
+                            } else {
+                                onToggleSelect?.invoke()
+                            }
+                        }
+                    } else {
+                        Modifier.onDoubleClick(onPlay)
+                    }
+                )
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                if (selectionActive) {
+                    Checkbox(
+                        checked = isSelected,
+                        onCheckedChange = null,
+                        colors = CheckboxDefaults.colors(
+                            checkedColor = DesktopColors.Accent,
+                            uncheckedColor = DesktopColors.TextGray,
+                            checkmarkColor = DesktopColors.OnAccent
+                        )
+                    )
+                } else {
+                    if (index != null && !hovered) {
+                        Text("$index", color = DesktopColors.TextGray, fontSize = 14.sp, textAlign = TextAlign.Center)
+                    }
+                    HoverReveal(revealed = hovered) {
+                        Icon(
+                            imageVector = MelodiaIcons.Play,
+                            contentDescription = S.podcast.playDesc,
+                            tint = DesktopColors.TextPrimary,
+                            modifier = Modifier.size(22.dp).clickable(onClick = onPlay)
+                        )
+                    }
+                }
             }
-        }
-        Cover(program.coverUrl, 48.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(
-                text = program.name,
-                color = DesktopColors.TextPrimary,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            val source = podcastSubtitle(program.radioName, program.djName)
-            if (source.isNotBlank()) {
-                Text(source, color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (program.description.isNotBlank()) {
+            Cover(program.coverUrl, 48.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(
-                    text = program.description,
-                    color = DesktopColors.TextGray.copy(alpha = 0.75f),
-                    fontSize = 12.sp,
+                    text = program.name,
+                    color = DesktopColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val source = podcastSubtitle(program.radioName, program.djName)
+                if (source.isNotBlank()) {
+                    Text(source, color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (program.description.isNotBlank()) {
+                    Text(
+                        text = program.description,
+                        color = DesktopColors.TextGray.copy(alpha = 0.75f),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text(
+                text = formatProgramDate(program.createTimeMs),
+                color = DesktopColors.TextGray,
+                fontSize = 13.sp,
+                modifier = Modifier.width(96.dp)
+            )
+            Column(Modifier.width(112.dp), horizontalAlignment = Alignment.End) {
+                val duration = formatProgramDuration(program.durationMs)
+                if (duration.isNotBlank()) {
+                    Text(duration, color = DesktopColors.TextGray, fontSize = 13.sp)
+                }
+                ProgramProgress(program, progress)
+            }
+            if (selectionActive && showRangeToChip && onSelectRangeTo != null) {
+                Text(
+                    text = S.podcast.selectToHere,
+                    color = DesktopColors.AccentText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier
+                        .padding(start = 10.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, DesktopColors.Accent.copy(alpha = 0.5f), CircleShape)
+                        .pointerHoverIcon(PointerIcon.Hand)
+                        .clickable(onClick = onSelectRangeTo)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            } else if (!selectionActive && onDownloadAt != null) {
+                Box(Modifier.padding(start = 8.dp).size(32.dp), contentAlignment = Alignment.Center) {
+                    if (program.songId > 0L) {
+                        if (isDownloaded) {
+                            DesktopTooltip(S.desktop.downloadsTooltipDownloaded) {
+                                IconButton(onClick = { downloadMenuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                    Icon(
+                                        imageVector = MelodiaIcons.CheckCircleFilled,
+                                        contentDescription = S.podcast.downloadedDesc,
+                                        tint = DesktopColors.Accent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            HoverReveal(revealed = hovered || downloadMenuOpen || contextMenuOffset != null) {
+                                DesktopTooltip(S.podcast.downloadEpisodeDesc) {
+                                    IconButton(onClick = { downloadMenuOpen = true }, modifier = Modifier.size(32.dp)) {
+                                        Icon(
+                                            imageVector = MelodiaIcons.Download,
+                                            contentDescription = S.podcast.downloadEpisodeDesc,
+                                            tint = DesktopColors.TextGray,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        DownloadQualityDropdown(
+                            expanded = downloadMenuOpen,
+                            onDismiss = { downloadMenuOpen = false },
+                            onSelectQuality = onDownloadAt
+                        )
+                    }
+                }
             }
         }
-        Text(
-            text = formatProgramDate(program.createTimeMs),
-            color = DesktopColors.TextGray,
-            fontSize = 13.sp,
-            modifier = Modifier.width(96.dp)
-        )
-        Column(Modifier.width(112.dp), horizontalAlignment = Alignment.End) {
-            val duration = formatProgramDuration(program.durationMs)
-            if (duration.isNotBlank()) {
-                Text(duration, color = DesktopColors.TextGray, fontSize = 13.sp)
+
+        if (hasMenu) {
+            DesktopMenu(
+                expanded = contextMenuOffset != null,
+                onDismiss = { contextMenuOffset = null },
+                offset = contextMenuOffset ?: DpOffset.Zero
+            ) {
+                if (program.songId > 0L && onDownloadAt != null) {
+                    DownloadQualitySubMenu(
+                        label = S.podcast.downloadEpisodeDesc,
+                        onDismissParent = { contextMenuOffset = null },
+                        onSelectQuality = onDownloadAt
+                    )
+                }
+                if (onEnterSelection != null) {
+                    if (program.songId > 0L && onDownloadAt != null) {
+                        MenuDivider()
+                    }
+                    MenuItem(S.desktop.radioMultiSelectEpisodesAction, icon = MelodiaIcons.Checklist, onClick = {
+                        contextMenuOffset = null
+                        onEnterSelection()
+                    })
+                }
             }
-            ProgramProgress(program, progress)
         }
     }
 }
@@ -326,8 +489,8 @@ private fun ProgramProgress(program: PodcastProgram, progress: PodcastProgressEn
             }
         }
         progress.isFinished -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.Check, null, tint = DesktopColors.Accent, modifier = Modifier.size(14.dp))
-            Text("已听完", color = DesktopColors.AccentText, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
+            Icon(MelodiaIcons.Check, null, tint = DesktopColors.Accent, modifier = Modifier.size(14.dp))
+            Text(S.podcast.finishedLabel, color = DesktopColors.AccentText, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
         }
         progress.fraction > 0f -> LinearProgressIndicator(
             progress = { progress.fraction },
@@ -350,8 +513,8 @@ internal fun PodcastInlineError(message: String, onRetry: () -> Unit) {
         modifier = Modifier.fillMaxWidth().padding(horizontal = PodcastEdgePadding),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(message.ifBlank { "加载失败" }, color = DesktopColors.TextGray, fontSize = 13.sp)
-        TextButton(onClick = onRetry) { Text("重试", color = DesktopColors.TextPrimary) }
+        Text(message.ifBlank { S.podcast.loadFailed }, color = DesktopColors.TextGray, fontSize = 13.sp)
+        TextButton(onClick = onRetry) { Text(S.common.retry, color = DesktopColors.TextPrimary) }
     }
 }
 

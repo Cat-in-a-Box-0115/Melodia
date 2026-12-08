@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.view.Gravity
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -27,6 +28,8 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.lin0721.linmusic.MainActivity
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.LocalStrings
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.floatinglyric.ACTION_OPEN_LYRIC_SETTINGS
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricBounds
@@ -40,13 +43,13 @@ import com.lin0721.linmusic.core.player.floatinglyric.LyricResizeHandle
 import com.lin0721.linmusic.core.player.floatinglyric.LyricResizeLimits
 import com.lin0721.linmusic.core.player.floatinglyric.LyricResizeState
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.ui.font.FontRepository
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -65,9 +68,10 @@ private const val LOCKED_WINDOW_ALPHA = 0.8f
 
 class FloatingLyricService : Service() {
 
-    private val playerManager: PlayerManager by inject()
+    private val playerManager: PlaybackController by inject()
     private val settingsPreferences: SettingsPreferences by inject()
     private val lyricsResolver: LyricsResolver by inject()
+    private val fontRepository: FontRepository by inject()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -83,13 +87,7 @@ class FloatingLyricService : Service() {
         FloatingLyricSession(
             controller = playerManager,
             lyricsResolver = lyricsResolver,
-            reloadSignal = combine(
-                settingsPreferences.amllLyricsEnabled,
-                settingsPreferences.qqLyricsEnabled,
-                settingsPreferences.neteaseLyricsEnabled
-            ) { amll, qq, netease ->
-                Triple(amll, qq, netease)
-            }.distinctUntilChanged()
+            reloadSignal = settingsPreferences.lyricSourceChanges()
         )
     }
 
@@ -150,7 +148,16 @@ class FloatingLyricService : Service() {
             setViewTreeLifecycleOwner(viewOwner)
             setViewTreeSavedStateRegistryOwner(viewOwner)
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent { OverlayContent() }
+            setContent {
+                val resolvedFonts by fontRepository.resolvedFonts.collectAsState()
+                val currentStrings by AppI18n.stringsFlow.collectAsState()
+                CompositionLocalProvider(
+                    LocalMelodiaFonts provides resolvedFonts,
+                    LocalStrings provides currentStrings
+                ) {
+                    OverlayContent()
+                }
+            }
         }
         try {
             wm.addView(view, layoutParams)

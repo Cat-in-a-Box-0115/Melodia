@@ -7,8 +7,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
@@ -27,6 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.interaction.pressScale
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -37,6 +36,8 @@ import com.lin0721.linmusic.core.ui.theme.paneBackdrop
 import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import kotlin.math.roundToInt
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronLeft
 
 // ────────────────────────────────────────────────────────────────────────────
 // 固定 Overlay 顶栏
@@ -101,7 +102,7 @@ fun PlaylistTopBar(
                 .align(Alignment.CenterStart)
                 .padding(start = 12.dp)
         ) {
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "Back",
+            Icon(MelodiaIcons.ChevronLeft, S.common.back,
                 tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(32.dp))
         }
         // 歌单名称：随着滚动淡入及向上微移
@@ -148,11 +149,12 @@ fun BoxScope.PlaylistDockedPlayButton(
             .zIndex(10f)
             .themedShadow(8.dp, CircleShape)
     ) {
+        val p = S.playlist
         PlayPauseIcon(
             isPlaying = isCurrentlyPlayingThis,
             tint = MaterialTheme.colorScheme.onPrimary,
             size = 32.dp,
-            contentDescription = if (isCurrentlyPlayingThis) "暂停" else "播放"
+            contentDescription = if (isCurrentlyPlayingThis) p.pauseDesc else p.playDesc
         )
     }
 }
@@ -168,6 +170,7 @@ fun PlaylistReorderTopBar(
     onCancel: () -> Unit,
     onDone: () -> Unit
 ) {
+    val p = S.playlist
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -189,7 +192,7 @@ fun PlaylistReorderTopBar(
                 .padding(start = MelodiaSpacing.sm)
         ) {
             Text(
-                text = "取消",
+                text = S.common.cancel,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 15.sp
             )
@@ -197,7 +200,7 @@ fun PlaylistReorderTopBar(
 
         // 中间标题
         Text(
-            text = "调整歌曲顺序",
+            text = p.reorderSongsTitle,
             color = MaterialTheme.colorScheme.onSurface,
             fontWeight = FontWeight.Bold,
             fontSize = 17.sp,
@@ -222,7 +225,7 @@ fun PlaylistReorderTopBar(
                     onClick = onDone
                 ) {
                     Text(
-                        text = "完成",
+                        text = p.doneAction,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp

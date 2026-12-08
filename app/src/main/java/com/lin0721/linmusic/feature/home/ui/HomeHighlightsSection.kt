@@ -13,16 +13,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -53,13 +50,18 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaOrientationClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
+import com.lin0721.linmusic.core.ui.theme.CoverColorMemory
 import com.lin0721.linmusic.core.ui.theme.extractBaseColorFromUrl
+import com.lin0721.linmusic.core.ui.theme.rememberCoverBase
 import com.lin0721.linmusic.core.ui.theme.immersiveMidFill
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.feature.home.data.DailySong
 import com.lin0721.linmusic.feature.home.data.PersonalizedPlaylist
 import com.lin0721.linmusic.feature.home.domain.ToplistInfo
+import org.koin.compose.koinInject
 import java.time.LocalDate
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
 
 // 封面取色后再压暗，保证白字在任意封面色上都看得清
 private const val SPOTLIGHT_DARKEN_FRACTION = 0.35f
@@ -78,19 +80,32 @@ fun HomeHighlightsSection(
     dailySongs: List<DailySong>,
     toplists: List<ToplistInfo>,
     recommendPlaylists: List<PersonalizedPlaylist>,
+    personalFmMode: PersonalFmMode,
+    fmCoverUrls: List<String>,
+    isFmPlaying: Boolean,
+    roamingCoverUrl: String,
+    hotTopCoverUrl: String,
+    isRoamingPlaying: Boolean,
     onDailyOpen: () -> Unit,
     onDailyPlay: () -> Unit,
     onHotlistClick: (Long) -> Unit,
-    onIntelligenceClick: () -> Unit,
+    onPersonalFmClick: () -> Unit,
     onRadarClick: (Long) -> Unit,
     onRoamingClick: () -> Unit,
+    showForYou: Boolean,
     modifier: Modifier = Modifier
 ) {
     val entries = rememberForYouEntries(
         toplists = toplists,
         recommendPlaylists = recommendPlaylists,
+        personalFmMode = personalFmMode,
+        fmCoverUrls = fmCoverUrls,
+        isFmPlaying = isFmPlaying,
+        roamingCoverUrl = roamingCoverUrl,
+        hotTopCoverUrl = hotTopCoverUrl,
+        isRoamingPlaying = isRoamingPlaying,
         onHotlistClick = onHotlistClick,
-        onIntelligenceClick = onIntelligenceClick,
+        onPersonalFmClick = onPersonalFmClick,
         onRadarClick = onRadarClick,
         onRoamingClick = onRoamingClick
     )
@@ -100,7 +115,7 @@ fun HomeHighlightsSection(
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val cardWidth = rememberHomeCardWidth(maxWidth)
 
-        if (sideBySide && dailySongs.isNotEmpty()) {
+        if (sideBySide && showForYou && dailySongs.isNotEmpty()) {
             val forYouWidth = min(
                 HomeEdgePadding + cardWidth * entries.size + HomeCardGap * entries.size,
                 maxWidth * FOR_YOU_SIDE_MAX_FRACTION
@@ -134,12 +149,14 @@ fun HomeHighlightsSection(
                             .padding(horizontal = HomeEdgePadding)
                     )
                 }
-                ForYouSection(
-                    entries = entries,
-                    cardWidth = cardWidth,
-                    contentPadding = PaddingValues(horizontal = HomeEdgePadding),
-                    modifier = Modifier.fillMaxWidth().padding(top = HomeSectionSpacing)
-                )
+                if (showForYou) {
+                    ForYouSection(
+                        entries = entries,
+                        cardWidth = cardWidth,
+                        contentPadding = PaddingValues(horizontal = HomeEdgePadding),
+                        modifier = Modifier.fillMaxWidth().padding(top = HomeSectionSpacing)
+                    )
+                }
             }
         }
     }
@@ -154,41 +171,61 @@ private fun DailySpotlightSection(
     cardMinHeight: Dp = 0.dp
 ) {
     Column(modifier = modifier) {
-        HomeSectionTitle(text = "今日为你推荐")
+        HomeSectionTitle(text = S.home.todayForYouTitle)
         DailySpotlightCard(songs = songs, onOpen = onOpen, onPlay = onPlay, minHeight = cardMinHeight)
     }
 }
 
+// 首页封面卡统一取色：浅色用与播放页一致的浓色中调（避免向黑混色在白底上发脏），深色向黑压暗。
+// slot 为卡位，取色完成前先用该卡位上次的颜色；都没有或取色失败时用 initialBase，为空则用 fallback
+@Composable
+internal fun rememberCoverCardColor(
+    slot: String,
+    coverUrl: String,
+    initialBase: Color?,
+    fallback: Color,
+    label: String
+): Color {
+    val context = LocalContext.current
+    val memory: CoverColorMemory = koinInject()
+    val baseColor = rememberCoverBase(memory, slot, coverUrl) { url ->
+        extractBaseColorFromUrl(context, url).takeUnless { it == FallbackBase }
+    } ?: initialBase
+    val isDark = MelodiaColors.IsDark
+    val color by animateColorAsState(
+        targetValue = baseColor
+            ?.let { coverBase(CoverGroup.CARDS, it) }
+            ?.let { if (isDark) lerp(it, Color.Black, SPOTLIGHT_DARKEN_FRACTION) else immersiveMidFill(it) }
+            ?: fallback,
+        animationSpec = uiSpring(),
+        label = label
+    )
+    return color
+}
+
 // 底色取自首曲封面
 @Composable
-private fun DailySpotlightCard(
+internal fun DailySpotlightCard(
     songs: List<DailySong>,
     onOpen: () -> Unit,
     onPlay: () -> Unit,
     minHeight: Dp
 ) {
-    val context = LocalContext.current
     val coverUrl = songs.firstOrNull()?.al?.picUrl.orEmpty()
-    var baseColor by remember { mutableStateOf(FallbackBase) }
-    LaunchedEffect(coverUrl) {
-        if (coverUrl.isNotBlank()) {
-            baseColor = extractBaseColorFromUrl(context, coverUrl)
-        }
-    }
-    // 浅色下改用与播放页一致的浓色中调，避免向黑混色在白底上发脏
-    val isDark = MelodiaColors.IsDark
-    val containerColor by animateColorAsState(
-        targetValue = coverBase(CoverGroup.CARDS, baseColor)?.let { if (isDark) lerp(it, Color.Black, SPOTLIGHT_DARKEN_FRACTION) else immersiveMidFill(it) }
-            ?: MelodiaColors.ShellFill,
-        animationSpec = uiSpring(),
+    val containerColor = rememberCoverCardColor(
+        slot = "home_daily",
+        coverUrl = coverUrl,
+        initialBase = FallbackBase,
+        fallback = MelodiaColors.ShellFill,
         label = "daily_spotlight_color"
     )
     val today = remember { LocalDate.now() }
     val countColor = MelodiaColors.OnCoverCard
-    val trackLine = remember(songs, countColor) {
+    val h = S.home
+    val trackLine = remember(songs, countColor, h) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Bold)) {
-                append("${songs.size} 首")
+                append(h.songCountBadge(songs.size))
             }
             songs.take(SPOTLIGHT_TRACK_PREVIEW_COUNT).forEach { song ->
                 append(" · ")
@@ -220,14 +257,14 @@ private fun DailySpotlightCard(
             )
             Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(
-                    text = "每日推荐",
+                    text = h.dailyRecommendTitle,
                     color = MelodiaColors.OnCoverCard,
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
                 Text(
-                    text = "根据你的口味 · ${today.monthValue}月${today.dayOfMonth}日",
+                    text = h.dailyRecommendDateSubtitle(today.monthValue, today.dayOfMonth),
                     color = MelodiaColors.OnCoverCard.copy(alpha = 0.7f),
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -256,8 +293,8 @@ private fun DailySpotlightCard(
                 containerColor = MelodiaColors.OnCoverCard
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = "播放每日推荐",
+                    imageVector = MelodiaIcons.Play,
+                    contentDescription = h.playDailyRecommendDesc,
                     tint = MelodiaColors.OnCoverCardInverse,
                     modifier = Modifier.size(24.dp)
                 )

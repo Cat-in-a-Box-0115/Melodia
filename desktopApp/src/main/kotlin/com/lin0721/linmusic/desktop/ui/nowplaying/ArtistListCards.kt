@@ -32,8 +32,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.ArtistAlbum
 import com.lin0721.linmusic.core.model.ArtistInfo
+import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
@@ -49,14 +51,17 @@ private const val SCROLL_MS = 300
 
 // 艺人的更多专辑：横向列表，点击进入专辑
 @Composable
-fun ArtistAlbumsCard(albums: List<ArtistAlbum>, artistName: String?, modifier: Modifier = Modifier) {
+fun ArtistAlbumsCard(albums: List<ArtistAlbum>, artistName: String?, modifier: Modifier = Modifier, kugou: Boolean = false) {
     val navigator = LocalDesktopNavigator.current
     InfoCard(artistAlbumsTitle(artistName), modifier) {
         HoverArrowRow(Modifier.padding(top = 12.dp)) {
             items(albums, key = { it.id }) { album ->
                 Column(
                     Modifier.width(AlbumWidth).clip(RoundedCornerShape(8.dp)).pointerHoverIcon(PointerIcon.Hand)
-                        .clickable { navigator.openAlbum(album.id, album.name) }
+                        .clickable {
+                            if (kugou) navigator.openPlaylistEntity(AlbumId.kugou(album.id.toString()).canonical, album.name, true)
+                            else navigator.openAlbum(album.id, album.name)
+                        }
                         .padding(4.dp)
                 ) {
                     Cover(album.picUrl, AlbumWidth - 8.dp, shape = RoundedCornerShape(8.dp))
@@ -78,7 +83,7 @@ fun ArtistAlbumsCard(albums: List<ArtistAlbum>, artistName: String?, modifier: M
 @Composable
 fun SimilarArtistsCard(artists: List<ArtistInfo>, modifier: Modifier = Modifier) {
     val navigator = LocalDesktopNavigator.current
-    InfoCard("探索类似艺人", modifier) {
+    InfoCard(S.player.core.similarArtistsTitle, modifier) {
         HoverArrowRow(Modifier.padding(top = 12.dp)) {
             items(artists, key = { it.id }) { artist ->
                 Column(
@@ -119,7 +124,7 @@ private fun HoverArrowRow(modifier: Modifier = Modifier, content: LazyListScope.
     }
     Box(modifier.fillMaxWidth().hoverable(hoverSource)) {
         LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(8.dp), content = content)
-        ScrollArrow(hovered && state.canScrollBackward, left = true, "向左", Modifier.align(Alignment.CenterStart)) { scrollBy(-1) }
-        ScrollArrow(hovered && state.canScrollForward, left = false, "向右", Modifier.align(Alignment.CenterEnd)) { scrollBy(1) }
+        ScrollArrow(hovered && state.canScrollBackward, left = true, S.desktop.scrollLeftDesc, Modifier.align(Alignment.CenterStart)) { scrollBy(-1) }
+        ScrollArrow(hovered && state.canScrollForward, left = false, S.desktop.scrollRightDesc, Modifier.align(Alignment.CenterEnd)) { scrollBy(1) }
     }
 }

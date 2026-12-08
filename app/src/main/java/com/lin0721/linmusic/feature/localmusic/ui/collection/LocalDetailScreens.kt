@@ -2,6 +2,7 @@ package com.lin0721.linmusic.feature.localmusic.ui.collection
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,11 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,14 +32,23 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.LocalMusicStrings
 import com.lin0721.linmusic.core.ui.components.EmptyState
+import com.lin0721.linmusic.core.ui.components.CoverPreviewBounds
+import com.lin0721.linmusic.core.ui.components.LocalCoverPreview
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
+import com.lin0721.linmusic.core.ui.components.toCoverPreviewBounds
 import com.lin0721.linmusic.core.ui.components.SecondaryScreenScaffold
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -68,6 +73,9 @@ import com.lin0721.linmusic.feature.localmusic.ui.components.LocalPlayShuffleBut
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalSectionHeader
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalTrackRow
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import com.lin0721.linmusic.core.ui.icons.Album
 
 private val ArtistAvatarSize = 96.dp
 private val AlbumCoverSize = 132.dp
@@ -91,10 +99,11 @@ fun LocalArtistScreen(
         artist?.tracks?.mapNotNull { library.album(it.albumKey) }?.filterNot { it.isUnknown }?.distinctBy { it.key }.orEmpty()
     }
 
+    val strings = S.localMusic
     Box(modifier = Modifier.fillMaxSize().background(MelodiaColors.PageFill)) {
         LocalLibraryStateGate(viewModel) { state ->
             if (artist == null) {
-                MissingContent(title = "该歌手已没有本地歌曲", onBack = navigation.onBack)
+                MissingContent(title = strings.artistMissingTitle, onBack = navigation.onBack)
                 return@LocalLibraryStateGate
             }
             LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md)) {
@@ -109,12 +118,12 @@ fun LocalArtistScreen(
                                 sourceUri = artist.tracks.first().uri,
                                 size = ArtistAvatarSize,
                                 shape = CircleShape,
-                                fallbackIcon = Icons.Rounded.Person
+                                fallbackIcon = MelodiaIcons.Person
                             )
                             Spacer(Modifier.width(MelodiaSpacing.md))
                             Column {
                                 Text(
-                                    text = artist.name,
+                                    text = strings.displayArtist(artist.name),
                                     color = MelodiaColors.TextPrimary,
                                     fontSize = 24.sp,
                                     fontWeight = FontWeight.Bold,
@@ -122,7 +131,7 @@ fun LocalArtistScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${artist.tracks.size} 首 · ${artist.albumCount} 张专辑",
+                                    text = strings.artistSummary(artist.tracks.size, artist.albumCount),
                                     color = MelodiaColors.TextPrimary.copy(alpha = 0.7f),
                                     fontSize = 13.sp
                                 )
@@ -136,7 +145,7 @@ fun LocalArtistScreen(
                     }
                 }
                 if (albums.isNotEmpty()) {
-                    item(key = "albums_header") { LocalSectionHeader("专辑") }
+                    item(key = "albums_header") { LocalSectionHeader(strings.tabAlbums) }
                     item(key = "albums") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = MelodiaSpacing.md),
@@ -145,8 +154,8 @@ fun LocalArtistScreen(
                             items(albums, key = { it.key }) { album ->
                                 LocalAlbumCard(
                                     coverSourceUri = album.coverSourceUri,
-                                    title = album.name,
-                                    subtitle = albumMeta(album),
+                                    title = strings.displayAlbum(album.name),
+                                    subtitle = albumMeta(album, strings),
                                     width = ArtistAlbumCardWidth,
                                     onClick = { navigation.openAlbum(album.key) }
                                 )
@@ -154,10 +163,10 @@ fun LocalArtistScreen(
                         }
                     }
                 }
-                item(key = "songs_header") { LocalSectionHeader("歌曲") }
+                item(key = "songs_header") { LocalSectionHeader(strings.tabSongs) }
                 trackItems(
                     tracks = artist.tracks,
-                    subtitleOf = { it.albumName },
+                    subtitleOf = { strings.displayAlbum(it.albumName) },
                     playingMediaId = playingMediaId,
                     isPlaying = isPlaying,
                     viewModel = viewModel,
@@ -196,10 +205,11 @@ fun LocalAlbumScreen(
     LocalSelectionLifecycle(viewModel, selecting = success?.isSelectionMode == true)
     val album = library.album(albumKey)
 
+    val strings = S.localMusic
     Box(modifier = Modifier.fillMaxSize().background(MelodiaColors.PageFill)) {
         LocalLibraryStateGate(viewModel) { state ->
             if (album == null) {
-                MissingContent(title = "该专辑已没有本地歌曲", onBack = navigation.onBack)
+                MissingContent(title = strings.albumMissingTitle, onBack = navigation.onBack)
                 return@LocalLibraryStateGate
             }
             LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md)) {
@@ -208,18 +218,37 @@ fun LocalAlbumScreen(
                         coverSourceUri = album.coverSourceUri,
                         onBack = navigation.onBack,
                         actions = { LocalSelectionActions(state, album.tracks, viewModel) { confirmDelete = true } }
-                    ) {
+                    ) { coverUrl ->
+                        val coverPreview = LocalCoverPreview.current
+                        val haptic = LocalHapticFeedback.current
+                        var coverBounds by remember { mutableStateOf<CoverPreviewBounds?>(null) }
                         Row(verticalAlignment = Alignment.Bottom) {
                             LocalCover(
                                 sourceUri = album.coverSourceUri,
                                 size = AlbumCoverSize,
                                 shape = RoundedCornerShape(8.dp),
-                                fallbackIcon = Icons.Rounded.Album
+                                fallbackIcon = MelodiaIcons.Album,
+                                modifier = Modifier
+                                    .onGloballyPositioned { coverBounds = it.toCoverPreviewBounds() }
+                                    .then(
+                                        if (!coverUrl.isNullOrBlank()) {
+                                            Modifier.pointerInput(coverUrl, album.name) {
+                                                detectTapGestures(
+                                                    onLongPress = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        coverPreview.open(coverUrl, strings.displayAlbum(album.name), coverBounds)
+                                                    }
+                                                )
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             )
                             Spacer(Modifier.width(MelodiaSpacing.md))
                             Column {
                                 Text(
-                                    text = album.name,
+                                    text = strings.displayAlbum(album.name),
                                     color = MelodiaColors.TextPrimary,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Bold,
@@ -227,7 +256,7 @@ fun LocalAlbumScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${album.artist} ›",
+                                    text = "${strings.displayArtist(album.artist)} ›",
                                     color = MelodiaColors.TextPrimary.copy(alpha = 0.85f),
                                     fontSize = 14.sp,
                                     maxLines = 1,
@@ -239,7 +268,7 @@ fun LocalAlbumScreen(
                                         }
                                 )
                                 Text(
-                                    text = albumMeta(album, withDuration = true),
+                                    text = albumMeta(album, strings, withDuration = true),
                                     color = MelodiaColors.TextPrimary.copy(alpha = 0.6f),
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(top = 2.dp)
@@ -255,87 +284,13 @@ fun LocalAlbumScreen(
                 }
                 trackItems(
                     tracks = album.tracks,
-                    subtitleOf = { it.artist },
+                    subtitleOf = { strings.displayArtist(it.artist) },
                     playingMediaId = playingMediaId,
                     isPlaying = isPlaying,
                     viewModel = viewModel,
                     state = state,
                     showTrackNumber = true
                 )
-            }
-        }
-    }
-
-    LocalTrackActionsHost(viewModel = viewModel, navigation = navigation)
-
-    if (confirmDelete) {
-        LocalBatchDeleteDialog(
-            count = success?.selectedUris?.size ?: 0,
-            onConfirm = {
-                viewModel.deleteSelected()
-                confirmDelete = false
-            },
-            onDismiss = { confirmDelete = false }
-        )
-    }
-}
-
-@Composable
-fun LocalFolderScreen(
-    path: String,
-    navigation: LocalMusicNavigation,
-    viewModel: LocalMusicViewModel = koinViewModel()
-) {
-    val library by viewModel.library.collectAsStateWithLifecycle()
-    val playingMediaId by viewModel.playingMediaId.collectAsStateWithLifecycle()
-    val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    val success = uiState as? LocalMusicUiState.Success
-    var confirmDelete by remember { mutableStateOf(false) }
-    LocalSelectionLifecycle(viewModel, selecting = success?.isSelectionMode == true)
-    val folder = library.folder(path)
-
-    SecondaryScreenScaffold(
-        title = folder?.name ?: path.substringAfterLast('/'),
-        onBack = navigation.onBack,
-        actions = {
-            if (success != null && folder != null) {
-                LocalSelectionActions(success, folder.tracks, viewModel) { confirmDelete = true }
-            }
-        }
-    ) {
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            LocalLibraryStateGate(viewModel) { state ->
-                if (folder == null) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyState(icon = Icons.Rounded.LibraryMusic, title = "该文件夹已没有本地歌曲")
-                    }
-                    return@LocalLibraryStateGate
-                }
-                LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md)) {
-                    item(key = "header") {
-                        Column(modifier = Modifier.padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.sm)) {
-                            Text(
-                                text = "${folder.tracks.size} 首 · ${folder.path}",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 12.sp
-                            )
-                            Spacer(Modifier.height(MelodiaSpacing.sm))
-                            LocalPlayShuffleButtons(
-                                onPlay = { viewModel.playTracks(folder.tracks) },
-                                onShuffle = { viewModel.playTracks(folder.tracks, shuffle = true) }
-                            )
-                        }
-                    }
-                    trackItems(
-                        tracks = folder.tracks,
-                        subtitleOf = { it.artist },
-                        playingMediaId = playingMediaId,
-                        isPlaying = isPlaying,
-                        viewModel = viewModel,
-                        state = state
-                    )
-                }
             }
         }
     }
@@ -394,16 +349,16 @@ private fun LocalSelectionLifecycle(viewModel: LocalMusicViewModel, selecting: B
 private fun MissingContent(title: String, onBack: () -> Unit) {
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         MelodiaIconButton(onClick = onBack, modifier = Modifier.padding(MelodiaSpacing.xs)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MelodiaColors.TextPrimary)
+            Icon(MelodiaIcons.ArrowBack, contentDescription = S.localMusic.backDesc, tint = MelodiaColors.TextPrimary)
         }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState(icon = Icons.Rounded.LibraryMusic, title = title)
+            EmptyState(icon = MelodiaIcons.Library, title = title)
         }
     }
 }
 
-private fun albumMeta(album: LocalAlbum, withDuration: Boolean = false): String = listOfNotNull(
+private fun albumMeta(album: LocalAlbum, strings: LocalMusicStrings, withDuration: Boolean = false): String = listOfNotNull(
     album.year?.toString(),
-    "${album.tracks.size} 首",
-    album.totalDurationMs.takeIf { withDuration && it > 0 }?.let { "${(it / 60_000).coerceAtLeast(1)} 分钟" }
+    strings.songCount(album.tracks.size),
+    album.totalDurationMs.takeIf { withDuration && it > 0 }?.let { strings.durationMinutes((it / 60_000).coerceAtLeast(1)) }
 ).joinToString(" · ")

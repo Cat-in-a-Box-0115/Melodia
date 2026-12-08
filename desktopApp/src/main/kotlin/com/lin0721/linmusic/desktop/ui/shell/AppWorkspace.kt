@@ -6,10 +6,10 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -21,18 +21,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import com.lin0721.linmusic.core.ui.theme.floatingOutline
 import com.lin0721.linmusic.desktop.data.LibraryMode
 import com.lin0721.linmusic.desktop.player.AudioOutputControl
 import com.lin0721.linmusic.desktop.ui.components.DesktopOverlays
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
+import com.lin0721.linmusic.desktop.ui.components.uiTween
 import com.lin0721.linmusic.desktop.ui.home.LocalPaneResizing
 import com.lin0721.linmusic.desktop.ui.library.LibraryPane
 import com.lin0721.linmusic.desktop.ui.library.LibraryExtrasEntry
+import com.lin0721.linmusic.desktop.ui.lyricsview.LYRICS_OVERLAY_SLIDE_MS
 import com.lin0721.linmusic.desktop.ui.lyricsview.LyricsViewOverlay
 import com.lin0721.linmusic.desktop.ui.navigation.DesktopFrameHost
 import com.lin0721.linmusic.desktop.ui.nowplaying.DockOverlay
@@ -42,14 +46,12 @@ import com.lin0721.linmusic.desktop.ui.nowplaying.rememberNowPlayingDockState
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
 import com.lin0721.linmusic.desktop.ui.theme.DesktopDimens
 
-private const val PAGE_ENTER_MS = 220
-private const val PAGE_EXIT_MS = 120
-private const val PAGE_ENTER_SCALE = 0.98f
+private const val PAGE_ENTER_MS = 140
+private const val PAGE_EXIT_MS = 90
 
-// 新页淡入并从略小放大到原尺寸，旧页只淡出；两页同尺寸，不需要尺寸过渡
+// 轻量快速淡入淡出，避免切页期间缩放整页产生离屏合成开销
 private val PageTransform = ContentTransform(
-    targetContentEnter = fadeIn(tween(PAGE_ENTER_MS, easing = LinearOutSlowInEasing)) +
-        scaleIn(tween(PAGE_ENTER_MS, easing = FastOutSlowInEasing), initialScale = PAGE_ENTER_SCALE),
+    targetContentEnter = fadeIn(tween(PAGE_ENTER_MS, easing = LinearOutSlowInEasing)),
     initialContentExit = fadeOut(tween(PAGE_EXIT_MS)),
     sizeTransform = null
 )
@@ -72,8 +74,11 @@ internal fun Workspace(
     val edgeHover = remember { EdgeHoverState() }
     BoxWithConstraints(modifier.trackEdgeHover(edgeHover)) {
         val available = maxWidth - DesktopDimens.PaneGap * 2
-        // 无曲目时下载面板与歌单评论也要能打开，右侧栏只承载它们
-        val hasTrack = hasNowPlaying || dockOverlay == DockOverlay.Downloads || dockOverlay == DockOverlay.PlaylistComments
+        // 无曲目时下载面板、歌单评论与设备面板也要能打开，右侧栏只承载它们
+        val hasTrack = hasNowPlaying ||
+            dockOverlay == DockOverlay.Downloads ||
+            dockOverlay == DockOverlay.PlaylistComments ||
+            dockOverlay == DockOverlay.Devices
         // 收起的侧栏完全让出空间，指针贴近边缘时才浮出拉手
         val dockShown = hasTrack && (dockOpen || dockOverlay != null)
         val libraryHidden = SidePanes.libraryHidden
@@ -83,18 +88,31 @@ internal fun Workspace(
             pane.libraryMode, available, dockState, measure.libraryDefaultWidth,
             pane.libraryStretch, pane.librarySpring, pane.resizing, pane::settleLibrarySpring, libraryHidden
         )
+        val paneWidthExtra = remember(workspace) { { workspace.centerWidthExtra } }
         CompositionLocalProvider(
-            LocalPaneWidthExtra provides { workspace.centerWidthExtra },
+            LocalPaneWidthExtra provides paneWidthExtra,
             LocalPaneResizing provides pane.resizing
         ) {
-            Row(Modifier.fillMaxSize().padding(horizontal = DesktopDimens.PaneGap)) {
+            val isLoggedIn = LocalDesktopNavigator.current.isLoggedIn
+            val shortcutsState = com.lin0721.linmusic.desktop.ui.library.rememberLibraryShortcutsState(state, deps, isLoggedIn)
+            // 打开全屏歌词时下层工作区同步向左推出整宽
+            val slideProgress by animateFloatAsState(
+                targetValue = if (lyricsView.isOpen) 1f else 0f,
+                animationSpec = uiTween(LYRICS_OVERLAY_SLIDE_MS, easing = FastOutSlowInEasing),
+                label = "workspaceSlide"
+            )
+            Row(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { translationX = -slideProgress * size.width }
+                    .padding(horizontal = DesktopDimens.PaneGap)
+            ) {
                 LibraryPane(
                     mode = pane.libraryMode,
                     width = workspace.libraryWidth,
                     defaultWidth = measure.libraryDefaultWidth,
                     expandedWidth = workspace.expandedWidth,
                     viewModel = deps.libraryViewModel,
-                    isLoggedIn = LocalDesktopNavigator.current.isLoggedIn,
+                    isLoggedIn = isLoggedIn,
                     onLoginClick = { state.showLogin = true },
                     onItemClick = state::openLibraryItem,
                     // 收起按钮改为完全隐藏，窄条形态仍可拖动缝隙得到
@@ -110,13 +128,14 @@ internal fun Workspace(
                     onFilterToggle = state::toggleLibraryFilter,
                     onSortOrderChange = state::setLibrarySortOrder,
                     extras = LibraryExtrasEntry(
-                        local = deps.localMusic,
-                        cloud = deps.cloudMusic,
+                        localProvider = { deps.localMusic },
+                        cloudProvider = { deps.cloudMusic },
                         selected = state.libraryExtra,
                         onToggle = state::toggleLibraryExtra,
                         onOpenLocal = state::openLocalPlaylist,
                         onOpenCloud = state::openCloud
                     ),
+                    shortcutsState = shortcutsState,
                     footer = {
                         PluginPageEntries(deps.plugins) { active ->
                             state.navigate(DesktopRoute.PluginPage(active.manifest.id, active.page.id))
@@ -166,7 +185,10 @@ internal fun Workspace(
                     songActions = deps.songActions,
                     onResizeStart = { pane.startDockDrag(dockState.width) },
                     onResize = { delta -> pane.dragDock(delta, measure.dockMax, dockOpen, state::closeDockByDrag) },
-                    onResizeEnd = pane::endDockDrag
+                    onResizeEnd = pane::endDockDrag,
+                    lanLink = deps.lanLink,
+                    remoteCoordinator = deps.remoteCoordinator,
+                    dlnaCastManager = deps.dlnaCastManager
                 )
             }
         }
@@ -200,7 +222,10 @@ internal fun Workspace(
                 onClose = state::closeOverlay,
                 modifier = Modifier.align(Alignment.CenterEnd).padding(DesktopDimens.PaneGap)
                     .width(pane.dockWidthPref.coerceIn(DesktopDimens.NowPlayingMinWidth, DesktopDimens.NowPlayingMaxWidth))
-                    .fillMaxHeight()
+                    .fillMaxHeight(),
+                lanLink = deps.lanLink,
+                remoteCoordinator = deps.remoteCoordinator,
+                dlnaCastManager = deps.dlnaCastManager
             )
         }
     }

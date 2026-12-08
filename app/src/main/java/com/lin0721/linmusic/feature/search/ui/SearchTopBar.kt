@@ -26,11 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AccountCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -60,6 +56,9 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.MusicNote
 
 private const val BAR_ANIM_DURATION = 250
 
@@ -81,6 +80,8 @@ internal fun SearchTopBar(
 ) {
     val isDiscovery = mode == SearchMode.Discovery
     val barTween = uiTween<Float>(BAR_ANIM_DURATION, easing = FastOutSlowInEasing)
+    val searchStrings = S.search
+    val common = S.common
 
     Column(modifier = Modifier.fillMaxWidth()) {
         AnimatedVisibility(
@@ -97,7 +98,7 @@ internal fun SearchTopBar(
                 if (avatarUrl != null) {
                     AsyncImage(
                         model = "$avatarUrl?param=200y200",
-                        contentDescription = "打开侧边栏",
+                        contentDescription = searchStrings.openSidebarDesc,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(36.dp)
@@ -106,8 +107,8 @@ internal fun SearchTopBar(
                     )
                 } else {
                     Icon(
-                        Icons.Rounded.AccountCircle,
-                        contentDescription = "打开侧边栏",
+                        MelodiaIcons.Person,
+                        contentDescription = searchStrings.openSidebarDesc,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
                             .size(36.dp)
@@ -116,7 +117,7 @@ internal fun SearchTopBar(
                 }
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "搜索",
+                    text = searchStrings.searchTitle,
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 26.sp,
                     fontWeight = FontWeight.Bold,
@@ -124,8 +125,8 @@ internal fun SearchTopBar(
                 )
                 MelodiaIconButton(onClick = onOpenRecognition) {
                     Icon(
-                        Icons.Rounded.MusicNote,
-                        contentDescription = "听歌识曲",
+                        MelodiaIcons.MusicNote,
+                        contentDescription = searchStrings.audioRecognitionDesc,
                         tint = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -156,7 +157,7 @@ internal fun SearchTopBar(
                 exit = shrinkHorizontally(uiTween(BAR_ANIM_DURATION, easing = FastOutSlowInEasing)) + fadeOut(barTween)
             ) {
                 MelodiaTextButton(onClick = onCancel) {
-                    Text(text = "取消", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
+                    Text(text = common.cancel, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
                 }
             }
         }
@@ -207,7 +208,7 @@ private fun SearchField(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            Icons.Rounded.Search,
+            MelodiaIcons.Search,
             contentDescription = null,
             tint = hintColor,
             modifier = Modifier.size(20.dp)
@@ -258,8 +259,8 @@ private fun SearchField(
             ) {
                 MelodiaIconButton(onClick = { onQueryChange("") }) {
                     Icon(
-                        Icons.Rounded.Close,
-                        contentDescription = "清空搜索框",
+                        MelodiaIcons.Close,
+                        contentDescription = S.search.clearSearchBoxDesc,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )

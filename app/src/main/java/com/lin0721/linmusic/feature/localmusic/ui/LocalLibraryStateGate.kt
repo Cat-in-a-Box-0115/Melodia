@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,11 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.ErrorState
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.SearchResultRowSkeleton
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
 private const val SKELETON_ROW_COUNT = 8
 
@@ -58,16 +58,16 @@ fun LocalLibraryStateGate(
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     EmptyState(
-                        icon = Icons.Rounded.LibraryMusic,
-                        title = "需要访问设备存储权限",
+                        icon = MelodiaIcons.Library,
+                        title = S.localMusic.permissionRequiredTitle,
                         subtitle = if (alreadyDenied) {
-                            "才能扫描并展示手机里的音频文件，请到系统设置里手动开启"
+                            S.localMusic.permissionDeniedSubtitle
                         } else {
-                            "用于扫描并展示手机里已有的音频文件"
+                            S.localMusic.permissionPromptSubtitle
                         }
                     )
                     MelodiaButton(onClick = { permissionLauncher.launch(state.permission) }) {
-                        Text("授权", color = MaterialTheme.colorScheme.onPrimary)
+                        Text(S.localMusic.grantPermissionAction, color = MaterialTheme.colorScheme.onPrimary)
                     }
                 }
             }
@@ -75,7 +75,7 @@ fun LocalLibraryStateGate(
 
         is LocalMusicUiState.Error -> {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ErrorState(message = state.message, onRetry = { viewModel.load() })
+                ErrorState(message = state.message ?: S.localMusic.scanFailedError, onRetry = { viewModel.load() })
             }
         }
 

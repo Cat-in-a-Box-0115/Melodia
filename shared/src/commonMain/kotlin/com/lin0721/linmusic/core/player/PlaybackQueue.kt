@@ -229,6 +229,29 @@ class PlaybackQueue {
         return true
     }
 
+    // 翻转队列顺序（正序 <-> 倒序），保持当前正在播放曲目不变；返回是否发生变化
+    fun reverseOrder(): Boolean {
+        if (originalItems.size <= 1) return false
+        val current = currentItem()
+        val wasShuffle = _playMode.value == PlayMode.SHUFFLE
+        originalItems = originalItems.reversed()
+        if (wasShuffle) {
+            _playMode.value = PlayMode.LIST_LOOP
+            playItems = originalItems
+            _currentIndex.value = if (current != null) {
+                originalItems.indexOfFirst { it.songId == current.songId }.takeIf { it >= 0 } ?: 0
+            } else {
+                _currentIndex.value
+            }
+        } else {
+            val cur = _currentIndex.value
+            playItems = playItems.reversed()
+            _currentIndex.value = if (cur in playItems.indices) playItems.size - 1 - cur else cur
+        }
+        _items.value = playItems
+        return true
+    }
+
     // 切换播放模式并按新模式重排实际播放顺序
     fun applyMode(newMode: PlayMode, currentItem: QueueItem?) {
         _playMode.value = newMode
@@ -264,6 +287,31 @@ class PlaybackQueue {
             _items.value = emptyList()
         }
         return currentTrackItem
+    }
+
+    // 清除当前曲目之后的未播曲目，保留已播与当前正在播放的曲目
+    fun clearUpcoming() {
+        val curIndex = _currentIndex.value
+        if (curIndex !in playItems.indices || curIndex >= playItems.lastIndex) return
+        val kept = playItems.subList(0, curIndex + 1).toList()
+        playItems = kept
+        originalItems = kept
+        _items.value = playItems
+    }
+
+    // 完全清空播放队列、上下文与漫游快照
+    fun clear() {
+        originalItems = emptyList()
+        playItems = emptyList()
+        _currentIndex.value = -1
+        _items.value = emptyList()
+        _playContext.value = null
+        _playSource.value = null
+        hasSnapshot = false
+        snapshotItems = emptyList()
+        snapshotIndex = -1
+        snapshotContext = null
+        snapshotSource = null
     }
 
     // 备份当前队列与播放上下文，供退出漫游/心动模式时还原

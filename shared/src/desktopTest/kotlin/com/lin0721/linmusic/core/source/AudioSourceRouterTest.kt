@@ -1,9 +1,11 @@
 package com.lin0721.linmusic.core.source
 
+import com.lin0721.linmusic.core.model.PlaybackSourceKind
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.network.NetworkStateProvider
 import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
+import com.lin0721.linmusic.core.player.TrackLoudness
 import com.lin0721.linmusic.core.player.data.SongPlaybackInfo
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
@@ -63,12 +65,14 @@ class AudioSourceRouterTest {
         override fun getRawLyrics(songId: Long): Flow<Result<String>> = emptyFlow()
         override fun getSimilarSongs(songId: Long): Flow<Result<List<Track>>> = emptyFlow()
         override fun getIntelligenceSongs(songId: Long, playlistId: Long): Flow<Result<List<Track>>> = emptyFlow()
+        override fun getPersonalFmSongs(mode: com.lin0721.linmusic.core.player.PersonalFmMode): Flow<Result<List<Track>>> = emptyFlow()
+        override fun trashFmSong(songId: Long, playedSeconds: Long): Flow<Result<Unit>> = emptyFlow()
         override fun reportStartPlay(songId: Long, source: PlaySource?): Flow<Result<Unit>> = emptyFlow()
         override fun reportPlayEnd(songId: Long, playedSeconds: Long, source: PlaySource?): Flow<Result<Unit>> = emptyFlow()
         override val playlistRecorded: SharedFlow<Long> = MutableSharedFlow()
     }
 
-    private val fullOfficial = SongPlaybackInfo(url = "http://official/full.mp3", level = "lossless", gainDb = -3.0)
+    private val fullOfficial = SongPlaybackInfo(url = "http://official/full.mp3", level = "lossless", loudness = TrackLoudness(-11.0, 0.5))
     private val trialOfficial = SongPlaybackInfo(url = "http://official/trial.mp3", isFreeTrial = true)
     private val pluginHit = SourceResult(url = "http://plugin/ok.mp3", platform = MusicPlatform.LX)
 
@@ -97,7 +101,7 @@ class AudioSourceRouterTest {
         val plugin = FakeProvider(pluginHit)
         val routed = router(FakeOfficial(fullOfficial), listOf(plugin), pluginFirst = false)
 
-        assertEquals(fullOfficial, routed.getSongPlaybackInfo(1L).first().getOrThrow())
+        assertEquals(fullOfficial.copy(source = PlaybackSourceKind.OFFICIAL), routed.getSongPlaybackInfo(1L).first().getOrThrow())
         assertEquals(0, plugin.calls)
     }
 
@@ -110,15 +114,17 @@ class AudioSourceRouterTest {
 
         assertEquals("http://plugin/ok.mp3", info.url)
         assertNull(info.level)
-        assertNull(info.gainDb)
+        assertNull(info.loudness)
         assertEquals(0, official.calls)
+        assertEquals(PlaybackSourceKind.COMMUNITY, info.source)
+        assertEquals("自定义插件", info.sourceName)
     }
 
     @Test
     fun pluginMissFallsBackToOfficial() = runTest {
         val routed = router(FakeOfficial(fullOfficial), listOf(FakeProvider(null)))
 
-        assertEquals(fullOfficial, routed.getSongPlaybackInfo(1L).first().getOrThrow())
+        assertEquals(fullOfficial.copy(source = PlaybackSourceKind.OFFICIAL), routed.getSongPlaybackInfo(1L).first().getOrThrow())
     }
 
     @Test
@@ -126,7 +132,7 @@ class AudioSourceRouterTest {
         val trial = SourceResult(url = "http://plugin/full.mp3", platform = MusicPlatform.LX, isTrial = true)
         val routed = router(FakeOfficial(fullOfficial), listOf(FakeProvider(trial)))
 
-        assertEquals(fullOfficial, routed.getSongPlaybackInfo(1L).first().getOrThrow())
+        assertEquals(fullOfficial.copy(source = PlaybackSourceKind.OFFICIAL), routed.getSongPlaybackInfo(1L).first().getOrThrow())
     }
 
     @Test
@@ -134,7 +140,7 @@ class AudioSourceRouterTest {
         val plugin = FakeProvider(pluginHit)
         val routed = router(FakeOfficial(fullOfficial), listOf(plugin), fallback = false)
 
-        assertEquals(fullOfficial, routed.getSongPlaybackInfo(1L).first().getOrThrow())
+        assertEquals(fullOfficial.copy(source = PlaybackSourceKind.OFFICIAL), routed.getSongPlaybackInfo(1L).first().getOrThrow())
         assertEquals(0, plugin.calls)
     }
 
@@ -144,7 +150,7 @@ class AudioSourceRouterTest {
         val next = FakeProvider(pluginHit)
         val routed = router(FakeOfficial(fullOfficial), listOf(hung, next))
 
-        assertEquals(fullOfficial, routed.getSongPlaybackInfo(1L).first().getOrThrow())
+        assertEquals(fullOfficial.copy(source = PlaybackSourceKind.OFFICIAL), routed.getSongPlaybackInfo(1L).first().getOrThrow())
         assertEquals(10_000L, testScheduler.currentTime)
         assertEquals(0, next.calls)
     }

@@ -9,9 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -23,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.EntityCoverShape
 import com.lin0721.linmusic.core.ui.components.EntityRow
@@ -38,6 +37,7 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.feature.recent.domain.RecentSong
 import com.lin0721.linmusic.feature.recent.domain.groupByPlayDay
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
 private const val SKELETON_ROW_COUNT = 8
 
@@ -46,16 +46,20 @@ fun RecentPlayScreen(
     viewModel: RecentPlayViewModel = koinViewModel(),
     onBack: () -> Unit,
     onPlaylistClick: (id: Long) -> Unit,
-    onAlbumClick: (id: Long) -> Unit
+    onAlbumClick: (id: Long) -> Unit,
+    onEntityClick: (entityId: String, isAlbum: Boolean) -> Unit = { _, _ -> }
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val selectedTab by viewModel.selectedTab.collectAsStateWithLifecycle()
     val nowPlaying by viewModel.playerManager.nowPlaying.collectAsStateWithLifecycle()
     val isPlaying by viewModel.playerManager.playWhenReady.collectAsStateWithLifecycle()
 
-    SecondaryScreenScaffold(title = "最近播放", onBack = onBack) {
+    val r = S.explore.recent
+    val tabLabels = remember(r) { RecentTab.entries.map { r.tabLabel(it) } }
+
+    SecondaryScreenScaffold(title = r.title, onBack = onBack) {
         FilterChipsRow(
-            items = RecentTab.entries.map { it.label },
+            items = tabLabels,
             selectedIndex = selectedTab.ordinal,
             onSelected = { index -> viewModel.selectTab(RecentTab.entries[index]) }
         )
@@ -81,7 +85,8 @@ fun RecentPlayScreen(
                     isPlaying = isPlaying,
                     onSongClick = { viewModel.playSong(it) },
                     onPlaylistClick = onPlaylistClick,
-                    onAlbumClick = onAlbumClick
+                    onAlbumClick = onAlbumClick,
+                    onEntityClick = onEntityClick
                 )
             }
         }
@@ -97,7 +102,8 @@ private fun RecentPlayList(
     isPlaying: Boolean,
     onSongClick: (RecentSong) -> Unit,
     onPlaylistClick: (id: Long) -> Unit,
-    onAlbumClick: (id: Long) -> Unit
+    onAlbumClick: (id: Long) -> Unit,
+    onEntityClick: (entityId: String, isAlbum: Boolean) -> Unit
 ) {
     val isEmpty = when (tab) {
         RecentTab.SONG -> state.songs.isEmpty()
@@ -105,20 +111,21 @@ private fun RecentPlayList(
         RecentTab.ALBUM -> state.albums.isEmpty()
     }
 
+    val r = S.explore.recent
     if (isEmpty) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             EmptyState(
-                icon = Icons.Rounded.History,
-                title = "还没有${tab.label}播放记录"
+                icon = MelodiaIcons.History,
+                title = r.emptyTitle(r.tabLabel(tab))
             )
         }
         return
     }
 
-    // 按天分区块，切 Tab 才需重算；服务端已按时间降序返回，分组不改变顺序
-    val songGroups = remember(state.songs) { state.songs.groupByPlayDay { it.playTime } }
-    val playlistGroups = remember(state.playlists) { state.playlists.groupByPlayDay { it.playTime } }
-    val albumGroups = remember(state.albums) { state.albums.groupByPlayDay { it.playTime } }
+    // 按天分区块，切 Tab 或切换语言才需重算；服务端已按时间降序返回，分组不改变顺序
+    val songGroups = remember(state.songs, r) { state.songs.groupByPlayDay { it.playTime } }
+    val playlistGroups = remember(state.playlists, r) { state.playlists.groupByPlayDay { it.playTime } }
+    val albumGroups = remember(state.albums, r) { state.albums.groupByPlayDay { it.playTime } }
 
     LazyColumn(
         contentPadding = PaddingValues(
@@ -128,9 +135,14 @@ private fun RecentPlayList(
     ) {
         when (tab) {
             RecentTab.SONG -> {
-                songGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.track.id}" }) { song ->
+                songGroups.forEachIndexed { groupIndex, group ->
+                    if (group.label.isNotBlank()) {
+                        stickyHeader(key = "songs_header_${group.label}_$groupIndex") { DayHeader(group.label) }
+                    }
+                    itemsIndexed(
+                        items = group.items,
+                        key = { index, song -> "song_${groupIndex}_${index}_${song.track.id}" }
+                    ) { _, song ->
                         val track = song.track
                         SongRow(
                             data = SongRowData(
@@ -138,7 +150,9 @@ private fun RecentPlayList(
                                 title = track.name,
                                 artist = track.ar.joinToString(" / ") { it.name },
                                 coverUrl = track.al.picUrl,
-                                durationText = song.playedAtText.ifBlank { null }
+                                durationText = song.playedAtText.ifBlank { null },
+                                qualitySongId = track.id.takeIf { song.unified == null },
+                                maxBrLevel = track.privilege?.maxBrLevel
                             ),
                             isActive = currentTrackId == track.id.toString(),
                             isPlaying = isPlaying,
@@ -149,27 +163,38 @@ private fun RecentPlayList(
             }
 
             RecentTab.PLAYLIST -> {
-                playlistGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.id}" }) { playlist ->
+                playlistGroups.forEachIndexed { groupIndex, group ->
+                    if (group.label.isNotBlank()) {
+                        stickyHeader(key = "playlists_header_${group.label}_$groupIndex") { DayHeader(group.label) }
+                    }
+                    itemsIndexed(
+                        items = group.items,
+                        key = { index, playlist -> "playlist_${groupIndex}_${index}_${playlist.id}" }
+                    ) { _, playlist ->
                         EntityRow(
                             data = EntityRowData(
                                 id = playlist.id,
                                 title = playlist.name,
                                 subtitle = buildSubtitle(playlist.creatorName, playlist.playedAtText),
                                 coverUrl = playlist.coverUrl,
-                                coverShape = EntityCoverShape.Rounded
+                                coverShape = EntityCoverShape.Rounded,
+                                overlayLikedHeart = playlist.overlayLikedHeart
                             ),
-                            onClick = { onPlaylistClick(playlist.id) }
+                            onClick = { playlist.entityId?.let { onEntityClick(it, false) } ?: onPlaylistClick(playlist.id) }
                         )
                     }
                 }
             }
 
             RecentTab.ALBUM -> {
-                albumGroups.forEach { group ->
-                    stickyHeader(key = "header_${group.label}") { DayHeader(group.label) }
-                    items(group.items, key = { "${group.label}_${it.id}" }) { album ->
+                albumGroups.forEachIndexed { groupIndex, group ->
+                    if (group.label.isNotBlank()) {
+                        stickyHeader(key = "albums_header_${group.label}_$groupIndex") { DayHeader(group.label) }
+                    }
+                    itemsIndexed(
+                        items = group.items,
+                        key = { index, album -> "album_${groupIndex}_${index}_${album.id}" }
+                    ) { _, album ->
                         EntityRow(
                             data = EntityRowData(
                                 id = album.id,
@@ -178,7 +203,7 @@ private fun RecentPlayList(
                                 coverUrl = album.coverUrl,
                                 coverShape = EntityCoverShape.Rounded
                             ),
-                            onClick = { onAlbumClick(album.id) }
+                            onClick = { album.entityId?.let { onEntityClick(it, true) } ?: onAlbumClick(album.id) }
                         )
                     }
                 }

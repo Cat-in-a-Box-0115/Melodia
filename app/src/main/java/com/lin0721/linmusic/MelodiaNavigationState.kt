@@ -10,9 +10,15 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
+import com.lin0721.linmusic.core.platform.AlbumId
+import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.PlatformEntityId
+import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.platform.toDeterministicLegacyId
 import com.lin0721.linmusic.feature.home.ui.TAB_ALL
 import com.lin0721.linmusic.feature.home.ui.TAB_MUSIC
 import com.lin0721.linmusic.feature.profile.ui.FollowListMode
+import kotlin.math.absoluteValue
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -23,7 +29,7 @@ sealed class Screen {
     @Serializable
     data object Home : Screen()
     @Serializable
-    data class Playlist(val id: Long, val isAlbum: Boolean) : Screen()
+    data class Playlist(val id: Long, val isAlbum: Boolean, val entityId: String? = null) : Screen()
     @Serializable
     data object Search : Screen()
     @Serializable
@@ -31,7 +37,7 @@ sealed class Screen {
     @Serializable
     data object Settings : Screen()
     @Serializable
-    data class Artist(val id: Long) : Screen()
+    data class Artist(val id: Long, val entityId: String? = null) : Screen()
     @Serializable
     data class Radio(val id: Long) : Screen()
     // 「播客」tab 的二级页
@@ -46,6 +52,8 @@ sealed class Screen {
     // 「音乐」tab 的曲风详情
     @Serializable
     data class Style(val id: Long, val name: String) : Screen()
+    @Serializable
+    data object DailyRecommend : Screen()
     // 侧边栏二级页
     @Serializable
     data object RecentPlay : Screen()
@@ -66,13 +74,9 @@ sealed class Screen {
     @Serializable
     data object LocalAlbums : Screen()
     @Serializable
-    data object LocalFolders : Screen()
-    @Serializable
     data class LocalArtist(val name: String) : Screen()
     @Serializable
     data class LocalAlbum(val key: String) : Screen()
-    @Serializable
-    data class LocalFolder(val path: String) : Screen()
     @Serializable
     data object LocalPlaylists : Screen()
     @Serializable
@@ -81,6 +85,8 @@ sealed class Screen {
     data class LocalTagEditor(val uri: String) : Screen()
     @Serializable
     data object Message : Screen()
+    @Serializable
+    data class PrivateChat(val uid: Long) : Screen()
     @Serializable
     data object MyProfile : Screen()
     // 个人主页与关注/粉丝列表
@@ -92,6 +98,16 @@ sealed class Screen {
 
 // 回退栈栈帧：id 在整个应用生命周期内唯一，同一目标在栈里重复出现时仍可区分各自的页面现场
 data class NavEntry(val id: Long, val screen: Screen)
+
+// 返回手势会落到哪里，供预览使用；判定必须与 navigateBack() 保持一致
+sealed interface BackTarget {
+    // 换页：栈内上一页，或跨 tab 回到首选根 tab 的根页面
+    data class Entry(val entry: NavEntry) : BackTarget
+    // 主页内收起「最新」或回到「全部」，不换页
+    data object HomeCollapse : BackTarget
+    // 交还系统
+    data object Exit : BackTarget
+}
 
 // 应用级导航状态：主页/搜索/音乐库三个底栏 tab 各自持有一条独立回退栈，
 // 切 tab 只切换「当前激活栈」，不清空其余 tab 已经积累的浏览历史
@@ -112,7 +128,9 @@ class MelodiaNavigationState(
     initialLocalMusicIds: List<Long> = emptyList(),
     initialDownloadsIds: List<Long> = emptyList(),
     initialCloudIds: List<Long> = emptyList(),
-    initialMyProfileIds: List<Long> = emptyList()
+    initialMyProfileIds: List<Long> = emptyList(),
+    initialLocalPlaylistsStack: List<Screen> = listOf(Screen.LocalPlaylists),
+    initialLocalPlaylistsIds: List<Long> = emptyList()
 ) {
 
     private var nextEntryId = initialNextEntryId
@@ -138,9 +156,11 @@ class MelodiaNavigationState(
         .apply { addAll(buildEntries(initialCloudStack, initialCloudIds)) }
     private val myProfileStack = mutableStateListOf<NavEntry>()
         .apply { addAll(buildEntries(initialMyProfileStack, initialMyProfileIds)) }
+    private val localPlaylistsStack = mutableStateListOf<NavEntry>()
+        .apply { addAll(buildEntries(initialLocalPlaylistsStack, initialLocalPlaylistsIds)) }
 
     private val allStacks: List<List<NavEntry>>
-        get() = listOf(homeStack, searchStack, libraryStack, localMusicStack, downloadsStack, cloudStack, myProfileStack)
+        get() = listOf(homeStack, searchStack, libraryStack, localMusicStack, localPlaylistsStack, downloadsStack, cloudStack, myProfileStack)
 
     init {
         // 恢复的 id 可能大于计数器，避免之后分配出重复 id
@@ -159,7 +179,7 @@ class MelodiaNavigationState(
 
     private fun isTopLevelTab(screen: Screen): Boolean = when (screen) {
         Screen.Home, Screen.Search, Screen.Library,
-        Screen.LocalMusic, Screen.Downloads, Screen.Cloud, Screen.MyProfile -> true
+        Screen.LocalMusic, Screen.LocalPlaylists, Screen.Downloads, Screen.Cloud, Screen.MyProfile -> true
         else -> false
     }
 
@@ -167,6 +187,7 @@ class MelodiaNavigationState(
         Screen.Search -> searchStack
         Screen.Library -> libraryStack
         Screen.LocalMusic -> localMusicStack
+        Screen.LocalPlaylists -> localPlaylistsStack
         Screen.Downloads -> downloadsStack
         Screen.Cloud -> cloudStack
         Screen.MyProfile -> myProfileStack
@@ -243,6 +264,20 @@ class MelodiaNavigationState(
         }
     }
 
+    // 只读预测返回目标，分支顺序与 navigateBack() 保持一致
+    fun peekBackTarget(): BackTarget {
+        if (activeStack.size > 1) {
+            return BackTarget.Entry(activeStack[activeStack.size - 2])
+        }
+        if (activeTab != defaultRootTab) {
+            return BackTarget.Entry(stackFor(defaultRootTab).first())
+        }
+        if (defaultRootTab == Screen.Home && (showMusicNewWorks || homeTab != TAB_ALL)) {
+            return BackTarget.HomeCollapse
+        }
+        return BackTarget.Exit
+    }
+
     // true 表示这次返回顺带弹出了全屏播放器；false 表示已在当前 tab 根、切回了首选根 tab（或已在首选根 tab 根，交还系统处理）
     fun navigateBack(): Boolean {
         if (activeStack.size > 1) {
@@ -288,8 +323,60 @@ class MelodiaNavigationState(
         navigateTo(Screen.Playlist(id, isAlbum))
     }
 
+    fun openPlaylistEntity(entityId: String, isAlbum: Boolean) {
+        if (entityId == com.lin0721.linmusic.feature.library.ui.KUGOU_RECENT_PLAYLIST_ID) {
+            navigateTo(Screen.RecentPlay)
+            return
+        }
+        navigateTo(playlistScreenForEntity(entityId, isAlbum))
+    }
+
     fun openArtist(id: Long) {
         navigateTo(Screen.Artist(id))
+    }
+
+    fun openArtistEntity(entityId: String) {
+        navigateTo(artistScreenForEntity(entityId))
+    }
+
+    private fun playlistScreenForEntity(entityId: String, isAlbum: Boolean): Screen.Playlist {
+        val parsed: PlatformEntityId? = if (isAlbum) {
+            AlbumId.parseOrNull(entityId)
+        } else {
+            PlaylistId.parseOrNull(entityId)
+        }
+        parsed?.neteaseIdOrNull()?.let { neteaseId ->
+            return Screen.Playlist(id = neteaseId, isAlbum = isAlbum, entityId = null)
+        }
+        if (parsed != null) {
+            return Screen.Playlist(
+                id = parsed.toDeterministicLegacyId(),
+                isAlbum = isAlbum,
+                entityId = parsed.canonical
+            )
+        }
+        val numeric = entityId.toLongOrNull()
+        if (numeric != null && numeric >= 0L) {
+            return Screen.Playlist(id = numeric, isAlbum = isAlbum, entityId = null)
+        }
+        val legacyId = -1L - entityId.hashCode().toLong().absoluteValue
+        return Screen.Playlist(id = legacyId, isAlbum = isAlbum, entityId = entityId)
+    }
+
+    private fun artistScreenForEntity(entityId: String): Screen.Artist {
+        val parsed = ArtistId.parseOrNull(entityId)
+        parsed?.neteaseIdOrNull()?.let { neteaseId ->
+            return Screen.Artist(id = neteaseId, entityId = null)
+        }
+        if (parsed != null) {
+            return Screen.Artist(id = parsed.toDeterministicLegacyId(), entityId = parsed.canonical)
+        }
+        val numeric = entityId.toLongOrNull()
+        if (numeric != null && numeric >= 0L) {
+            return Screen.Artist(id = numeric, entityId = null)
+        }
+        val legacyId = -1L - entityId.hashCode().toLong().absoluteValue
+        return Screen.Artist(id = legacyId, entityId = entityId)
     }
 
     fun selectHomeTab(index: Int) {
@@ -327,12 +414,18 @@ class MelodiaNavigationState(
         navigateTo(Screen.Downloads)
     }
 
+    // 从首页、音乐库入口进入时压入当前栈，返回回到来源页；底栏本地音乐仍按标签切换
     fun openLocalMusic() {
-        navigateTo(Screen.LocalMusic)
+        if (activeTab == Screen.LocalMusic || activeStack.lastOrNull()?.screen == Screen.LocalMusic) return
+        activeStack.add(NavEntry(nextEntryId++, Screen.LocalMusic))
     }
 
     fun openMessage() {
         navigateTo(Screen.Message)
+    }
+
+    fun openPrivateChat(uid: Long) {
+        if (uid > 0L) navigateTo(Screen.PrivateChat(uid))
     }
 
     fun openMyProfile() {
@@ -379,6 +472,8 @@ class MelodiaNavigationState(
         downloadsIds = downloadsStack.map { it.id },
         cloudIds = cloudStack.map { it.id },
         myProfileIds = myProfileStack.map { it.id },
+        localPlaylistsStack = localPlaylistsStack.map { it.screen },
+        localPlaylistsIds = localPlaylistsStack.map { it.id },
         activeTabScreen = activeTab
     )
 }
@@ -403,6 +498,8 @@ internal data class NavigationSnapshot(
     val downloadsIds: List<Long> = emptyList(),
     val cloudIds: List<Long> = emptyList(),
     val myProfileIds: List<Long> = emptyList(),
+    val localPlaylistsStack: List<Screen> = listOf(Screen.LocalPlaylists),
+    val localPlaylistsIds: List<Long> = emptyList(),
     val activeTabScreen: Screen? = null
 )
 
@@ -413,6 +510,7 @@ private fun tabIndex(tab: Screen): Int = when (tab) {
     Screen.Downloads -> 4
     Screen.Cloud -> 5
     Screen.MyProfile -> 6
+    Screen.LocalPlaylists -> 7
     else -> 0
 }
 
@@ -423,6 +521,7 @@ private fun tabFromIndex(index: Int): Screen = when (index) {
     4 -> Screen.Downloads
     5 -> Screen.Cloud
     6 -> Screen.MyProfile
+    7 -> Screen.LocalPlaylists
     else -> Screen.Home
 }
 
@@ -455,7 +554,9 @@ private val MelodiaNavigationStateSaver: Saver<MelodiaNavigationState, String> =
                 initialLocalMusicIds = snapshot.localMusicIds,
                 initialDownloadsIds = snapshot.downloadsIds,
                 initialCloudIds = snapshot.cloudIds,
-                initialMyProfileIds = snapshot.myProfileIds
+                initialMyProfileIds = snapshot.myProfileIds,
+                initialLocalPlaylistsStack = snapshot.localPlaylistsStack.ifEmpty { listOf(Screen.LocalPlaylists) },
+                initialLocalPlaylistsIds = snapshot.localPlaylistsIds
             )
         }
     }

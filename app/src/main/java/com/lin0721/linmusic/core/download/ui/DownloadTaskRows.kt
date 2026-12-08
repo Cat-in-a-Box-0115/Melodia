@@ -7,20 +7,9 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,10 +32,23 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
 import com.lin0721.linmusic.core.download.DownloadTask
 import com.lin0721.linmusic.core.download.DownloadTaskStatus
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.DownloadStrings
 import com.lin0721.linmusic.core.model.getQualityDisplayName
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
+import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Pause
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.CheckCircle
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Drag
+import com.lin0721.linmusic.core.ui.icons.Refresh
+import com.lin0721.linmusic.core.ui.icons.ToTop
+import com.lin0721.linmusic.core.ui.icons.Unchecked
 
 internal val TrackGray: Color @Composable @ReadOnlyComposable get() = MelodiaColors.SurfaceLight
 internal val MutedText: Color @Composable @ReadOnlyComposable get() = MelodiaColors.TextTertiary
@@ -64,6 +66,7 @@ internal class TaskActions(
 // 普通模式的任务行：右侧为主要操作，长按弹出更多操作
 @Composable
 internal fun TaskRow(task: DownloadTask, queuePosition: Int?, actions: TaskActions) {
+    val strings = S.download
     var menuOpen by remember { mutableStateOf(false) }
     Box {
         Row(
@@ -83,23 +86,23 @@ internal fun TaskRow(task: DownloadTask, queuePosition: Int?, actions: TaskActio
                     Text(
                         text = when (task.status) {
                             DownloadTaskStatus.RUNNING -> "${task.progress}%"
-                            DownloadTaskStatus.PAUSED -> "已暂停"
-                            else -> queuePosition?.let { "排队第 $it" } ?: "排队中"
+                            DownloadTaskStatus.PAUSED -> strings.statusPaused
+                            else -> queuePosition?.let { strings.statusQueuePosition(it) } ?: strings.statusQueued
                         },
                         color = if (task.status == DownloadTaskStatus.RUNNING) MelodiaColors.TextPrimary else MutedText,
                         fontSize = 12.sp
                     )
                     if (task.status == DownloadTaskStatus.PAUSED) {
-                        IconButton(onClick = { actions.onResume(listOf(task)) }) {
-                            Icon(Icons.Rounded.PlayArrow, contentDescription = "继续下载", tint = MelodiaColors.TextPrimary, modifier = Modifier.size(20.dp))
+                        MelodiaIconButton(onClick = { actions.onResume(listOf(task)) }) {
+                            Icon(MelodiaIcons.Play, contentDescription = strings.resumeDownloadDesc, tint = MelodiaColors.TextPrimary, modifier = Modifier.size(20.dp))
                         }
                     } else {
-                        IconButton(onClick = { actions.onPause(listOf(task)) }) {
-                            Icon(Icons.Rounded.Pause, contentDescription = "暂停下载", tint = MelodiaColors.TextPrimary, modifier = Modifier.size(20.dp))
+                        MelodiaIconButton(onClick = { actions.onPause(listOf(task)) }) {
+                            Icon(MelodiaIcons.Pause, contentDescription = strings.pauseDownloadDesc, tint = MelodiaColors.TextPrimary, modifier = Modifier.size(20.dp))
                         }
                     }
-                    IconButton(onClick = { actions.onCancel(listOf(task)) }, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "取消下载", tint = MutedText, modifier = Modifier.size(18.dp))
+                    MelodiaIconButton(onClick = { actions.onCancel(listOf(task)) }, modifier = Modifier.size(36.dp)) {
+                        Icon(MelodiaIcons.Close, contentDescription = strings.cancelDownloadDesc, tint = MutedText, modifier = Modifier.size(18.dp))
                     }
                 }
                 DownloadTaskStatus.FAILED -> {
@@ -112,13 +115,13 @@ internal fun TaskRow(task: DownloadTask, queuePosition: Int?, actions: TaskActio
                             .padding(horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(text = "重试", color = MelodiaColors.TextPrimary, fontSize = 12.sp)
+                        Text(text = strings.retryAction, color = MelodiaColors.TextPrimary, fontSize = 12.sp)
                     }
                 }
                 DownloadTaskStatus.SUCCEEDED -> {
                     Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "已完成",
+                        imageVector = MelodiaIcons.CheckCircle,
+                        contentDescription = strings.completedDesc,
                         tint = MelodiaColors.Success,
                         modifier = Modifier.padding(end = 8.dp).size(20.dp)
                     )
@@ -130,7 +133,7 @@ internal fun TaskRow(task: DownloadTask, queuePosition: Int?, actions: TaskActio
             onDismissRequest = { menuOpen = false },
             containerColor = MelodiaColors.Surface
         ) {
-            menuItemsFor(task, actions, MelodiaColors.TextPrimary, MelodiaColors.Error).forEach { item ->
+            menuItemsFor(task, actions, MelodiaColors.TextPrimary, MelodiaColors.Error, strings).forEach { item ->
                 DropdownMenuItem(
                     text = { Text(item.label, color = item.color) },
                     leadingIcon = { Icon(item.icon, contentDescription = null, tint = item.color) },
@@ -146,25 +149,31 @@ internal fun TaskRow(task: DownloadTask, queuePosition: Int?, actions: TaskActio
 
 private class MenuItem(val label: String, val icon: ImageVector, val color: Color, val onClick: () -> Unit)
 
-private fun menuItemsFor(task: DownloadTask, actions: TaskActions, normal: Color, danger: Color): List<MenuItem> {
+private fun menuItemsFor(
+    task: DownloadTask,
+    actions: TaskActions,
+    normal: Color,
+    danger: Color,
+    strings: DownloadStrings
+): List<MenuItem> {
     val single = listOf(task)
     return when (task.status) {
         DownloadTaskStatus.RUNNING, DownloadTaskStatus.WAITING, DownloadTaskStatus.PAUSED -> listOfNotNull(
-            MenuItem("优先下载", Icons.Rounded.VerticalAlignTop, normal) { actions.onPrioritize(single) }
+            MenuItem(strings.prioritizeAction, MelodiaIcons.ToTop, normal) { actions.onPrioritize(single) }
                 .takeIf { task.status != DownloadTaskStatus.RUNNING },
             if (task.status == DownloadTaskStatus.PAUSED) {
-                MenuItem("继续", Icons.Rounded.PlayArrow, normal) { actions.onResume(single) }
+                MenuItem(strings.resumeAction, MelodiaIcons.Play, normal) { actions.onResume(single) }
             } else {
-                MenuItem("暂停", Icons.Rounded.Pause, normal) { actions.onPause(single) }
+                MenuItem(strings.pauseAction, MelodiaIcons.Pause, normal) { actions.onPause(single) }
             },
-            MenuItem("取消下载", Icons.Rounded.Close, danger) { actions.onCancel(single) }
+            MenuItem(strings.cancelDownloadDesc, MelodiaIcons.Close, danger) { actions.onCancel(single) }
         )
         DownloadTaskStatus.FAILED -> listOf(
-            MenuItem("重试", Icons.Rounded.Refresh, normal) { actions.onRetry(single) },
-            MenuItem("移除记录", Icons.Outlined.DeleteOutline, danger) { actions.onRemove(single) }
+            MenuItem(strings.retryAction, MelodiaIcons.Refresh, normal) { actions.onRetry(single) },
+            MenuItem(strings.removeRecordAction, MelodiaIcons.Delete, danger) { actions.onRemove(single) }
         )
         DownloadTaskStatus.SUCCEEDED -> listOf(
-            MenuItem("移除记录", Icons.Outlined.DeleteOutline, danger) { actions.onRemove(single) }
+            MenuItem(strings.removeRecordAction, MelodiaIcons.Delete, danger) { actions.onRemove(single) }
         )
     }
 }
@@ -178,6 +187,7 @@ internal fun EditableTaskRow(
     dragHandle: (Modifier.() -> Modifier)?,
     modifier: Modifier = Modifier
 ) {
+    val strings = S.download
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -188,8 +198,8 @@ internal fun EditableTaskRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-            contentDescription = if (selected) "取消选择" else "选择",
+            imageVector = if (selected) MelodiaIcons.CheckCircle else MelodiaIcons.Unchecked,
+            contentDescription = if (selected) strings.deselectDesc else strings.selectDesc,
             tint = if (selected) MelodiaColors.Accent else MutedText,
             modifier = Modifier.size(22.dp)
         )
@@ -202,7 +212,7 @@ internal fun EditableTaskRow(
                 modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).dragHandle(),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.DragHandle, contentDescription = "拖动排序", tint = MutedText)
+                Icon(MelodiaIcons.Drag, contentDescription = strings.dragReorderDesc, tint = MutedText)
             }
         }
     }
@@ -225,6 +235,7 @@ internal fun Modifier.reorderHandle(key: Any, onStart: () -> Unit, onDrag: (Floa
 // 编辑模式底部批量操作栏
 @Composable
 internal fun EditActionBar(tab: DownloadManagerTab, selectedTasks: List<DownloadTask>, actions: TaskActions) {
+    val strings = S.download
     val enabled = selectedTasks.isNotEmpty()
     Row(
         modifier = Modifier
@@ -235,17 +246,17 @@ internal fun EditActionBar(tab: DownloadManagerTab, selectedTasks: List<Download
     ) {
         when (tab) {
             DownloadManagerTab.ACTIVE -> {
-                EditAction("优先下载", Icons.Rounded.VerticalAlignTop, enabled) { actions.onPrioritize(selectedTasks) }
-                EditAction("暂停", Icons.Rounded.Pause, enabled) { actions.onPause(selectedTasks) }
-                EditAction("继续", Icons.Rounded.PlayArrow, enabled) { actions.onResume(selectedTasks) }
-                EditAction("取消下载", Icons.Rounded.Close, enabled, MelodiaColors.Error) { actions.onCancel(selectedTasks) }
+                EditAction(strings.prioritizeAction, MelodiaIcons.ToTop, enabled) { actions.onPrioritize(selectedTasks) }
+                EditAction(strings.pauseAction, MelodiaIcons.Pause, enabled) { actions.onPause(selectedTasks) }
+                EditAction(strings.resumeAction, MelodiaIcons.Play, enabled) { actions.onResume(selectedTasks) }
+                EditAction(strings.cancelDownloadDesc, MelodiaIcons.Close, enabled, MelodiaColors.Error) { actions.onCancel(selectedTasks) }
             }
             DownloadManagerTab.FAILED -> {
-                EditAction("重试", Icons.Rounded.Refresh, enabled) { actions.onRetry(selectedTasks) }
-                EditAction("移除记录", Icons.Outlined.DeleteOutline, enabled, MelodiaColors.Error) { actions.onRemove(selectedTasks) }
+                EditAction(strings.retryAction, MelodiaIcons.Refresh, enabled) { actions.onRetry(selectedTasks) }
+                EditAction(strings.removeRecordAction, MelodiaIcons.Delete, enabled, MelodiaColors.Error) { actions.onRemove(selectedTasks) }
             }
             DownloadManagerTab.SUCCEEDED -> {
-                EditAction("移除记录", Icons.Outlined.DeleteOutline, enabled, MelodiaColors.Error) { actions.onRemove(selectedTasks) }
+                EditAction(strings.removeRecordAction, MelodiaIcons.Delete, enabled, MelodiaColors.Error) { actions.onRemove(selectedTasks) }
             }
         }
     }
@@ -313,9 +324,10 @@ private fun TaskInfo(task: DownloadTask, modifier: Modifier = Modifier, showProg
             }
         }
         Spacer(Modifier.height(2.dp))
+        val strings = S.download
         val secondary = when {
-            task.status == DownloadTaskStatus.FAILED -> task.failureReason ?: "下载失败"
-            task.skipped -> "${meta.artistName} · 已存在，已跳过"
+            task.status == DownloadTaskStatus.FAILED -> task.failureReason ?: strings.statusFailedFallback
+            task.skipped -> strings.statusSkippedExisting(meta.artistName)
             else -> meta.artistName
         }
         Text(

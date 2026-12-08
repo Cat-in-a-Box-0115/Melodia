@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -29,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.AdaptiveContentWidth
 import com.lin0721.linmusic.core.ui.components.ErrorState
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
@@ -36,6 +34,9 @@ import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import com.lin0721.linmusic.core.ui.icons.MoreVert
 
 @Composable
 fun ProfileScreen(
@@ -43,7 +44,8 @@ fun ProfileScreen(
     viewModel: ProfileViewModel = koinViewModel(),
     onBack: () -> Unit,
     onNavigateToFollowList: (uid: Long, mode: FollowListMode) -> Unit,
-    onPlaylistClick: (id: Long) -> Unit
+    onPlaylistClick: (id: Long) -> Unit,
+    onMessageClick: (uid: Long) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
 
@@ -145,6 +147,7 @@ fun ProfileScreen(
                     }
 
                     AdaptiveContentWidth(modifier = Modifier.weight(1f)) {
+                        val p = S.social.profile
                         LazyColumn(
                             state = listState,
                             modifier = Modifier.fillMaxSize(),
@@ -155,6 +158,7 @@ fun ProfileScreen(
                                     userInfo = state.userInfo,
                                     isSelf = state.isSelf,
                                     onFollowClick = { viewModel.toggleFollow() },
+                                    onMessageClick = { onMessageClick(uid) },
                                     onFollowsClick = { onNavigateToFollowList(uid, FollowListMode.FOLLOWS) },
                                     onFollowedsClick = { onNavigateToFollowList(uid, FollowListMode.FOLLOWEDS) }
                                 )
@@ -169,6 +173,7 @@ fun ProfileScreen(
                                 0 -> profilePlaylistItems(
                                     playlists = state.playlists,
                                     isLoading = state.playlistsLoadingMore,
+                                    strings = p,
                                     onPlaylistClick = onPlaylistClick
                                 )
                                 1 -> profileRecordItems(
@@ -176,7 +181,8 @@ fun ProfileScreen(
                                     isLoading = state.rankLoading,
                                     subTab = state.rankSubTab,
                                     onSubTabSelected = { viewModel.selectRankSubTab(it) },
-                                    showPlayCount = state.isSelf
+                                    showPlayCount = state.isSelf,
+                                    strings = p
                                 )
                             }
                         }
@@ -193,6 +199,7 @@ private fun TopNavigationBar(
     onBack: () -> Unit,
     onMoreClick: () -> Unit
 ) {
+    val p = S.social.profile
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -201,8 +208,8 @@ private fun TopNavigationBar(
     ) {
         MelodiaIconButton(onClick = onBack) {
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回",
+                imageVector = MelodiaIcons.ArrowBack,
+                contentDescription = p.backDesc,
                 tint = MelodiaColors.TextPrimary
             )
         }
@@ -212,8 +219,8 @@ private fun TopNavigationBar(
         if (!isSelf) {
             MelodiaIconButton(onClick = onMoreClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "更多",
+                    imageVector = MelodiaIcons.MoreVert,
+                    contentDescription = p.moreDesc,
                     tint = MelodiaColors.TextPrimary
                 )
             }

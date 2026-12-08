@@ -14,8 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -32,6 +30,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.domain.lyricLineKey
 import com.lin0721.linmusic.core.share.LyricPick
@@ -41,6 +40,8 @@ import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronDown
 
 private val ChunkShape = RoundedCornerShape(16.dp)
 private val SelectedInk = Color(0xFF1A1A1A)
@@ -55,6 +56,8 @@ internal fun LyricSelectPage(
     onClose: () -> Unit,
     onContinue: () -> Unit
 ) {
+    val shareStrings = S.player.share
+    val common = S.common
     val surface = tint?.let { lerp(it, Color.Black, 0.35f) } ?: Color(0xFF1E2A30)
     val rows = remember(lyrics) { lyrics.withIndex().filter { LyricShareSelection.isSelectable(it.value) } }
     val listState = rememberLazyListState()
@@ -67,12 +70,12 @@ internal fun LyricSelectPage(
     Column(Modifier.fillMaxSize().clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)).background(surface)) {
         Box(Modifier.fillMaxWidth().padding(horizontal = MelodiaSpacing.sm, vertical = MelodiaSpacing.sm)) {
             MelodiaIconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterStart)) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "关闭", tint = Color.White)
+                Icon(MelodiaIcons.ChevronDown, contentDescription = common.close, tint = Color.White)
             }
             Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("选择歌词", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(shareStrings.lyricSelectTitle, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "已选择 ${pick.lineCount} 行歌词",
+                    shareStrings.selectedLyricLinesCount(pick.lineCount),
                     color = Color.White.copy(alpha = 0.75f),
                     fontSize = 13.sp
                 )
@@ -112,7 +115,7 @@ internal fun LyricSelectPage(
                 ),
                 contentPadding = PaddingValues(horizontal = 40.dp, vertical = 14.dp)
             ) {
-                Text("继续", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(shareStrings.continueButton, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

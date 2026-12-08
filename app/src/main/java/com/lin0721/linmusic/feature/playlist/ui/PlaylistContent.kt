@@ -6,27 +6,35 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
+import com.lin0721.linmusic.core.ui.icons.Locate
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.ui.back.MelodiaBackHandler
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectItem
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectSheet
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectState
@@ -36,14 +44,23 @@ import com.lin0721.linmusic.core.ui.components.SelectionAction
 import com.lin0721.linmusic.core.ui.components.TrackSelectionUi
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.model.PlaylistDetail
+import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.FallbackBase
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
+import com.lin0721.linmusic.core.ui.theme.MelodiaPress
+import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.headerCoverBase
 import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
+import com.lin0721.linmusic.core.ui.theme.paneBackdrop
 import com.lin0721.linmusic.core.ui.theme.uiEnter
 import com.lin0721.linmusic.core.ui.theme.uiExit
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
+import com.lin0721.linmusic.core.ui.components.CollectPromptEffect
+import com.lin0721.linmusic.core.ui.components.CollectPromptEvent
+import com.lin0721.linmusic.core.ui.components.rememberShowLikedBadge
 import kotlin.math.max
 
 // TopBar 操作区高度（不含状态栏）
@@ -79,6 +96,8 @@ fun PlaylistContent(
     isShuffleActive: Boolean,
     isCurrentlyPlayingThis: Boolean,
     onLikeClick: (Long) -> Unit,
+    onQuickLike: (Long) -> Unit,
+    collectPromptEvents: Flow<CollectPromptEvent>,
     onSaveCollection: (Long, List<PlaylistCollectItem>) -> Unit,
     onSaveNewCollection: (String, Long) -> Unit,
     onRequireLogin: () -> Unit,
@@ -115,7 +134,18 @@ fun PlaylistContent(
     selectionUi: TrackSelectionUi = TrackSelectionUi(),
     selectionActions: List<SelectionAction> = emptyList(),
     onToggleSelectAll: (List<Long>) -> Unit = {},
-    onExitSelection: () -> Unit = {}
+    onExitSelection: () -> Unit = {},
+    onNavigateToPrivateChat: (Long) -> Unit = {},
+    artistEntityIds: Map<Long, String> = emptyMap(),
+    albumEntityIds: Map<Long, String> = emptyMap(),
+    onArtistEntityClick: ((String) -> Unit)? = null,
+    onAlbumEntityClick: ((String) -> Unit)? = null,
+    canSubscribe: Boolean? = null,
+    canComment: Boolean? = null,
+    canShare: Boolean? = null,
+    isKugou: Boolean = false,
+    overlayLikedHeart: Boolean = false,
+    resolveSongLink: ((Track) -> String?)? = null
 ) {
     val motion = LocalUiMotion.current
     val density = LocalDensity.current
@@ -140,6 +170,12 @@ fun PlaylistContent(
     var searchQuery by remember { mutableStateOf("") }
     var sortOption by remember { mutableStateOf(PlaylistSortOption.DEFAULT) }
     var showSortSheet by remember { mutableStateOf(false) }
+    var animateSortTransition by remember { mutableStateOf(false) }
+    LaunchedEffect(animateSortTransition, sortOption) {
+        if (!animateSortTransition) return@LaunchedEffect
+        delay(500L)
+        animateSortTransition = false
+    }
     val sortedTracks = remember(playlist.tracks, sortOption) { sortOption.sort(playlist.tracks) }
     val filteredTracks = remember(sortedTracks, searchQuery) {
         if (searchQuery.isBlank()) sortedTracks
@@ -228,6 +264,11 @@ fun PlaylistContent(
     var playButtonBaselineYPx by remember { mutableFloatStateOf(Float.MAX_VALUE) }
 
     var collectSongId by remember { mutableStateOf<Long?>(null) }
+    CollectPromptEffect(collectPromptEvents) { songId ->
+        collectSongId = songId
+        onLikeClick(songId)
+    }
+    val showLikedBadge = rememberShowLikedBadge()
     var activeSongMoreOptions by remember { mutableStateOf<Track?>(null) }
 
     val searchBarRevealState = rememberSearchBarRevealState(
@@ -237,9 +278,12 @@ fun PlaylistContent(
     val searchFullyRevealed = searchBarRevealState.isOpen
 
     // 搜索展开中拦截系统返回：先关搜索，不直接退出歌单页
-    BackHandler(enabled = searchBarRevealState.isOpen) {
-        searchBarRevealState.close()
-    }
+    MelodiaBackHandler(
+        enabled = searchBarRevealState.isOpen,
+        onProgress = { searchBarRevealState.onBackProgress(it.progress) },
+        onCancel = { searchBarRevealState.onBackCancel() },
+        onBack = { searchBarRevealState.close() }
+    )
     BackHandler(enabled = selectionUi.active) {
         onExitSelection()
     }
@@ -288,7 +332,12 @@ fun PlaylistContent(
                                 if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) {
                                     playButtonBaselineYPx = y
                                 }
-                            }
+                            },
+                            canSubscribe = canSubscribe ?: (!isLikedSongsPlaylistView && !canRemoveFromPlaylist && !com.lin0721.linmusic.core.plugin.isPluginCollectionId(playlist.id)),
+                            canComment = canComment ?: !com.lin0721.linmusic.core.plugin.isPluginCollectionId(playlist.id),
+                            canShare = canShare ?: !com.lin0721.linmusic.core.plugin.isPluginCollectionId(playlist.id),
+                            isKugou = isKugou,
+                            overlayLikedHeart = overlayLikedHeart
                         )
                     }
                 }
@@ -362,6 +411,8 @@ fun PlaylistContent(
                     isLoggedIn         = isLoggedIn,
                     onPlaySong         = onPlaySong,
                     onLikeClick        = onLikeClick,
+                    onQuickLike        = onQuickLike,
+                    showLikedBadge     = showLikedBadge,
                     onOpenCollectSheet = { collectSongId = it },
                     onToggleLike       = onToggleLike,
                     onMoreClick        = { activeSongMoreOptions = it },
@@ -369,7 +420,8 @@ fun PlaylistContent(
                     unplayableIds      = unplayableIds,
                     selectionUi        = selectionUi,
                     externalPlatforms  = externalPlatforms,
-                    showIndex          = showTrackIndex
+                    showIndex          = showTrackIndex,
+                    animateItems       = animateSortTransition && searchQuery.isEmpty() && pendingLocateTrackId == null
                 )
 
                 if (isLoadingMoreTracks) {
@@ -465,6 +517,7 @@ fun PlaylistContent(
             FloatingActionButton(
                 onClick = {
                     val id = targetTrackId ?: return@FloatingActionButton
+                    animateSortTransition = false
                     if (searchQuery.isNotEmpty()) searchQuery = ""
                     pendingLocateTrackId = id
                     if (sortedTracks.none { it.id == id }) {
@@ -486,8 +539,8 @@ fun PlaylistContent(
                     )
                 } else {
                     Icon(
-                        imageVector = Icons.Default.CenterFocusStrong,
-                        contentDescription = "定位到正在播放的歌曲",
+                        imageVector = MelodiaIcons.Locate,
+                        contentDescription = S.playlist.locatePlayingDesc,
                         tint = MaterialTheme.colorScheme.onPrimary
                     )
                 }
@@ -505,10 +558,15 @@ fun PlaylistContent(
         )
     }
 
+    var shareTarget by remember { mutableStateOf<Pair<Track, Boolean>?>(null) }
+
     if (activeSongMoreOptions != null) {
         val track = activeSongMoreOptions!!
-        // 外部平台歌曲没有网易云歌手、专辑与下载
+        // 外部混排或酷狗曲目不走网易云下载/好友分享
         val isExternal = track.id in externalPlatforms
+        val isKugouOrExternal = isExternal || isKugou || track.id < 0L
+        val hasLinkedArtist = track.ar.any { it.id > 0L || it.id in artistEntityIds }
+        val hasLinkedAlbum = track.al.id > 0L || track.al.id in albumEntityIds
         PlaylistSongOptionsSheet(
             track = track,
             isLiked = track.id in likedSongIds,
@@ -525,14 +583,31 @@ fun PlaylistContent(
             onRequireLogin = onRequireLogin,
             canRemoveFromPlaylist = canRemoveFromPlaylist,
             onRemoveFromPlaylist = onRemoveFromPlaylist,
-            onDownloadClick = onDownloadSongClick.takeIf { !isExternal },
-            showArtistOption = !isExternal,
-            showAlbumOption = !isExternal,
+            onDownloadClick = onDownloadSongClick.takeIf { !isKugouOrExternal },
+            showArtistOption = if (isKugou) hasLinkedArtist else !isExternal,
+            showAlbumOption = if (isKugou) hasLinkedAlbum else !isExternal,
             onReduceRecommend = if (playlist.id == -1L && selectedHistoryDate == "今天" && isLoggedIn) {
                 { onReduceRecommend(it.id) }
             } else {
                 null
-            }
+            },
+            onShareClick = { clickedTrack ->
+                shareTarget = clickedTrack to !isKugouOrExternal
+            },
+            artistEntityIds = artistEntityIds,
+            albumEntityIds = albumEntityIds,
+            onArtistEntityClick = onArtistEntityClick,
+            onAlbumEntityClick = onAlbumEntityClick
+        )
+    }
+
+    shareTarget?.let { (targetTrack, isNetease) ->
+        com.lin0721.linmusic.feature.player.share.TrackShareCardSheet(
+            track = targetTrack,
+            isNetease = isNetease,
+            songLink = resolveSongLink?.invoke(targetTrack),
+            onDismiss = { shareTarget = null },
+            onNavigateToPrivateChat = onNavigateToPrivateChat
         )
     }
 
@@ -540,6 +615,7 @@ fun PlaylistContent(
         PlaylistSortSheet(
             sortOption = sortOption,
             onSortOptionChange = {
+                if (it != sortOption) animateSortTransition = true
                 sortOption = it
                 showSortSheet = false
             },

@@ -22,10 +22,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -49,6 +45,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.RecognitionStrings
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.PlayingEqualizerBars
@@ -73,6 +71,10 @@ import com.lin0721.linmusic.feature.recognition.domain.RecognitionMode
 import com.lin0721.linmusic.feature.recognition.domain.RecognitionNowPlaying
 import com.lin0721.linmusic.feature.recognition.domain.RecognitionProgress
 import com.lin0721.linmusic.feature.recognition.engine.RecognitionSession
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Refresh
 
 private val WaveformHeight = 160.dp
 private val PillShape = RoundedCornerShape(PillRadius)
@@ -98,16 +100,18 @@ internal fun RecognitionListeningContent(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val recognition = S.recognition
     val recordedSeconds = (progress.recordedMs / 1000).toInt()
     val matching = progress.attempts.lastOrNull { it.status == AttemptStatus.MATCHING }
     val progressText = when {
-        matching != null -> "已录 $recordedSeconds 秒 · 正在匹配第 ${progress.attempts.indexOf(matching) + 1} 个片段"
-        progress.recordedMs < RecognitionSession.WINDOW_SECONDS * 1000L -> "已录 $recordedSeconds 秒 · 满 3 秒开始匹配"
-        else -> "已录 $recordedSeconds 秒"
+        matching != null -> recognition.recordedMatchingAttempt(recordedSeconds, progress.attempts.indexOf(matching) + 1)
+        progress.recordedMs < RecognitionSession.WINDOW_SECONDS * 1000L ->
+            recognition.recordedWaitWindow(recordedSeconds, RecognitionSession.WINDOW_SECONDS)
+        else -> recognition.recordedSeconds(recordedSeconds)
     }
     val isPlayback = mode == RecognitionMode.PLAYBACK
-    val roundText = if (progress.round > 1) "第 ${progress.round} 轮 · $progressText" else progressText
-    val subtitle = if (isPlayback) "识别手机正在播放的声音 · $roundText" else roundText
+    val roundText = if (progress.round > 1) recognition.roundProgress(progress.round, progressText) else progressText
+    val subtitle = if (isPlayback) recognition.playbackListeningSubtitle(roundText) else roundText
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         if (showModeSwitch && mode != null) {
@@ -117,12 +121,12 @@ internal fun RecognitionListeningContent(
         } else {
             Spacer(Modifier.height(28.dp))
         }
-        Headline(title = "正在聆听", subtitle = subtitle)
+        Headline(title = recognition.listeningTitle, subtitle = subtitle)
         if (isPlayback) {
             Spacer(Modifier.height(MelodiaSpacing.md))
             Surface(shape = RoundedCornerShape(12.dp), color = MelodiaColors.Surface.copy(alpha = 0.6f)) {
                 Text(
-                    text = "可以切回正在播放的 App，识别在后台继续，结果会以通知提醒",
+                    text = recognition.playbackBackgroundHint,
                     color = MelodiaColors.TextSecondary,
                     fontSize = 13.sp,
                     lineHeight = 20.sp,
@@ -155,9 +159,9 @@ internal fun RecognitionListeningContent(
                 containerColor = MelodiaColors.Surface,
                 modifier = Modifier.size(64.dp)
             ) {
-                Icon(Icons.Rounded.Close, contentDescription = "取消识别", tint = MelodiaColors.TextPrimary, modifier = Modifier.size(26.dp))
+                Icon(MelodiaIcons.Close, contentDescription = recognition.cancelRecognitionDesc, tint = MelodiaColors.TextPrimary, modifier = Modifier.size(26.dp))
             }
-            Text(text = "取消", color = MelodiaColors.TextSecondary, fontSize = 13.sp)
+            Text(text = S.common.cancel, color = MelodiaColors.TextSecondary, fontSize = 13.sp)
         }
     }
 }
@@ -166,7 +170,7 @@ internal fun RecognitionListeningContent(
 @Composable
 private fun AttemptChips(attempts: List<MatchAttempt>) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(text = "匹配进度", color = MelodiaColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+        Text(text = S.recognition.matchProgressTitle, color = MelodiaColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm),
             verticalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
@@ -178,13 +182,14 @@ private fun AttemptChips(attempts: List<MatchAttempt>) {
 
 @Composable
 private fun AttemptChip(attempt: MatchAttempt) {
-    val range = "${attempt.startSecond}–${attempt.startSecond + RecognitionSession.WINDOW_SECONDS} 秒"
+    val recognition = S.recognition
+    val range = recognition.attemptRangeSeconds(attempt.startSecond, attempt.startSecond + RecognitionSession.WINDOW_SECONDS)
     val active = attempt.status == AttemptStatus.MATCHING || attempt.status == AttemptStatus.HIT
     val label = when (attempt.status) {
-        AttemptStatus.MATCHING -> "$range 匹配中"
-        AttemptStatus.MISSED -> "$range 未命中"
-        AttemptStatus.SILENT -> "$range 没有声音"
-        AttemptStatus.HIT -> "$range 命中"
+        AttemptStatus.MATCHING -> recognition.attemptMatching(range)
+        AttemptStatus.MISSED -> recognition.attemptMissed(range)
+        AttemptStatus.SILENT -> recognition.attemptSilent(range)
+        AttemptStatus.HIT -> recognition.attemptHit(range)
     }
     Surface(
         shape = PillShape,
@@ -199,7 +204,7 @@ private fun AttemptChip(attempt: MatchAttempt) {
             if (active) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(TimerWarningRed))
             } else {
-                Icon(Icons.Rounded.Close, contentDescription = null, tint = MelodiaColors.TextSecondary, modifier = Modifier.size(14.dp))
+                Icon(MelodiaIcons.Close, contentDescription = null, tint = MelodiaColors.TextSecondary, modifier = Modifier.size(14.dp))
             }
             Text(text = label, color = if (active) MelodiaColors.TextPrimary else MelodiaColors.TextSecondary, fontSize = 13.sp)
         }
@@ -217,6 +222,7 @@ internal fun RecognitionFoundContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val recognition = S.recognition
     val best = state.candidates.first()
     val others = state.candidates.drop(1)
     val hitSecond = state.windowStartSecond + RecognitionSession.WINDOW_SECONDS
@@ -239,7 +245,7 @@ internal fun RecognitionFoundContent(
                 )
                 Spacer(Modifier.height(MelodiaSpacing.sm))
                 Text(
-                    text = "第 $hitSecond 秒命中 · 匹配片段 ${state.windowStartSecond}–$hitSecond 秒",
+                    text = recognition.hitAtSecond(hitSecond, state.windowStartSecond),
                     color = MelodiaColors.TextSecondary,
                     fontSize = 12.sp
                 )
@@ -254,7 +260,7 @@ internal fun RecognitionFoundContent(
             if (others.isNotEmpty()) {
                 Spacer(Modifier.height(MelodiaSpacing.lg))
                 Text(
-                    text = "其他可能",
+                    text = recognition.otherMatchesTitle,
                     color = MelodiaColors.TextSecondary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
@@ -262,12 +268,14 @@ internal fun RecognitionFoundContent(
                 )
                 others.forEach { candidate ->
                     val isCurrent = nowPlaying?.songId == candidate.songId
+                    val position = formatTime(candidate.startTimeMs)
                     SongRow(
                         data = SongRowData(
                             id = candidate.songId,
                             title = candidate.title,
-                            artist = "${candidate.artists} · 命中 ${formatTime(candidate.startTimeMs)}",
-                            coverUrl = candidate.coverUrl
+                            artist = recognition.candidateSubtitle(candidate.artists, position),
+                            coverUrl = candidate.coverUrl,
+                            qualitySongId = candidate.songId
                         ),
                         isActive = isCurrent,
                         isPlaying = nowPlaying?.isPlaying == true,
@@ -281,8 +289,8 @@ internal fun RecognitionFoundContent(
                             modifier = Modifier.padding(start = MelodiaSpacing.sm).size(44.dp)
                         ) {
                             Icon(
-                                Icons.Rounded.PlayArrow,
-                                contentDescription = "从 ${formatTime(candidate.startTimeMs)} 播放 ${candidate.title}",
+                                MelodiaIcons.Play,
+                                contentDescription = recognition.playCandidateFromDesc(position, candidate.title),
                                 tint = MelodiaColors.TextPrimary
                             )
                         }
@@ -299,9 +307,9 @@ internal fun RecognitionFoundContent(
                 .padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.md)
                 .height(48.dp)
         ) {
-            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(MelodiaIcons.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(MelodiaSpacing.sm))
-            Text(text = "再识别一次", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+            Text(text = recognition.identifyAgainButton, fontSize = 15.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -313,6 +321,7 @@ private fun BestMatchCard(
     positionProvider: () -> Long,
     onOpen: () -> Unit
 ) {
+    val recognition = S.recognition
     val context = LocalContext.current
     var baseColor by remember(candidate.coverUrl) { mutableStateOf(FallbackBase) }
     LaunchedEffect(candidate.coverUrl) {
@@ -335,7 +344,7 @@ private fun BestMatchCard(
             Box(modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp))) {
                 AsyncImage(
                     model = "${candidate.coverUrl}?param=300y300",
-                    contentDescription = "${candidate.title} 封面",
+                    contentDescription = recognition.coverContentDesc(candidate.title),
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -350,7 +359,7 @@ private fun BestMatchCard(
             }
             Spacer(Modifier.width(14.dp))
             Column(verticalArrangement = Arrangement.spacedBy(MelodiaSpacing.xs)) {
-                Text(text = "最可能是", color = MelodiaColors.OnCoverCard.copy(alpha = 0.72f), fontSize = 12.sp)
+                Text(text = recognition.bestMatchLabel, color = MelodiaColors.OnCoverCard.copy(alpha = 0.72f), fontSize = 12.sp)
                 Text(
                     text = candidate.title,
                     color = MelodiaColors.OnCoverCard,
@@ -376,7 +385,7 @@ private fun BestMatchCard(
                 HitPositionBar(fraction)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        text = if (nowPlaying != null) formatTime(displayMs) else "命中位置 $positionText",
+                        text = if (nowPlaying != null) formatTime(displayMs) else recognition.matchedPosition(positionText),
                         color = MelodiaColors.OnCoverCard.copy(alpha = 0.72f),
                         fontSize = 12.sp
                     )
@@ -394,14 +403,14 @@ private fun BestMatchCard(
                 PlayingEqualizerBars(color = MelodiaColors.Background, animate = nowPlaying.isPlaying)
                 Spacer(Modifier.width(MelodiaSpacing.sm))
                 Text(
-                    text = if (nowPlaying.isPlaying) "正在播放" else "已暂停",
+                    text = if (nowPlaying.isPlaying) recognition.statusPlaying else recognition.statusPaused,
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )
             } else {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(22.dp))
+                Icon(MelodiaIcons.Play, contentDescription = null, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(MelodiaSpacing.sm))
-                Text(text = "从 $positionText 开始播放", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(text = recognition.playFromPosition(positionText), fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -447,7 +456,8 @@ internal fun RecognitionFailedContent(
     onOpenHistory: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val (title, subtitle) = failureCopy(reason, progress, mode)
+    val recognition = S.recognition
+    val (title, subtitle) = failureCopy(reason, progress, mode, recognition)
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(28.dp))
         Headline(title = title, subtitle = subtitle)
@@ -467,7 +477,7 @@ internal fun RecognitionFailedContent(
         }
         if (reason == RecognitionFailedReason.NOT_FOUND || reason == RecognitionFailedReason.SILENT) {
             Spacer(Modifier.height(MelodiaSpacing.md))
-            Text(text = "可以试试：靠近音源、调大音量，或等到副歌再识别", color = MelodiaColors.TextSecondary, fontSize = 14.sp)
+            Text(text = recognition.retryTips, color = MelodiaColors.TextSecondary, fontSize = 14.sp)
         }
         Spacer(Modifier.weight(1f))
         Row(
@@ -480,7 +490,7 @@ internal fun RecognitionFailedContent(
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.weight(1f).height(52.dp)
             ) {
-                Text(text = "查看历史", fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(text = recognition.viewHistoryButton, fontSize = 16.sp, fontWeight = FontWeight.Medium)
             }
             MelodiaButton(
                 onClick = onRetry,
@@ -488,9 +498,9 @@ internal fun RecognitionFailedContent(
                 shape = RoundedCornerShape(26.dp),
                 modifier = Modifier.weight(1f).height(52.dp)
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
+                Icon(MelodiaIcons.Refresh, contentDescription = null, modifier = Modifier.size(20.dp))
                 Spacer(Modifier.width(MelodiaSpacing.sm))
-                Text(text = "重试", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(text = recognition.retryButton, fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -499,28 +509,29 @@ internal fun RecognitionFailedContent(
 private fun failureCopy(
     reason: RecognitionFailedReason,
     progress: RecognitionProgress,
-    mode: RecognitionMode?
+    mode: RecognitionMode?,
+    recognition: RecognitionStrings
 ): Pair<String, String?> =
     when (reason) {
-        RecognitionFailedReason.NOT_FOUND -> "未识别到" to if (progress.round > 1) {
-            "录了 ${progress.round} 轮，每轮 ${RecognitionSession.MAX_SECONDS} 秒，都没有匹配结果"
+        RecognitionFailedReason.NOT_FOUND -> recognition.failedNotFoundTitle to if (progress.round > 1) {
+            recognition.notFoundMultiRound(progress.round, RecognitionSession.MAX_SECONDS)
         } else {
-            "录满 ${RecognitionSession.MAX_SECONDS} 秒，${progress.attempts.size} 个片段都没有匹配结果"
+            recognition.notFoundSingleRound(RecognitionSession.MAX_SECONDS, progress.attempts.size)
         }
-        RecognitionFailedReason.SILENT -> "未识别到" to if (mode == RecognitionMode.PLAYBACK) {
-            "没有录到声音，可能是对方 App 禁止了内录，可改用麦克风重试"
+        RecognitionFailedReason.SILENT -> recognition.failedNotFoundTitle to if (mode == RecognitionMode.PLAYBACK) {
+            recognition.failedPlaybackSilentSubtitle
         } else {
-            "没有采集到声音，请靠近音源或检查麦克风"
+            recognition.failedMicSilentSubtitle
         }
-        RecognitionFailedReason.NETWORK -> "识别失败" to "网络异常，请检查网络后重试"
-        RecognitionFailedReason.ENGINE_UNAVAILABLE -> "识别失败" to "识别组件加载失败，请确认系统 WebView 可用"
-        RecognitionFailedReason.RECORDER_UNAVAILABLE -> "识别失败" to if (mode == RecognitionMode.PLAYBACK) {
-            "内录启动失败，请重试"
+        RecognitionFailedReason.NETWORK -> recognition.failedTitle to recognition.failedNetworkSubtitle
+        RecognitionFailedReason.ENGINE_UNAVAILABLE -> recognition.failedTitle to recognition.failedEngineSubtitle
+        RecognitionFailedReason.RECORDER_UNAVAILABLE -> recognition.failedTitle to if (mode == RecognitionMode.PLAYBACK) {
+            recognition.failedPlaybackRecorderSubtitle
         } else {
-            "麦克风不可用，可能正被其他应用占用"
+            recognition.failedMicRecorderSubtitle
         }
-        RecognitionFailedReason.STOPPED -> "识别已停止" to "已开始播放所选歌曲"
-        RecognitionFailedReason.UNKNOWN -> "识别失败" to "出现未知错误，请重试"
+        RecognitionFailedReason.STOPPED -> recognition.failedStoppedTitle to recognition.failedStoppedSubtitle
+        RecognitionFailedReason.UNKNOWN -> recognition.failedTitle to recognition.failedUnknownSubtitle
     }
 
 // ─── 麦克风权限 ───
@@ -532,14 +543,15 @@ internal fun RecognitionPermissionContent(
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val recognition = S.recognition
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         Spacer(Modifier.height(28.dp))
         Headline(
-            title = "需要麦克风权限",
+            title = recognition.micPermissionTitle,
             subtitle = if (permanentlyDenied) {
-                "麦克风权限已被拒绝，请在系统设置中开启后再识别"
+                recognition.micPermissionDeniedSubtitle
             } else {
-                "听歌识曲需要用麦克风录一小段声音，录音只用于本次识别"
+                recognition.micPermissionRationaleSubtitle
             }
         )
         Spacer(Modifier.weight(1f))
@@ -550,7 +562,7 @@ internal fun RecognitionPermissionContent(
             modifier = Modifier.fillMaxWidth().padding(bottom = MelodiaSpacing.lg).height(52.dp)
         ) {
             Text(
-                text = if (permanentlyDenied) "去设置" else "授权麦克风",
+                text = if (permanentlyDenied) recognition.openSettingsButton else recognition.grantMicPermissionButton,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
             )

@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Sort
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,10 +24,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.uiSpring
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.Filter
+import com.lin0721.linmusic.core.ui.icons.Sort
 
 // 歌单详情页自建歌单快捷操作小胶囊行
 @Composable
@@ -48,6 +48,7 @@ fun PlaylistActionPillsRow(
 ) {
     if (!isOwnedPlaylist) return
 
+    val p = S.playlist
     val scrollState = rememberScrollState()
 
     Row(
@@ -61,32 +62,32 @@ fun PlaylistActionPillsRow(
     ) {
         // 1. 添加音乐
         ActionPill(
-            icon = Icons.Rounded.Add,
-            label = "添加",
+            icon = MelodiaIcons.Plus,
+            label = p.addAction,
             enabled = true,
             onClick = onAddMusicClick
         )
 
         // 2. 调整顺序
         ActionPill(
-            icon = Icons.AutoMirrored.Rounded.Sort,
-            label = "编辑",
+            icon = MelodiaIcons.Sort,
+            label = p.editAction,
             enabled = !isTracksEmpty,
             onClick = onEditOrderClick
         )
 
         // 3. 切换排序
         ActionPill(
-            icon = Icons.Rounded.FilterList,
-            label = currentSortOption.label,
+            icon = MelodiaIcons.Filter,
+            label = currentSortOption.label(p),
             enabled = !isTracksEmpty,
             onClick = onSortClick
         )
 
         // 4. 编辑信息
         ActionPill(
-            icon = Icons.Rounded.Edit,
-            label = "歌单信息",
+            icon = MelodiaIcons.Edit,
+            label = p.playlistInfoAction,
             enabled = true,
             onClick = onEditInfoClick
         )

@@ -1,12 +1,11 @@
 package com.lin0721.linmusic.feature.settings.ui
 
+import android.os.Build
 import com.lin0721.linmusic.core.plugin.PluginRepository
 import org.koin.compose.koinInject
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -22,8 +21,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.AppLanguage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.preferences.UiScale
+import com.lin0721.linmusic.core.ui.components.localizedTitle
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.feature.player.ui.LyricCapsuleSlider
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
@@ -31,23 +33,20 @@ import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
-
-private val PlayerPageModes = listOf(
-    SettingsPreferences.PLAYER_PAGE_MODE_AUTO to "自动",
-    SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN to "全屏式",
-    SettingsPreferences.PLAYER_PAGE_MODE_SIDE to "侧边小窗式"
-)
-
-private val SidePlayerPositions = listOf(
-    SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT to "右侧",
-    SettingsPreferences.SIDE_PLAYER_POSITION_LEFT to "左侧"
-)
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Check
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceSettingsView(viewModel: SettingsViewModel) {
+    val settingsStrings = S.settings
+    val navStrings = S.nav
+    val sectionTitles = SettingsSubMenu.APPEARANCE.localizedSectionTitles()
+    val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
     val bottomBarLayout by viewModel.bottomBarLayout.collectAsStateWithLifecycle()
+    val localMode by viewModel.isLocalMode.collectAsStateWithLifecycle()
     val bottomBarIconOnly by viewModel.bottomBarIconOnly.collectAsStateWithLifecycle()
+    val bottomBarGradient by viewModel.bottomBarGradient.collectAsStateWithLifecycle()
     val startInLibrary by viewModel.startInLibrary.collectAsStateWithLifecycle()
     val playerPageMode by viewModel.playerPageMode.collectAsStateWithLifecycle()
     val sidePlayerPinned by viewModel.sidePlayerPinned.collectAsStateWithLifecycle()
@@ -55,22 +54,56 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
     val uiScalePercent by viewModel.uiScalePercent.collectAsStateWithLifecycle()
     val themeSettings by viewModel.themeSettings.collectAsStateWithLifecycle()
     val uiAnimationsEnabled by viewModel.uiAnimationsEnabled.collectAsStateWithLifecycle()
+    val predictiveBackEnabled by viewModel.predictiveBackEnabled.collectAsStateWithLifecycle()
     val playlistTrackIndexEnabled by viewModel.playlistTrackIndexEnabled.collectAsStateWithLifecycle()
+    val alwaysShowLikedBadge by viewModel.alwaysShowLikedBadge.collectAsStateWithLifecycle()
+    val homeRecentPlayEnabled by viewModel.homeRecentPlayEnabled.collectAsStateWithLifecycle()
+    val homeForYouEnabled by viewModel.homeForYouEnabled.collectAsStateWithLifecycle()
+    val homeSearchButtonEnabled by viewModel.homeSearchButtonEnabled.collectAsStateWithLifecycle()
+    val sidebarMessageEnabled by viewModel.sidebarMessageEnabled.collectAsStateWithLifecycle()
+    val searchDefaultKeywordEnabled by viewModel.searchDefaultKeywordEnabled.collectAsStateWithLifecycle()
+    val hotSearchEnabled by viewModel.hotSearchEnabled.collectAsStateWithLifecycle()
+    val playlistTagsEnabled by viewModel.playlistTagsEnabled.collectAsStateWithLifecycle()
+    val searchSuggestionEnabled by viewModel.searchSuggestionEnabled.collectAsStateWithLifecycle()
 
+    var showLanguageSheet by remember { mutableStateOf(false) }
     var showBottomBarSheet by remember { mutableStateOf(false) }
     var showPlayerModeSheet by remember { mutableStateOf(false) }
     var showSidePositionSheet by remember { mutableStateOf(false) }
-    val playerModeLabel = PlayerPageModes.firstOrNull { it.first == playerPageMode }?.second ?: "自动"
-    val sidePositionLabel = SidePlayerPositions.firstOrNull { it.first == sidePlayerPosition }?.second ?: "右侧"
+
+    val playerPageModes = listOf(
+        SettingsPreferences.PLAYER_PAGE_MODE_AUTO to settingsStrings.playerModeAuto,
+        SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN to settingsStrings.playerModeFullscreen,
+        SettingsPreferences.PLAYER_PAGE_MODE_SIDE to settingsStrings.playerModeSide
+    )
+    val sidePlayerPositions = listOf(
+        SettingsPreferences.SIDE_PLAYER_POSITION_RIGHT to settingsStrings.sidePositionRight,
+        SettingsPreferences.SIDE_PLAYER_POSITION_LEFT to settingsStrings.sidePositionLeft
+    )
+    val playerModeLabel = playerPageModes.firstOrNull { it.first == playerPageMode }?.second
+        ?: settingsStrings.playerModeAuto
+    val sidePositionLabel = sidePlayerPositions.firstOrNull { it.first == sidePlayerPosition }?.second
+        ?: settingsStrings.sidePositionRight
     val playerModeSubtitle = when (playerPageMode) {
-        SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN -> "全屏式：点击展开，返回直接收起"
-        SettingsPreferences.PLAYER_PAGE_MODE_SIDE -> "侧边小窗式：播放页固定在${sidePositionLabel}，与内容并排"
-        else -> "自动：竖屏全屏式，横屏侧边小窗式"
+        SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN -> settingsStrings.playerModeFullscreenSubtitle
+        SettingsPreferences.PLAYER_PAGE_MODE_SIDE -> settingsStrings.playerModeSideSubtitle(sidePositionLabel)
+        else -> settingsStrings.playerModeAutoSubtitle
+    }
+    val currentLanguageLabel = when (appLanguage) {
+        AppLanguage.SYSTEM -> settingsStrings.languageSystem
+        AppLanguage.ZH_CN -> settingsStrings.languageZhCn
+        AppLanguage.EN -> settingsStrings.languageEn
     }
 
     SettingsPageColumn {
             item {
-                SettingsGroupCard(SettingsSubMenu.APPEARANCE.sectionTitles[0]) {
+                SettingsGroupCard(sectionTitles[0]) {
+                    SettingsRow(
+                        title = settingsStrings.languageTitle,
+                        subtitle = currentLanguageLabel,
+                        onClick = { showLanguageSheet = true }
+                    )
+                    HorizontalDivider(color = MelodiaColors.Divider)
                     ThemeSettingSection(
                         settings = themeSettings,
                         onModeChange = viewModel::updateThemeMode,
@@ -79,6 +112,14 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
                     )
                     HorizontalDivider(color = MelodiaColors.Divider)
                     SkinSettingSection(settings = themeSettings, repository = viewModel.skins)
+                    HorizontalDivider(color = MelodiaColors.Divider)
+                    val fontSettings by viewModel.fontSettings.collectAsState()
+                    FontSettingSection(
+                        settings = fontSettings,
+                        repository = viewModel.fonts,
+                        store = viewModel.fontStore,
+                        onSelectRoleFont = viewModel::setRoleFont
+                    )
                     HorizontalDivider(color = MelodiaColors.Divider)
                     // 松手后才应用（会重建界面）；拖动中不应用，避免滑块在手指下移位
                     var pendingPercent by remember { mutableStateOf<Int?>(null) }
@@ -94,7 +135,7 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("界面缩放", color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
+                            Text(settingsStrings.uiScaleTitle, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp)
                             Text(
                                 text = "$displayPercent%",
                                 color = MaterialTheme.colorScheme.primary,
@@ -103,7 +144,7 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
                             )
                         }
                         Text(
-                            text = "整体缩放界面，松手后生效，界面会重新加载一次",
+                            text = settingsStrings.uiScaleSubtitle,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -121,35 +162,60 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
                     }
                     HorizontalDivider(color = MelodiaColors.Divider)
                     SettingsSwitchRow(
-                        title = "界面过渡动画",
-                        subtitle = "关闭后切页、面板展开收起等直接切换，不影响歌词滚动",
+                        title = settingsStrings.uiAnimationsTitle,
+                        subtitle = settingsStrings.uiAnimationsSubtitle,
                         checked = uiAnimationsEnabled,
                         onCheckedChange = { viewModel.updateUiAnimationsEnabled(it) }
                     )
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.predictiveBackTitle,
+                            subtitle = settingsStrings.predictiveBackSubtitle,
+                            checked = predictiveBackEnabled,
+                            onCheckedChange = { viewModel.updatePredictiveBackEnabled(it) }
+                        )
+                    }
                     HorizontalDivider(color = MelodiaColors.Divider)
                     SettingsSwitchRow(
-                        title = "歌单显示序号",
-                        subtitle = "在歌单和推荐歌曲的每首歌前显示序号",
+                        title = settingsStrings.playlistTrackIndexTitle,
+                        subtitle = settingsStrings.playlistTrackIndexSubtitle,
                         checked = playlistTrackIndexEnabled,
                         onCheckedChange = { viewModel.updatePlaylistTrackIndexEnabled(it) }
+                    )
+                    HorizontalDivider(color = MelodiaColors.Divider)
+                    SettingsSwitchRow(
+                        title = settingsStrings.alwaysShowLikedBadgeTitle,
+                        subtitle = settingsStrings.alwaysShowLikedBadgeSubtitle,
+                        checked = alwaysShowLikedBadge,
+                        onCheckedChange = { viewModel.updateAlwaysShowLikedBadge(it) }
                     )
                 }
             }
 
             item {
-                SettingsGroupCard(SettingsSubMenu.APPEARANCE.sectionTitles[1]) {
-                    val enabledItemsSummary = remember(bottomBarLayout) {
-                        bottomBarLayout.filter { it.visible }.joinToString("、") { it.item.title }
+                SettingsGroupCard(sectionTitles[1]) {
+                    val enabledItemsSummary = remember(bottomBarLayout, navStrings, settingsStrings) {
+                        bottomBarLayout
+                            .filter { it.visible }
+                            .joinToString(settingsStrings.listSeparator) { it.item.localizedTitle(navStrings) }
                     }
                     SettingsRow(
-                        title = "底栏自定义",
-                        subtitle = "当前启用：$enabledItemsSummary",
+                        title = settingsStrings.bottomBarCustomizationTitle,
+                        subtitle = settingsStrings.bottomBarCustomizationSubtitle(enabledItemsSummary),
                         onClick = { showBottomBarSheet = true }
                     )
                     HorizontalDivider(color = MelodiaColors.Divider)
                     SettingsSwitchRow(
-                        title = "启动默认打开音乐库",
-                        subtitle = "冷启动时直接进入音乐库页面",
+                        title = settingsStrings.bottomBarGradientTitle,
+                        subtitle = settingsStrings.bottomBarGradientSubtitle,
+                        checked = bottomBarGradient,
+                        onCheckedChange = { viewModel.updateBottomBarGradient(it) }
+                    )
+                    HorizontalDivider(color = MelodiaColors.Divider)
+                    SettingsSwitchRow(
+                        title = settingsStrings.startInLibraryTitle,
+                        subtitle = settingsStrings.startInLibrarySubtitle,
                         checked = startInLibrary,
                         onCheckedChange = { viewModel.updateStartInLibrary(it) }
                     )
@@ -157,35 +223,113 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
             }
 
             item {
-                SettingsGroupCard(SettingsSubMenu.APPEARANCE.sectionTitles[2]) {
+                SettingsGroupCard(sectionTitles[2]) {
                     SettingsRow(
-                        title = "播放页模式：$playerModeLabel",
+                        title = settingsStrings.playerPageModeTitle(playerModeLabel),
                         subtitle = playerModeSubtitle,
                         onClick = { showPlayerModeSheet = true }
                     )
                     if (playerPageMode != SettingsPreferences.PLAYER_PAGE_MODE_FULLSCREEN) {
                         HorizontalDivider(color = MelodiaColors.Divider)
                         SettingsRow(
-                            title = "侧边播放页位置：$sidePositionLabel",
-                            subtitle = "侧边播放页与迷你播放条停靠在屏幕${sidePositionLabel}",
+                            title = settingsStrings.sidePlayerPositionTitle(sidePositionLabel),
+                            subtitle = settingsStrings.sidePlayerPositionSubtitle(sidePositionLabel),
                             onClick = { showSidePositionSheet = true }
                         )
                         HorizontalDivider(color = MelodiaColors.Divider)
                         SettingsSwitchRow(
-                            title = "侧边播放页钉住",
-                            subtitle = "关闭后按返回键直接收起侧边播放页",
+                            title = settingsStrings.sidePlayerPinnedTitle,
+                            subtitle = settingsStrings.sidePlayerPinnedSubtitle,
                             checked = sidePlayerPinned,
                             onCheckedChange = { viewModel.updateSidePlayerPinned(it) }
                         )
                     }
                 }
             }
+
+            item {
+                SettingsGroupCard(sectionTitles[3]) {
+                    SettingsSwitchRow(
+                        title = settingsStrings.homeRecentPlayTitle,
+                        subtitle = settingsStrings.homeRecentPlaySubtitle,
+                        checked = homeRecentPlayEnabled,
+                        onCheckedChange = { viewModel.updateHomeRecentPlayEnabled(it) }
+                    )
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.APPEARANCE, settingsStrings.homeForYouTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.homeForYouTitle,
+                            subtitle = settingsStrings.homeForYouSubtitle,
+                            checked = homeForYouEnabled,
+                            onCheckedChange = { viewModel.updateHomeForYouEnabled(it) }
+                        )
+                    }
+                    HorizontalDivider(color = MelodiaColors.Divider)
+                    SettingsSwitchRow(
+                        title = settingsStrings.homeSearchButtonTitle,
+                        subtitle = settingsStrings.homeSearchButtonSubtitle,
+                        checked = homeSearchButtonEnabled,
+                        onCheckedChange = { viewModel.updateHomeSearchButtonEnabled(it) }
+                    )
+                    HorizontalDivider(color = MelodiaColors.Divider)
+                    SettingsSwitchRow(
+                        title = settingsStrings.sidebarMessageTitle,
+                        subtitle = settingsStrings.sidebarMessageSubtitle,
+                        checked = sidebarMessageEnabled,
+                        onCheckedChange = { viewModel.updateSidebarMessageEnabled(it) }
+                    )
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.APPEARANCE, settingsStrings.searchDefaultKeywordTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.searchDefaultKeywordTitle,
+                            subtitle = settingsStrings.searchDefaultKeywordSubtitle,
+                            checked = searchDefaultKeywordEnabled,
+                            onCheckedChange = { viewModel.updateSearchDefaultKeywordEnabled(it) }
+                        )
+                    }
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.APPEARANCE, settingsStrings.hotSearchTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.hotSearchTitle,
+                            subtitle = settingsStrings.hotSearchSubtitle,
+                            checked = hotSearchEnabled,
+                            onCheckedChange = { viewModel.updateHotSearchEnabled(it) }
+                        )
+                    }
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.APPEARANCE, settingsStrings.playlistTagsTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.playlistTagsTitle,
+                            subtitle = settingsStrings.playlistTagsSubtitle,
+                            checked = playlistTagsEnabled,
+                            onCheckedChange = { viewModel.updatePlaylistTagsEnabled(it) }
+                        )
+                    }
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.APPEARANCE, settingsStrings.searchSuggestionTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.searchSuggestionTitle,
+                            subtitle = settingsStrings.searchSuggestionSubtitle,
+                            checked = searchSuggestionEnabled,
+                            onCheckedChange = { viewModel.updateSearchSuggestionEnabled(it) }
+                        )
+                    }
+                }
+            }
     }
+
+        if (showLanguageSheet) {
+            LanguagePickerSheet(
+                selected = appLanguage,
+                onSelect = viewModel::setAppLanguage,
+                onDismiss = { showLanguageSheet = false }
+            )
+        }
 
         if (showPlayerModeSheet) {
             OptionPickerSheet(
-                title = "选择播放页模式",
-                options = PlayerPageModes,
+                title = settingsStrings.playerModePickerTitle,
+                options = playerPageModes,
                 selected = playerPageMode,
                 onSelect = viewModel::updatePlayerPageMode,
                 onDismiss = { showPlayerModeSheet = false }
@@ -194,8 +338,8 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
 
         if (showSidePositionSheet) {
             OptionPickerSheet(
-                title = "选择侧边播放页位置",
-                options = SidePlayerPositions,
+                title = settingsStrings.sidePositionPickerTitle,
+                options = sidePlayerPositions,
                 selected = sidePlayerPosition,
                 onSelect = viewModel::updateSidePlayerPosition,
                 onDismiss = { showSidePositionSheet = false }
@@ -215,18 +359,23 @@ fun AppearanceSettingsView(viewModel: SettingsViewModel) {
 
 @Composable
 fun SystemSettingsView(viewModel: SettingsViewModel) {
+    val settingsStrings = S.settings
+    val sectionTitles = SettingsSubMenu.SYSTEM.localizedSectionTitles()
     val showLockscreen by viewModel.showLockscreen.collectAsStateWithLifecycle()
     val carMode by viewModel.carMode.collectAsStateWithLifecycle()
+    val clipboardLinkEnabled by viewModel.clipboardLinkEnabled.collectAsStateWithLifecycle()
+    val localMode by viewModel.isLocalMode.collectAsStateWithLifecycle()
     val tabletImmersiveMode by viewModel.tabletImmersiveMode.collectAsStateWithLifecycle()
+    val tabletEdgeToEdgeCards by viewModel.tabletEdgeToEdgeCards.collectAsStateWithLifecycle()
     val isExpanded = LocalMelodiaWindowSizeClass.current == MelodiaWindowSizeClass.Expanded
     val pluginRepository = koinInject<PluginRepository>()
 
     SettingsPageColumn {
             item {
-                SettingsGroupCard(SettingsSubMenu.SYSTEM.sectionTitles[0]) {
+                SettingsGroupCard(sectionTitles[0]) {
                     SettingsSwitchRow(
-                        title = "启用系统锁屏显示",
-                        subtitle = "在锁屏界面展示播放控制器与歌词面板",
+                        title = settingsStrings.systemLockscreenTitle,
+                        subtitle = settingsStrings.systemLockscreenSubtitle,
                         checked = showLockscreen,
                         onCheckedChange = { viewModel.updateShowLockscreen(it) }
                     )
@@ -234,35 +383,72 @@ fun SystemSettingsView(viewModel: SettingsViewModel) {
             }
 
             item {
-                SettingsGroupCard(SettingsSubMenu.SYSTEM.sectionTitles[1]) {
+                SettingsGroupCard(sectionTitles[1]) {
                     SettingsSwitchRow(
-                        title = "车载模式蓝牙自动启动",
-                        subtitle = "连接车载蓝牙设备时自动恢复媒体播放",
+                        title = settingsStrings.systemCarModeTitle,
+                        subtitle = settingsStrings.systemCarModeSubtitle,
                         checked = carMode,
                         onCheckedChange = { viewModel.updateCarMode(it) }
                     )
+                    if (SettingsPlatformFilter.isItemVisible(SettingsSubMenu.SYSTEM, settingsStrings.systemClipboardLinkTitle, localMode)) {
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.systemClipboardLinkTitle,
+                            subtitle = settingsStrings.systemClipboardLinkSubtitle,
+                            checked = clipboardLinkEnabled,
+                            onCheckedChange = { viewModel.updateClipboardLinkEnabled(it) }
+                        )
+                    }
                 }
             }
 
             if (isExpanded) {
                 item {
-                    SettingsGroupCard(SettingsSubMenu.SYSTEM.sectionTitles[2]) {
+                    SettingsGroupCard(sectionTitles[2]) {
                         SettingsSwitchRow(
-                            title = "全局沉浸",
-                            subtitle = "隐藏系统状态栏与导航栏，边缘滑动呼出",
+                            title = settingsStrings.systemImmersiveTitle,
+                            subtitle = settingsStrings.systemImmersiveSubtitle,
                             checked = tabletImmersiveMode,
                             onCheckedChange = { viewModel.updateTabletImmersiveMode(it) }
+                        )
+                        HorizontalDivider(color = MelodiaColors.Divider)
+                        SettingsSwitchRow(
+                            title = settingsStrings.systemEdgeToEdgeCardsTitle,
+                            subtitle = settingsStrings.systemEdgeToEdgeCardsSubtitle,
+                            checked = tabletEdgeToEdgeCards,
+                            onCheckedChange = { viewModel.updateTabletEdgeToEdgeCards(it) }
                         )
                     }
                 }
             }
 
             item {
-                SettingsGroupCard(SettingsSubMenu.SYSTEM.sectionTitles[3]) {
+                SettingsGroupCard(sectionTitles[3]) {
                     PluginSettingSection(repository = pluginRepository)
                 }
             }
     }
+}
+
+// 语言选择底部弹窗，外层与首次引导页共用
+@Composable
+fun LanguagePickerSheet(
+    selected: AppLanguage,
+    onSelect: (AppLanguage) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val settingsStrings = S.settings
+    OptionPickerSheet(
+        title = settingsStrings.languagePickerTitle,
+        options = listOf(
+            AppLanguage.SYSTEM.storageKey to settingsStrings.languageSystem,
+            AppLanguage.ZH_CN.storageKey to settingsStrings.languageZhCn,
+            AppLanguage.EN.storageKey to settingsStrings.languageEn
+        ),
+        selected = selected.storageKey,
+        onSelect = { key -> onSelect(AppLanguage.fromStorageKey(key)) },
+        onDismiss = onDismiss
+    )
 }
 
 // 单选列表底部弹窗，选中即保存并关闭
@@ -314,7 +500,7 @@ internal fun OptionPickerSheet(
                         fontSize = 15.sp
                     )
                     if (isSelected) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(MelodiaIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                     }
                 }
             }

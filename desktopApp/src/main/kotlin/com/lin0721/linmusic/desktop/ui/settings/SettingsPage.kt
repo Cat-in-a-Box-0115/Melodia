@@ -39,9 +39,16 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.auth.AccountSwitcher
+import com.lin0721.linmusic.core.auth.UserPreferences
+import com.lin0721.linmusic.core.lanlink.LanLinkDesktopHost
 import com.lin0721.linmusic.core.update.UpdateChecker
 import com.lin0721.linmusic.desktop.data.download.DesktopDownloadFolderScanner
 import com.lin0721.linmusic.desktop.data.local.LocalLibraryRepository
@@ -53,6 +60,9 @@ import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
 import com.lin0721.linmusic.feature.settings.ui.CommonSettingsViewModel
 import com.lin0721.linmusic.feature.settings.ui.LxPluginSettingsViewModel
 import com.lin0721.linmusic.core.plugin.PluginRepository
+import com.lin0721.linmusic.core.source.MusicPlatform
+import androidx.compose.runtime.collectAsState
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -60,6 +70,7 @@ private val ContentMaxWidth = 944.dp
 private val ContentHorizontalPadding = 32.dp
 private val SpyOffset = 40.dp
 private val BottomPadding = 24.dp
+private val CategoryWheelStep = 48.dp
 
 @Composable
 fun SettingsPage(
@@ -70,7 +81,12 @@ fun SettingsPage(
     updateChecker: UpdateChecker,
     localLibrary: LocalLibraryRepository,
     downloadScanner: DesktopDownloadFolderScanner,
+    lanLink: LanLinkDesktopHost,
     modifier: Modifier = Modifier,
+    userPreferences: UserPreferences? = null,
+    accountSwitcher: AccountSwitcher? = null,
+    onOpenNeteaseLogin: (addAccount: Boolean) -> Unit = {},
+    onOpenKugouLogin: (addAccount: Boolean) -> Unit = {},
     // SettingsCategory.name，从外部入口打开时定位到该分区
     focusCategory: String? = null,
     onFocusConsumed: () -> Unit = {}
@@ -82,8 +98,25 @@ fun SettingsPage(
 
     LaunchedEffect(desktop) { desktop.refresh() }
     LaunchedEffect(desktop) { desktop.messages.collect { navigator.showMessage(it) } }
+    LaunchedEffect(lanLink) { lanLink.messages.collect { navigator.showMessage(it) } }
 
-    val entries = settingsEntries(common, desktop, lxPlugins, plugins, updateChecker, localLibrary, downloadScanner)
+    val platformFlow = remember(userPreferences) { userPreferences?.currentPlatform ?: flowOf(MusicPlatform.NETEASE) }
+    val currentPlatform by platformFlow.collectAsState(initial = MusicPlatform.NETEASE)
+    val allEntries = settingsEntries(
+        common = common,
+        desktop = desktop,
+        lxPlugins = lxPlugins,
+        plugins = plugins,
+        updateChecker = updateChecker,
+        localLibrary = localLibrary,
+        downloadScanner = downloadScanner,
+        lanLink = lanLink,
+        userPreferences = userPreferences,
+        accountSwitcher = accountSwitcher,
+        onOpenNeteaseLogin = onOpenNeteaseLogin,
+        onOpenKugouLogin = onOpenKugouLogin
+    )
+    val entries = SettingsPlatformFilter.apply(allEntries, localMode = currentPlatform == MusicPlatform.LOCAL)
     var query by remember { mutableStateOf("") }
     val searching = query.isNotBlank()
     val sections = SettingsCategory.entries.mapNotNull { category ->
@@ -164,6 +197,7 @@ fun SettingsPage(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SettingsHeader(
     query: String,
@@ -180,16 +214,32 @@ private fun SettingsHeader(
             .padding(top = 24.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("设置", color = DesktopColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(S.desktop.titleBarSettings, color = DesktopColors.TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(24.dp))
             SettingsSearchField(query, onQueryChange, Modifier.widthIn(max = 420.dp).weight(1f))
         }
         // 搜索中改为显示结果数，保持头部高度不变
         Box(Modifier.padding(top = 12.dp).height(32.dp), contentAlignment = Alignment.CenterStart) {
             if (searching) {
-                Text("找到 $resultCount 项设置", color = DesktopColors.TextGray, fontSize = 13.sp)
+                Text(S.desktop.settingsSearchResultCount(resultCount), color = DesktopColors.TextGray, fontSize = 13.sp)
             } else {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val categoryScroll = rememberScrollState()
+                val wheelStepPx = with(LocalDensity.current) { CategoryWheelStep.toPx() }
+                // 分类超出宽度时，竖向滚轮转为横向滚动
+                Row(
+                    Modifier
+                        .onPointerEvent(PointerEventType.Scroll) { event ->
+                            val change = event.changes.firstOrNull() ?: return@onPointerEvent
+                            val delta = change.scrollDelta.let { if (it.x != 0f) it.x else it.y }
+                            if (delta != 0f && categoryScroll.maxValue > 0 &&
+                                categoryScroll.dispatchRawDelta(delta * wheelStepPx) != 0f
+                            ) {
+                                change.consume()
+                            }
+                        }
+                        .horizontalScroll(categoryScroll),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     categories.forEach { category ->
                         FilterChip(
                             selected = category == active,
@@ -226,7 +276,7 @@ private fun SettingsSearchField(query: String, onQueryChange: (String) -> Unit, 
             onQueryChange = onQueryChange,
             onClear = { onQueryChange("") },
             onFocusChange = { focused = it },
-            placeholder = "搜索设置项"
+            placeholder = S.desktop.searchSettings
         )
     }
 }
@@ -246,7 +296,7 @@ private fun SettingsSection(category: SettingsCategory, entries: List<SettingsEn
 @Composable
 private fun EmptySearchResult() {
     Column(Modifier.fillMaxWidth().padding(top = 80.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("没有找到相关设置", color = DesktopColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        Text("换个关键词试试，或清除搜索查看全部设置", color = DesktopColors.TextGray, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+        Text(S.settings.searchNoResult, color = DesktopColors.TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        Text(S.desktop.settingsSearchEmptyHint, color = DesktopColors.TextGray, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
     }
 }

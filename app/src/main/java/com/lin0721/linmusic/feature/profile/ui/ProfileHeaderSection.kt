@@ -20,6 +20,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
@@ -44,10 +46,12 @@ fun ProfileHeaderInfo(
     userInfo: ProfileUserInfo,
     isSelf: Boolean,
     onFollowClick: () -> Unit,
+    onMessageClick: () -> Unit = {},
     onFollowsClick: () -> Unit,
     onFollowedsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val p = S.social.profile
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -93,7 +97,7 @@ fun ProfileHeaderInfo(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Lv.${userInfo.level}",
+                            text = p.levelBadge(userInfo.level),
                             color = MelodiaColors.Vip,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -134,7 +138,7 @@ fun ProfileHeaderInfo(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "关注",
+                    text = p.followsLabel,
                     color = MelodiaColors.TextSecondary,
                     fontSize = 12.sp
                 )
@@ -152,7 +156,7 @@ fun ProfileHeaderInfo(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "粉丝",
+                    text = p.followersLabel,
                     color = MelodiaColors.TextSecondary,
                     fontSize = 12.sp
                 )
@@ -167,37 +171,64 @@ fun ProfileHeaderInfo(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "歌单",
+                    text = p.playlistsLabel,
                     color = MelodiaColors.TextSecondary,
                     fontSize = 12.sp
                 )
             }
         }
 
-        // 关注操作按钮（非本人时展示）
+        // 关注与发私信按钮（非本人时展示）
         if (!isSelf) {
             Spacer(modifier = Modifier.height(MelodiaSpacing.md))
-            Box(
-                modifier = Modifier
-                    .pressable(
-                        style = MelodiaPress.Action,
-                        shape = RoundedCornerShape(PillRadius),
-                        onClick = onFollowClick
-                    )
-                    .border(
-                        border = if (userInfo.isFollowedByMe) BorderStroke(1.dp, MelodiaColors.Overlay.copy(alpha = 0.4f))
-                        else BorderStroke(0.dp, Color.Transparent),
-                        shape = RoundedCornerShape(PillRadius)
-                    )
-                    .background(if (userInfo.isFollowedByMe) Color.Transparent else MaterialTheme.colorScheme.primary)
-                    .padding(horizontal = MelodiaSpacing.md, vertical = 6.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (userInfo.isFollowedByMe) "已关注" else "关注",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Box(
+                    modifier = Modifier
+                        .pressable(
+                            style = MelodiaPress.Action,
+                            shape = RoundedCornerShape(PillRadius),
+                            onClick = onFollowClick
+                        )
+                        .border(
+                            border = if (userInfo.isFollowedByMe) BorderStroke(1.dp, MelodiaColors.Overlay.copy(alpha = 0.4f))
+                            else BorderStroke(0.dp, Color.Transparent),
+                            shape = RoundedCornerShape(PillRadius)
+                        )
+                        .background(if (userInfo.isFollowedByMe) Color.Transparent else MaterialTheme.colorScheme.primary)
+                        .padding(horizontal = MelodiaSpacing.md, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = if (userInfo.isFollowedByMe) p.followedAction else p.followAction,
+                        color = if (userInfo.isFollowedByMe) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .pressable(
+                            style = MelodiaPress.Action,
+                            shape = RoundedCornerShape(PillRadius),
+                            onClick = onMessageClick
+                        )
+                        .border(
+                            border = BorderStroke(1.dp, MelodiaColors.Outline),
+                            shape = RoundedCornerShape(PillRadius)
+                        )
+                        .background(MelodiaColors.CardSurface)
+                        .padding(horizontal = MelodiaSpacing.md, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = p.sendMessageAction,
+                        color = MelodiaColors.TextPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
 
@@ -218,7 +249,8 @@ fun ProfileTabBar(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit
 ) {
-    val tabs = listOf("歌单", "听歌排行")
+    val p = S.social.profile
+    val tabs = remember(p) { listOf(p.tabPlaylists, p.tabListenRank) }
     Row(
         modifier = Modifier
             .fillMaxWidth()

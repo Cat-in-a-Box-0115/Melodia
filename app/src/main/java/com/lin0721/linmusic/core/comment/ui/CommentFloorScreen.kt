@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -33,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.comment.domain.CommentComposerState
 import com.lin0721.linmusic.core.comment.domain.CommentFloorState
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.CommentItem
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
@@ -44,6 +43,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
 
 // 楼层详情页：某条评论的完整子回复列表，全屏 overlay，内嵌底部回复输入栏
 @Composable
@@ -58,11 +59,13 @@ fun CommentFloorScreen(
     onDeleteClick: (CommentItem) -> Unit,
     onLikeClick: (CommentItem) -> Unit,
     onRetry: () -> Unit,
-    onUserClick: (Long) -> Unit
+    onUserClick: (Long) -> Unit,
+    isLikeClickable: Boolean = true
 ) {
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    val c = S.social.comment
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -77,13 +80,13 @@ fun CommentFloorScreen(
         ) {
             MelodiaIconButton(onClick = onBack) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    imageVector = MelodiaIcons.ArrowBack,
+                    contentDescription = S.common.back,
                     tint = MelodiaColors.TextPrimary
                 )
             }
             Text(
-                text = "评论详情",
+                text = c.floorTitle,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -108,7 +111,7 @@ fun CommentFloorScreen(
                         onClick = onRetry,
                         colors = ButtonDefaults.buttonColors(containerColor = MelodiaColors.Accent)
                     ) {
-                        Text("重试", color = MelodiaColors.OnAccent)
+                        Text(S.common.retry, color = MelodiaColors.OnAccent)
                     }
                 }
             }
@@ -137,6 +140,7 @@ fun CommentFloorScreen(
                     item {
                         CommentRowItem(
                             comment = floorState.ownerComment,
+                            isLikeClickable = isLikeClickable,
                             onLikeClick = { onLikeClick(floorState.ownerComment) },
                             onUserClick = onUserClick,
                             onReplyClick = {
@@ -148,7 +152,7 @@ fun CommentFloorScreen(
                                     focusRequester.requestFocus()
                                 }
                             },
-                            onDeleteClick = if (floorState.ownerComment.user.userId == currentUserId) {
+                            onDeleteClick = if (currentUserId != null && currentUserId > 0L && floorState.ownerComment.user.userId == currentUserId) {
                                 { onDeleteClick(floorState.ownerComment) }
                             } else null
                         )
@@ -157,7 +161,7 @@ fun CommentFloorScreen(
                             color = MelodiaColors.Divider
                         )
                         Text(
-                            text = "全部回复 · ${floorState.replies.size}",
+                            text = c.allRepliesHeader(floorState.replies.size),
                             color = MelodiaColors.TextSecondary,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
@@ -166,6 +170,7 @@ fun CommentFloorScreen(
                     items(floorState.replies, key = { it.commentId }) { reply ->
                         CommentRowItem(
                             comment = reply,
+                            isLikeClickable = isLikeClickable,
                             onLikeClick = { onLikeClick(reply) },
                             onUserClick = onUserClick,
                             onReplyClick = {
@@ -177,7 +182,7 @@ fun CommentFloorScreen(
                                     focusRequester.requestFocus()
                                 }
                             },
-                            onDeleteClick = if (reply.user.userId == currentUserId) {
+                            onDeleteClick = if (currentUserId != null && currentUserId > 0L && reply.user.userId == currentUserId) {
                                 { onDeleteClick(reply) }
                             } else null
                         )
@@ -196,7 +201,7 @@ fun CommentFloorScreen(
                                     CircularProgressIndicator(color = MelodiaColors.Accent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                                 } else {
                                     Text(
-                                        text = "加载更多",
+                                        text = c.loadMoreAction,
                                         color = MelodiaColors.AccentText,
                                         fontSize = 13.sp,
                                         modifier = Modifier.padding(8.dp)
@@ -211,7 +216,7 @@ fun CommentFloorScreen(
                     replyTarget = replyTarget,
                     composerState = composerState,
                     focusRequester = focusRequester,
-                    placeholder = "回复 @${floorState.ownerComment.user.nickname}...",
+                    placeholder = c.replyToPlaceholder(floorState.ownerComment.user.nickname),
                     onClearReplyTarget = { replyTarget = null },
                     onSubmit = { content ->
                         if (currentUserId == null) {

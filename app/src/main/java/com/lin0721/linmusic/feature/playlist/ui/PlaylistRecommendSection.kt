@@ -6,9 +6,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -17,6 +14,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.ui.components.SongRow
@@ -25,6 +23,8 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Refresh
 
 // ────────────────────────────────────────────────────────────────────────────
 // 推荐歌曲板块（标题行 + 可一键加入歌单的推荐列表）
@@ -50,7 +50,9 @@ fun LazyListScope.playlistRecommendItems(
                 title = track.name,
                 artist = track.ar.joinToString(" • ") { it.name },
                 coverUrl = track.al.picUrl,
-                isVip = track.fee == 1
+                isVip = track.fee == 1,
+                qualitySongId = track.id,
+                maxBrLevel = track.privilege?.maxBrLevel
             ),
             isActive = currentTrackId == track.id.toString(),
             isPlaying = isPlaying,
@@ -63,8 +65,8 @@ fun LazyListScope.playlistRecommendItems(
                     modifier = Modifier.size(36.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = "添加歌曲到歌单",
+                        imageVector = MelodiaIcons.Plus,
+                        contentDescription = S.playlist.addSongToPlaylistDesc,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .size(22.dp)
@@ -80,6 +82,7 @@ fun LazyListScope.playlistRecommendItems(
 // 推荐板块头部
 @Composable
 private fun RecommendationHeader(onRefresh: () -> Unit) {
+    val p = S.playlist
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -88,7 +91,7 @@ private fun RecommendationHeader(onRefresh: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "推荐歌曲",
+            text = p.recommendedSongsTitle,
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 16.sp,
             fontWeight = FontWeight.Bold
@@ -103,14 +106,14 @@ private fun RecommendationHeader(onRefresh: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.Refresh,
-                contentDescription = "刷新推荐",
+                imageVector = MelodiaIcons.Refresh,
+                contentDescription = p.refreshRecommendationsDesc,
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(Modifier.width(MelodiaSpacing.xs))
             Text(
-                text = "刷新",
+                text = p.refreshAction,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import com.lin0721.linmusic.core.i18n.AppI18n
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -41,12 +42,13 @@ import com.lin0721.linmusic.core.share.ui.FittedLyrics
 import com.lin0721.linmusic.core.share.ui.LyricTextSpec
 import com.lin0721.linmusic.core.share.ui.NeteaseRed
 import com.lin0721.linmusic.core.share.ui.Paper
+import com.lin0721.linmusic.core.share.ui.ShareCardQrCode
 import com.lin0721.linmusic.core.share.ui.Watermark
 import com.lin0721.linmusic.core.share.ui.formatTime
 import kotlin.math.abs
 import kotlin.math.max
 
-// Spotify 式：小封面标题 + 大字歌词；paper 为竖排书笺遇到非中文歌词时的横排版本
+// 小封面标题 + 大字歌词；paper 为竖排书笺遇到非中文歌词时的横排版本
 @Composable
 internal fun ClassicCard(s: CardScope, paper: Boolean = false) {
     val fill = s.fill(if (paper) Paper else s.coverBase)
@@ -59,7 +61,7 @@ internal fun ClassicCard(s: CardScope, paper: Boolean = false) {
                 Spacer(Modifier.width(12.dp))
                 Column {
                     CardText(s.content.title, on, 15.sp, weight = FontWeight.Bold, family = family)
-                    CardText("歌曲 · ${s.content.artist}", on.copy(alpha = 0.7f), 13.sp, family = family)
+                    CardText(AppI18n.current.player.share.lyricCardSubtitle(s.content.artist), on.copy(alpha = 0.7f), 13.sp, family = family)
                 }
             }
             Spacer(Modifier.height(26.dp))
@@ -70,7 +72,14 @@ internal fun ClassicCard(s: CardScope, paper: Boolean = false) {
                 modifier = Modifier.weight(1f).fillMaxWidth()
             )
             Spacer(Modifier.height(16.dp))
-            Watermark(s.art, on.copy(alpha = 0.9f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Watermark(s.art, on.copy(alpha = 0.9f))
+                Spacer(Modifier.weight(1f))
+                s.qrUrl?.let { url ->
+                    Spacer(Modifier.width(12.dp))
+                    ShareCardQrCode(url, on, Modifier.size(56.dp))
+                }
+            }
         }
     }
 }
@@ -117,10 +126,18 @@ internal fun AuroraCard(s: CardScope) {
                     modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
                 )
             }
-            Box(Modifier.width(28.dp).height(2.dp).background(on.copy(alpha = 0.8f)))
-            Spacer(Modifier.height(10.dp))
-            CardText(s.content.title, on, 15.sp, weight = FontWeight.Bold)
-            CardText(s.content.artist, on.copy(alpha = 0.7f), 13.sp)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    Box(Modifier.width(28.dp).height(2.dp).background(on.copy(alpha = 0.8f)))
+                    Spacer(Modifier.height(10.dp))
+                    CardText(s.content.title, on, 15.sp, weight = FontWeight.Bold)
+                    CardText(s.content.artist, on.copy(alpha = 0.7f), 13.sp)
+                }
+                s.qrUrl?.let { url ->
+                    Spacer(Modifier.width(14.dp))
+                    ShareCardQrCode(url, on, Modifier.size(56.dp))
+                }
+            }
         }
     }
 }
@@ -166,15 +183,23 @@ internal fun PosterCard(s: CardScope) {
                 )
             }
             Spacer(Modifier.height(20.dp))
-            Row(verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 CoverArt(s.art, Modifier.size(52.dp), RoundedCornerShape(2.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     CardText(s.content.title, on, 15.sp, weight = FontWeight.Bold)
                     CardText(s.content.artist, on.copy(alpha = 0.6f), 13.sp)
+                    if (s.qrUrl != null) {
+                        Spacer(Modifier.height(4.dp))
+                        Watermark(s.art, on.copy(alpha = 0.9f))
+                    }
                 }
                 Spacer(Modifier.width(8.dp))
-                Watermark(s.art, on.copy(alpha = 0.9f))
+                if (s.qrUrl != null) {
+                    ShareCardQrCode(s.qrUrl, on, Modifier.size(56.dp))
+                } else {
+                    Watermark(s.art, on.copy(alpha = 0.9f))
+                }
             }
         }
     }
@@ -233,9 +258,23 @@ internal fun SnapshotCard(s: CardScope) {
                 if (s.content.durationMs > 0) CardText(formatTime(s.content.durationMs), on.copy(alpha = 0.6f), 11.sp)
             }
             Spacer(Modifier.height(10.dp))
-            PlaybackGlyphs(on, fill.tone, Modifier.align(Alignment.CenterHorizontally).width(180.dp).height(40.dp))
-            Spacer(Modifier.height(14.dp))
-            Watermark(s.art, on.copy(alpha = 0.85f), Modifier.align(Alignment.CenterHorizontally))
+            Box(Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = if (s.qrUrl != null) Alignment.Start else Alignment.CenterHorizontally
+                ) {
+                    PlaybackGlyphs(
+                        on,
+                        fill.tone,
+                        Modifier.align(Alignment.CenterHorizontally).width(if (s.qrUrl != null) 168.dp else 180.dp).height(40.dp)
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Watermark(s.art, on.copy(alpha = 0.85f))
+                }
+                s.qrUrl?.let { url ->
+                    ShareCardQrCode(url, on, Modifier.align(Alignment.BottomEnd).size(54.dp))
+                }
+            }
         }
     }
 }

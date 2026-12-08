@@ -1,9 +1,14 @@
 package com.lin0721.linmusic.feature.localmusic.ui.playlist
 
+import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.rememberDragReorderState
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -20,23 +25,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.RemoveCircleOutline
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,25 +43,34 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CreatePlaylistDialog
 import com.lin0721.linmusic.core.ui.components.EmptyState
+import com.lin0721.linmusic.core.ui.components.CoverPreviewBounds
+import com.lin0721.linmusic.core.ui.components.LocalCoverPreview
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
+import com.lin0721.linmusic.core.ui.components.toCoverPreviewBounds
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
-import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.SecondaryScreenScaffold
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.feature.library.ui.LibrarySpecialCover
+import com.lin0721.linmusic.feature.library.ui.SpecialCoverKind
 import com.lin0721.linmusic.feature.localmusic.domain.LocalPlaylist
 import com.lin0721.linmusic.feature.localmusic.domain.LocalTrack
 import com.lin0721.linmusic.feature.localmusic.ui.LocalLibraryStateGate
@@ -77,23 +82,52 @@ import com.lin0721.linmusic.feature.localmusic.ui.components.LocalHeroHeader
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalPlayShuffleButtons
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalTrackRow
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Drag
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.FolderOpen
+import com.lin0721.linmusic.core.ui.icons.MoreVert
+import com.lin0721.linmusic.core.ui.icons.Remove
 
 private val PlaylistHeroCoverSize = 132.dp
 
 @Composable
 fun LocalPlaylistsScreen(
     navigation: LocalMusicNavigation,
+    isRootTab: Boolean = false,
     viewModel: LocalMusicViewModel = koinViewModel()
 ) {
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     var showCreate by remember { mutableStateOf(false) }
+    var showTopCreateMenu by remember { mutableStateOf(false) }
+    var showEmptyCreateMenu by remember { mutableStateOf(false) }
+    val folderPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { treeUri ->
+        if (treeUri != null) viewModel.createPlaylistFromFolder(treeUri)
+    }
 
+    LaunchedEffect(Unit) {
+        viewModel.ensureLikedPlaylist()
+    }
+
+    val strings = S.localMusic
     SecondaryScreenScaffold(
-        title = "本地歌单",
+        title = strings.localPlaylistsTitle,
         onBack = navigation.onBack,
+        showBack = !isRootTab,
         actions = {
-            MelodiaIconButton(onClick = { showCreate = true }) {
-                Icon(Icons.Rounded.Add, contentDescription = "新建歌单", tint = MelodiaColors.TextPrimary)
+            Box {
+                MelodiaIconButton(onClick = { showTopCreateMenu = true }) {
+                    Icon(MelodiaIcons.Plus, contentDescription = strings.newPlaylistAction, tint = MelodiaColors.TextPrimary)
+                }
+                CreatePlaylistDropdownMenu(
+                    expanded = showTopCreateMenu,
+                    onDismiss = { showTopCreateMenu = false },
+                    onCreateEmpty = { showCreate = true },
+                    onCreateFromFolder = { folderPickerLauncher.launch(null) }
+                )
             }
         }
     ) {
@@ -103,12 +137,20 @@ fun LocalPlaylistsScreen(
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             EmptyState(
-                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                title = "建一个自己的歌单",
-                                subtitle = "在歌曲的更多菜单里也能直接加入歌单。"
+                                icon = MelodiaIcons.Queue,
+                                title = strings.emptyPlaylistsTitle,
+                                subtitle = strings.emptyPlaylistsSubtitle
                             )
-                            MelodiaButton(onClick = { showCreate = true }) {
-                                Text("新建歌单", color = MaterialTheme.colorScheme.onPrimary)
+                            Box {
+                                MelodiaButton(onClick = { showEmptyCreateMenu = true }) {
+                                    Text(strings.newPlaylistAction, color = MaterialTheme.colorScheme.onPrimary)
+                                }
+                                CreatePlaylistDropdownMenu(
+                                    expanded = showEmptyCreateMenu,
+                                    onDismiss = { showEmptyCreateMenu = false },
+                                    onCreateEmpty = { showCreate = true },
+                                    onCreateFromFolder = { folderPickerLauncher.launch(null) }
+                                )
                             }
                         }
                     }
@@ -123,11 +165,11 @@ fun LocalPlaylistsScreen(
                                 .padding(horizontal = MelodiaSpacing.md, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LocalPlaylistCover(tracks = playlist.tracks, size = 52.dp)
+                            LocalPlaylistEntryCover(playlist, 52.dp)
                             Spacer(Modifier.width(MelodiaSpacing.md))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = playlist.name,
+                                    text = strings.displayPlaylistName(playlist.isLiked, playlist.name),
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Medium,
@@ -135,7 +177,7 @@ fun LocalPlaylistsScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${playlist.tracks.size} 首",
+                                    text = strings.playlistListSubtitle(playlist.tracks.size, playlist.folderSources.size),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(top = 2.dp)
@@ -152,12 +194,38 @@ fun LocalPlaylistsScreen(
         CreatePlaylistDialog(
             onDismiss = { showCreate = false },
             onCreate = { viewModel.createPlaylist(it) },
-            title = "新建本地歌单",
-            confirmText = "创建"
+            title = strings.newLocalPlaylistDialogTitle,
+            confirmText = strings.createAction
         )
     }
 
     LocalTrackActionsHost(viewModel = viewModel, navigation = navigation)
+}
+
+@Composable
+private fun CreatePlaylistDropdownMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onCreateEmpty: () -> Unit,
+    onCreateFromFolder: () -> Unit
+) {
+    val strings = S.localMusic
+    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        DropdownMenuItem(
+            text = { Text(strings.createEmptyPlaylist) },
+            onClick = {
+                onDismiss()
+                onCreateEmpty()
+            }
+        )
+        DropdownMenuItem(
+            text = { Text(strings.createFromFolder) },
+            onClick = {
+                onDismiss()
+                onCreateFromFolder()
+            }
+        )
+    }
 }
 
 @Composable
@@ -174,7 +242,9 @@ fun LocalPlaylistScreen(
     var showMenu by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var removeSourceTarget by remember { mutableStateOf<String?>(null) }
 
+    val strings = S.localMusic
     BackHandler(enabled = editing) { editing = false }
 
     Box(modifier = Modifier.fillMaxSize().background(MelodiaColors.PageFill)) {
@@ -197,27 +267,29 @@ fun LocalPlaylistScreen(
                             actions = {
                                 if (playlist.tracks.isNotEmpty()) {
                                     MelodiaIconButton(onClick = { editing = true }) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "编辑歌单", tint = MelodiaColors.TextPrimary)
+                                        Icon(MelodiaIcons.Edit, contentDescription = strings.editPlaylistTitle, tint = MelodiaColors.TextPrimary)
                                     }
                                 }
-                                Box {
-                                    MelodiaIconButton(onClick = { showMenu = true }) {
-                                        Icon(Icons.Rounded.MoreVert, contentDescription = "更多", tint = MelodiaColors.TextPrimary)
-                                    }
-                                    DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
-                                        DropdownMenuItem(text = { Text("重命名") }, onClick = {
-                                            showMenu = false
-                                            showRename = true
-                                        })
-                                        DropdownMenuItem(text = { Text("删除歌单", color = MaterialTheme.colorScheme.error) }, onClick = {
-                                            showMenu = false
-                                            confirmDelete = true
-                                        })
+                                if (!playlist.isSystem) {
+                                    Box {
+                                        MelodiaIconButton(onClick = { showMenu = true }) {
+                                            Icon(MelodiaIcons.MoreVert, contentDescription = strings.moreDesc, tint = MelodiaColors.TextPrimary)
+                                        }
+                                        DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                                            DropdownMenuItem(text = { Text(strings.renameAction) }, onClick = {
+                                                showMenu = false
+                                                showRename = true
+                                            })
+                                            DropdownMenuItem(text = { Text(strings.deletePlaylistAction, color = MaterialTheme.colorScheme.error) }, onClick = {
+                                                showMenu = false
+                                                confirmDelete = true
+                                            })
+                                        }
                                     }
                                 }
                             }
-                        ) {
-                            PlaylistHeroInfo(playlist)
+                        ) { coverUrl ->
+                            PlaylistHeroInfo(playlist, coverUrl)
                             if (playlist.tracks.isNotEmpty()) {
                                 Spacer(Modifier.height(MelodiaSpacing.md))
                                 LocalPlayShuffleButtons(
@@ -227,12 +299,21 @@ fun LocalPlaylistScreen(
                             }
                         }
                     }
+                    if (playlist.folderSources.isNotEmpty() && !playlist.isSystem) {
+                        item(key = "folder_sources") {
+                            PlaylistFolderSourcesSection(
+                                folderSources = playlist.folderSources,
+                                resolveName = viewModel::folderDisplayName,
+                                onRemoveSource = { removeSourceTarget = it }
+                            )
+                        }
+                    }
                     if (playlist.tracks.isEmpty()) {
                         item(key = "empty") {
                             EmptyState(
-                                icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                                title = "歌单里还没有歌",
-                                subtitle = "在歌曲的更多菜单里选择「加入本地歌单」。",
+                                icon = MelodiaIcons.Queue,
+                                title = strings.emptyPlaylistTracksTitle,
+                                subtitle = if (playlist.isLiked) strings.emptyLikedPlaylistSubtitle else strings.emptyCustomPlaylistSubtitle,
                                 modifier = Modifier.padding(top = MelodiaSpacing.xl)
                             )
                         }
@@ -240,7 +321,7 @@ fun LocalPlaylistScreen(
                     items(playlist.tracks, key = { "track_${it.uri}" }) { track ->
                         LocalTrackRow(
                             track = track,
-                            subtitle = track.artist,
+                            subtitle = strings.displayArtist(track.artist),
                             playingMediaId = playingMediaId,
                             isPlaying = isPlaying,
                             onClick = { viewModel.playTracks(playlist.tracks, start = track) },
@@ -260,41 +341,164 @@ fun LocalPlaylistScreen(
         CreatePlaylistDialog(
             onDismiss = { showRename = false },
             onCreate = { viewModel.renamePlaylist(playlist.id, it) },
-            title = "重命名歌单",
-            confirmText = "保存",
+            title = strings.renamePlaylistDialogTitle,
+            confirmText = S.common.save,
             initialName = playlist.name
         )
     }
 
     if (confirmDelete && playlist != null) {
+        val importedCount = remember(playlist.id, playlist.folderSources) {
+            viewModel.countOrphanImportedTracks(playlist.id, playlist.folderSources)
+        }
+        val deleteMessage = strings.deletePlaylistMessage(
+            strings.displayPlaylistName(playlist.isLiked, playlist.name),
+            importedCount
+        )
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除歌单", fontWeight = FontWeight.Bold) },
-            text = { Text("确定要删除「${playlist.name}」吗？歌曲文件不会被删除。") },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            title = { Text(strings.deletePlaylistAction, fontWeight = FontWeight.Bold) },
+            text = { Text(deleteMessage) },
             confirmButton = {
-                TextButton(onClick = {
+                MelodiaTextButton(onClick = {
                     confirmDelete = false
                     viewModel.deletePlaylist(playlist)
                     navigation.onBack()
                 }) {
-                    Text("删除", color = MaterialTheme.colorScheme.error)
+                    Text(S.common.delete, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                MelodiaTextButton(onClick = { confirmDelete = false }) { Text(S.common.cancel, color = MaterialTheme.colorScheme.onSurface) }
+            }
+        )
+    }
+
+    if (removeSourceTarget != null && playlist != null) {
+        val target = removeSourceTarget!!
+        val folderName = remember(target) { viewModel.folderDisplayName(target) }
+        val importedCount = remember(playlist.id, target) {
+            viewModel.countOrphanImportedTracks(playlist.id, listOf(target))
+        }
+        val removeMessage = strings.removeFolderSourceMessage(
+            strings.displayPlaylistName(playlist.isLiked, playlist.name),
+            folderName,
+            importedCount
+        )
+        AlertDialog(
+            onDismissRequest = { removeSourceTarget = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            title = { Text(strings.removeFolderSourceTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(removeMessage) },
+            confirmButton = {
+                MelodiaTextButton(onClick = {
+                    removeSourceTarget = null
+                    viewModel.removeFolderSource(playlist.id, target)
+                }) {
+                    Text(strings.removeAction, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                MelodiaTextButton(onClick = { removeSourceTarget = null }) { Text(S.common.cancel, color = MaterialTheme.colorScheme.onSurface) }
             }
         )
     }
 }
 
 @Composable
-private fun PlaylistHeroInfo(playlist: LocalPlaylist) {
+private fun PlaylistFolderSourcesSection(
+    folderSources: List<String>,
+    resolveName: (String) -> String,
+    onRemoveSource: (String) -> Unit
+) {
+    val strings = S.localMusic
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = strings.folderSourcesTitle,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium
+        )
+        folderSources.forEach { source ->
+            val name = remember(source) { resolveName(source) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(MelodiaColors.Surface)
+                    .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = MelodiaIcons.FolderOpen,
+                    contentDescription = null,
+                    tint = MelodiaColors.Accent,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = name,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                MelodiaIconButton(onClick = { onRemoveSource(source) }) {
+                    Icon(
+                        imageVector = MelodiaIcons.Close,
+                        contentDescription = strings.removeFolderSourceDesc,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistHeroInfo(playlist: LocalPlaylist, coverUrl: String?) {
+    val strings = S.localMusic
+    val displayName = strings.displayPlaylistName(playlist.isLiked, playlist.name)
+    val coverPreview = LocalCoverPreview.current
+    val haptic = LocalHapticFeedback.current
+    var coverBounds by remember { mutableStateOf<CoverPreviewBounds?>(null) }
+    // 1~3 首显示单封面时才允许查看大图，4 首以上为拼图
+    val singleCoverUrl = coverUrl?.takeIf { it.isNotBlank() && playlist.tracks.size in 1..3 }
     Row(verticalAlignment = Alignment.Bottom) {
-        LocalPlaylistCover(tracks = playlist.tracks, size = PlaylistHeroCoverSize)
+        LocalPlaylistEntryCover(
+            playlist = playlist,
+            size = PlaylistHeroCoverSize,
+            modifier = Modifier
+                .onGloballyPositioned { coverBounds = it.toCoverPreviewBounds() }
+                .then(
+                    if (singleCoverUrl != null) {
+                        Modifier.pointerInput(singleCoverUrl, displayName) {
+                            detectTapGestures(
+                                onLongPress = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    coverPreview.open(singleCoverUrl, displayName, coverBounds)
+                                }
+                            )
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+        )
         Spacer(Modifier.width(MelodiaSpacing.md))
         Column {
             Text(
-                text = playlist.name,
+                text = displayName,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
@@ -303,8 +507,11 @@ private fun PlaylistHeroInfo(playlist: LocalPlaylist) {
             )
             val minutes = playlist.tracks.sumOf { it.durationMs } / 60_000
             Text(
-                text = listOfNotNull("本地歌单", "${playlist.tracks.size} 首", minutes.takeIf { it > 0 }?.let { "$it 分钟" })
-                    .joinToString(" · "),
+                text = listOfNotNull(
+                    strings.localPlaylistsTitle,
+                    strings.songCount(playlist.tracks.size),
+                    minutes.takeIf { it > 0 }?.let { strings.durationMinutes(it) }
+                ).joinToString(" · "),
                 color = MelodiaColors.TextPrimary.copy(alpha = 0.7f),
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = MelodiaSpacing.xs)
@@ -320,6 +527,7 @@ private fun EditPlaylistContent(
     onCancel: () -> Unit,
     onDone: (List<LocalTrack>) -> Unit
 ) {
+    val strings = S.localMusic
     var working by remember(playlist.id) { mutableStateOf(playlist.tracks) }
     val listState = rememberLazyListState()
     val reorder = rememberDragReorderState(listState) { from, to ->
@@ -332,21 +540,21 @@ private fun EditPlaylistContent(
             verticalAlignment = Alignment.CenterVertically
         ) {
             MelodiaIconButton(onClick = onCancel) {
-                Icon(Icons.Rounded.Close, contentDescription = "放弃修改", tint = MelodiaColors.TextPrimary)
+                Icon(MelodiaIcons.Close, contentDescription = strings.discardChangesDesc, tint = MelodiaColors.TextPrimary)
             }
             Text(
-                text = "编辑歌单",
+                text = strings.editPlaylistTitle,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f).padding(start = MelodiaSpacing.xs)
             )
             MelodiaTextButton(onClick = { onDone(working) }) {
-                Text("完成", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                Text(strings.doneAction, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
             }
         }
         Text(
-            text = "按住右侧把手拖动排序",
+            text = strings.dragToReorderHint,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 12.sp,
             modifier = Modifier.padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.xs)
@@ -370,8 +578,8 @@ private fun EditPlaylistContent(
                 ) {
                     MelodiaIconButton(onClick = { working = working.filterNot { it.uri == track.uri } }) {
                         Icon(
-                            Icons.Rounded.RemoveCircleOutline,
-                            contentDescription = "移出 ${track.title}",
+                            MelodiaIcons.Remove,
+                            contentDescription = strings.removeTrackFromPlaylistDesc(track.title),
                             tint = MaterialTheme.colorScheme.error
                         )
                     }
@@ -379,7 +587,7 @@ private fun EditPlaylistContent(
                     Spacer(Modifier.width(MelodiaSpacing.sm))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(track.title, color = MaterialTheme.colorScheme.onSurface, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(track.artist, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(strings.displayArtist(track.artist), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Box(
                         modifier = Modifier
@@ -398,7 +606,7 @@ private fun EditPlaylistContent(
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.DragHandle, contentDescription = "拖动排序", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Icon(MelodiaIcons.Drag, contentDescription = strings.dragReorderDesc, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -408,12 +616,23 @@ private fun EditPlaylistContent(
 
 @Composable
 private fun MissingPlaylist(onBack: () -> Unit) {
+    val strings = S.localMusic
     Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
         MelodiaIconButton(onClick = onBack, modifier = Modifier.padding(MelodiaSpacing.xs)) {
-            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MelodiaColors.TextPrimary)
+            Icon(MelodiaIcons.ArrowBack, contentDescription = strings.backDesc, tint = MelodiaColors.TextPrimary)
         }
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState(icon = Icons.AutoMirrored.Rounded.QueueMusic, title = "歌单不存在或已删除")
+            EmptyState(icon = MelodiaIcons.Queue, title = strings.playlistNotFoundTitle)
         }
+    }
+}
+
+// 「我喜欢的音乐」用统一的喜欢封面，其余按歌曲拼图
+@Composable
+private fun LocalPlaylistEntryCover(playlist: LocalPlaylist, size: Dp, modifier: Modifier = Modifier) {
+    if (playlist.isLiked) {
+        LibrarySpecialCover(kind = SpecialCoverKind.Liked, modifier = Modifier.size(size))
+    } else {
+        LocalPlaylistCover(tracks = playlist.tracks, size = size, modifier = modifier)
     }
 }

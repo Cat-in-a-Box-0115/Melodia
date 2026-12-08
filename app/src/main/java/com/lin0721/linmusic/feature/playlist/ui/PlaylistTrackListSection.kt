@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.source.MusicPlatform
@@ -26,6 +24,9 @@ import com.lin0721.linmusic.core.ui.components.SongRowData
 import com.lin0721.linmusic.core.ui.components.TrackSelectionUi
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.uiSpec
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.components.CollectToggleButton
+import com.lin0721.linmusic.core.ui.icons.MoreVert
 
 // 切歌单排序方式时的行位移动画：与 Library 筛选胶囊的增删动效同一套规格
 private val trackPlacementSpec = spring<IntOffset>(
@@ -46,6 +47,8 @@ fun LazyListScope.playlistTrackItems(
     isLoggedIn: Boolean = false,
     onPlaySong: (Track) -> Unit,
     onLikeClick: (Long) -> Unit = {},
+    onQuickLike: (Long) -> Unit = {},
+    showLikedBadge: Boolean = true,
     onOpenCollectSheet: (Long) -> Unit = {},
     onToggleLike: (Long, Boolean) -> Unit = { _, _ -> },
     onMoreClick: (Track) -> Unit,
@@ -54,7 +57,8 @@ fun LazyListScope.playlistTrackItems(
     selectionUi: TrackSelectionUi = TrackSelectionUi(),
     // 混排进歌单的外部平台歌曲，歌名后显示来源角标
     externalPlatforms: Map<Long, MusicPlatform> = emptyMap(),
-    showIndex: Boolean = false
+    showIndex: Boolean = false,
+    animateItems: Boolean = false
 ) {
     val activeTrackId = currentTrackId?.toLongOrNull()
     val indexDigits = tracks.size.toString().length
@@ -69,13 +73,18 @@ fun LazyListScope.playlistTrackItems(
                 artist = track.ar.joinToString(" • ") { it.name },
                 coverUrl = track.al.picUrl,
                 isVip = track.fee == 1,
-                platformTag = platform?.badgeName,
-                platformTagColorArgb = platform?.brandColorArgb
+                platform = platform,
+                qualitySongId = track.id.takeIf { platform == null && track.id > 0L },
+                maxBrLevel = track.privilege?.maxBrLevel
             )
         }
-        // SongRow 本身不接受外部 modifier，外层套 Box 挂 animateItem：
-        // 切排序方式时 key 不变、位置变了，行会顺着新位置滑过去
-        Box(modifier = Modifier.animateItem(uiSpec(trackFadeInSpec), uiSpec(trackPlacementSpec), uiSpec(trackFadeOutSpec))) {
+        // 仅切排序时挂载 animateItem，避免搜索清空与跨屏定位并发时动画层重叠
+        val rowModifier = if (animateItems) {
+            Modifier.animateItem(uiSpec(trackFadeInSpec), uiSpec(trackPlacementSpec), uiSpec(trackFadeOutSpec))
+        } else {
+            Modifier
+        }
+        Box(modifier = rowModifier) {
             SongRow(
                 data = rowData,
                 isActive = activeTrackId == track.id,
@@ -89,28 +98,29 @@ fun LazyListScope.playlistTrackItems(
                 onClick = { if (selecting) selectionUi.onToggle(track.id) else onPlaySong(track) },
                 trailingSlot = trailing@{
                     if (selecting) return@trailing
+                    val p = S.playlist
                     val playCount = trackPlayCounts[track.id]
                     if (playCount != null) {
                         Text(
-                            text = "${playCount}次",
+                            text = p.playTimesCount(playCount),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp,
                             modifier = Modifier.padding(end = MelodiaSpacing.xs)
                         )
-                    } else if (isLoggedIn && track.id in likedSongIds) {
-                        MelodiaIconButton(
+                    } else if (isLoggedIn && showLikedBadge) {
+                        val isLiked = track.id in likedSongIds
+                        CollectToggleButton(
+                            collected = isLiked,
                             onClick = {
-                                onToggleLike(track.id, false)
+                                if (isLiked) {
+                                    onOpenCollectSheet(track.id)
+                                    onLikeClick(track.id)
+                                } else {
+                                    onQuickLike(track.id)
+                                }
                             },
                             modifier = Modifier.size(32.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Favorite,
-                                contentDescription = "取消喜欢",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        )
                     }
                     MelodiaIconButton(
                         onClick = { onMoreClick(track) },
@@ -118,8 +128,8 @@ fun LazyListScope.playlistTrackItems(
                         modifier = Modifier.size(32.dp).padding(end = MelodiaSpacing.xs)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "更多操作",
+                            imageVector = MelodiaIcons.MoreVert,
+                            contentDescription = p.moreActionsDesc,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )

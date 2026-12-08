@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.player.data
 
+import com.lin0721.linmusic.core.model.SongPrivilege
 import com.lin0721.linmusic.core.model.Track
 import kotlinx.serialization.Serializable
 import retrofit2.http.Body
@@ -35,6 +36,18 @@ interface PlaybackApi {
     suspend fun getIntelligenceSongs(
         @Body body: IntelligenceSongsRequest
     ): IntelligenceSongsResponse
+
+    // ================== 私人FM ==================
+    // 前缀暂按 /eapi/v1/radio/get，待真机抓包确认
+    @POST("/eapi/v1/radio/get")
+    suspend fun getPersonalFmSongs(
+        @Body body: PersonalFmRequest
+    ): PersonalFmResponse
+
+    @POST("/weapi/radio/trash/add")
+    suspend fun trashFmSong(
+        @Body body: FmTrashRequest
+    ): FmTrashResponse
 
     // ================== 播放行为上报（打卡） ==================
     // 走 /eapi/feedback/weblog，需分别上报 startplay/play 两条日志
@@ -76,22 +89,41 @@ data class SongUrlItem(
     val freeTrialInfo: FreeTrialInfo? = null,
     val freeTrialPrivilege: FreeTrialPrivilege? = null,
     val time: Long = 0,
-    // 曲目增益 (dB) 与峰值，换算见 LoudnessPolicy.neteaseGainDb
+    // 曲目增益 (dB) 与峰值，换算见 LoudnessPolicy.fromNetease
     val gain: Double? = null,
     val peak: Double? = null,
 )
 
-// 判断音频是否属于试听片段或口播提示音
-val SongUrlItem.isTrialAudio: Boolean
-    get() {
-        val playUrl = url
-        if (playUrl.isNullOrBlank()) return true
-        if (playUrl.contains("musicrep-ts", ignoreCase = true)) return true
-        if (freeTrialInfo != null) return true
-        if ((freeTrialPrivilege?.cannotListenReason ?: 0) != 0) return true
-        if (time in 1..60_000L) return true
-        return false
+private const val TRIAL_DURATION_THRESHOLD_MS = 60_000L
+private const val TRIAL_DURATION_TOLERANCE_MS = 2_000L
+
+// 网易云试听/口播片段判定：返回时长 <= 60s 时结合期望时长比对（未知期望时长仍拦截）
+internal fun isNeteaseTrialAudio(
+    url: String?,
+    hasFreeTrialInfo: Boolean,
+    cannotListenReason: Int,
+    returnedDurationMs: Long,
+    expectedDurationMs: Long = 0L
+): Boolean {
+    if (url.isNullOrBlank()) return true
+    if (url.contains("musicrep-ts", ignoreCase = true)) return true
+    if (hasFreeTrialInfo) return true
+    if (cannotListenReason != 0) return true
+    if (returnedDurationMs in 1..TRIAL_DURATION_THRESHOLD_MS) {
+        if (expectedDurationMs <= 0L) return true
+        return returnedDurationMs < expectedDurationMs - TRIAL_DURATION_TOLERANCE_MS
     }
+    return false
+}
+
+// 判断音频是否属于试听片段或口播提示音
+fun SongUrlItem.isTrialAudio(expectedDurationMs: Long = 0L): Boolean = isNeteaseTrialAudio(
+    url = url,
+    hasFreeTrialInfo = freeTrialInfo != null,
+    cannotListenReason = freeTrialPrivilege?.cannotListenReason ?: 0,
+    returnedDurationMs = time,
+    expectedDurationMs = expectedDurationMs
+)
 
 @Serializable
 data class FreeTrialInfo(
@@ -114,7 +146,9 @@ data class SongDetailRequest(
 @Serializable
 data class SongDetailResponse(
     val code: Int = 0,
-    val songs: List<Track> = emptyList()
+    val songs: List<Track> = emptyList(),
+    // 与 songs 同级下发，按 id 对应
+    val privileges: List<SongPrivilege> = emptyList()
 ) {
     val isSuccess: Boolean get() = code == 200
 }
@@ -194,6 +228,39 @@ data class IntelligenceItem(
     val recommended: Boolean = false,
     val songInfo: Track? = null
 )
+
+// ======================= 私人FM DTO =======================
+
+@Serializable
+data class PersonalFmRequest(
+    val mode: String,
+    val subMode: String? = null,
+    val limit: Int = 3
+)
+
+// 响应字段待真机抓包确认
+@Serializable
+data class PersonalFmResponse(
+    val code: Int = 0,
+    val data: List<Track> = emptyList()
+) {
+    val isSuccess: Boolean get() = code == 200
+}
+
+@Serializable
+data class FmTrashRequest(
+    val songId: Long,
+    val alg: String = "RT",
+    val time: Long = 25
+)
+
+// 响应字段待真机抓包确认
+@Serializable
+data class FmTrashResponse(
+    val code: Int = 0
+) {
+    val isSuccess: Boolean get() = code == 200
+}
 
 // ======================= 播放打卡上报 DTO =======================
 

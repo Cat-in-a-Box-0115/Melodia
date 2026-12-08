@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.plugin.LayoutCoverColors
+import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
 import com.lin0721.linmusic.core.plugin.LocalPlayerLayouts
 import com.lin0721.linmusic.core.plugin.PlayerLayoutArea
 import com.lin0721.linmusic.core.plugin.resolve
@@ -39,7 +41,7 @@ data class LyricsDisplaySettings(
     val lineSpacing: Int,
     val secondarySpacing: Int,
     val karaokeAdvanced: Boolean,
-    val karaokeGlow: Boolean
+    val springScroll: Boolean = false
 )
 
 @Composable
@@ -49,7 +51,7 @@ fun rememberLyricsDisplaySettings(): LyricsDisplaySettings {
     val alignment by preferences.fullScreenLyricAlignment.collectAsStateWithLifecycle(initialValue = "left")
     val secondaryMode by preferences.fullScreenLyricSecondaryMode.collectAsStateWithLifecycle(initialValue = "translation")
     val karaokeAdvanced by preferences.fullScreenKaraokeAdvancedEffect.collectAsStateWithLifecycle(initialValue = true)
-    val karaokeGlow by preferences.fullScreenKaraokeGlowEffect.collectAsStateWithLifecycle(initialValue = false)
+    val springScroll by preferences.fullScreenLyricSpringScroll.collectAsStateWithLifecycle(initialValue = false)
     val lineSpacing by preferences.fullScreenLyricLineSpacing.collectAsStateWithLifecycle(initialValue = 24)
     val secondarySpacing by preferences.fullScreenLyricSecondarySpacing.collectAsStateWithLifecycle(initialValue = 6)
     return LyricsDisplaySettings(
@@ -59,7 +61,7 @@ fun rememberLyricsDisplaySettings(): LyricsDisplaySettings {
         lineSpacing = lineSpacing,
         secondarySpacing = secondarySpacing,
         karaokeAdvanced = karaokeAdvanced,
-        karaokeGlow = karaokeGlow
+        springScroll = springScroll
     )
 }
 
@@ -92,9 +94,10 @@ fun EmbeddedLyricsView(
     }
     val isPureMusic = lyrics.size == 1 && lyrics[0].text == "纯音乐"
     if (!isLoading && (lyrics.isEmpty() || isPureMusic)) {
+        val lyricsStrings = S.player.lyrics
         Box(modifier.padding(horizontal = MelodiaSpacing.md), contentAlignment = Alignment.Center) {
             Text(
-                text = if (isPureMusic) "纯音乐，请欣赏" else "暂无歌词",
+                text = if (isPureMusic) lyricsStrings.pureMusicEnjoy else lyricsStrings.noLyrics,
                 color = highlightColor,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold
@@ -121,12 +124,13 @@ fun EmbeddedLyricsView(
         gestureModifier = Modifier,
         modifier = modifier.fillMaxSize(),
         fontSize = settings.fontSize,
+        lyricsStyle = rememberPluginLyricsStyle(),
         alignment = settings.alignment,
         secondaryMode = settings.secondaryMode,
         lineSpacing = settings.lineSpacing,
         secondarySpacing = settings.secondarySpacing,
         advancedKaraokeEffect = settings.karaokeAdvanced,
-        karaokeGlowEffect = settings.karaokeGlow,
+        springScrollEnabled = settings.springScroll,
         isPlaying = isPlaying,
         onSeek = { timeMs ->
             isUserScrolling = false
@@ -148,6 +152,11 @@ data class PluginLyricColors(
     val translation: Color? = null,
     val romanization: Color? = null
 )
+
+// android.lyrics 声明的歌词样式（API 1.12 起）；全屏歌词页、宽屏右栏与内嵌歌词共用
+@Composable
+internal fun rememberPluginLyricsStyle(): LayoutLyricsStyle? =
+    LocalPlayerLayouts.current[PlayerLayoutArea.ANDROID_LYRICS]?.frame?.lyricsStyle
 
 @Composable
 internal fun rememberPluginLyricColors(cover: LayoutCoverColors): PluginLyricColors {

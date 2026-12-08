@@ -7,8 +7,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -22,6 +20,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.model.ArtistDetailInfo
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -31,6 +30,10 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.MoreVert
 
 // 操作控制行：粉丝数、关注状态、更多菜单与随机/全部播放
 @Composable
@@ -42,6 +45,7 @@ fun ArtistActionBar(
     onMoreClick: () -> Unit,
     onPlayAll: () -> Unit
 ) {
+    val a = S.artist
     // 操作栏背景线性渐变
     Row(
         modifier = Modifier
@@ -69,7 +73,7 @@ fun ArtistActionBar(
             modifier = Modifier.weight(1f)
         ) {
             Text(
-                text = "共有 ${formatFansCount(fansCount)} 位听众",
+                text = a.listenersCount(a.formatFansCount(fansCount)),
                 color = MelodiaColors.TextPrimary.copy(alpha = 0.6f),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Medium
@@ -79,8 +83,13 @@ fun ArtistActionBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 圆角头像小缩略图
+                val avatarModel = if (artist.id > 0L && artist.avatar.isNotEmpty() && !artist.avatar.contains("?")) {
+                    "${artist.avatar}?param=100y100"
+                } else {
+                    artist.avatar
+                }
                 AsyncImage(
-                    model = "${artist.avatar}?param=100y100",
+                    model = avatarModel,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -108,7 +117,7 @@ fun ArtistActionBar(
                         .padding(horizontal = MelodiaSpacing.md, vertical = 6.dp)
                 ) {
                     Text(
-                        text = if (isFollowed) "已关注" else "关注",
+                        text = if (isFollowed) a.followedButton else a.followButton,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -121,7 +130,7 @@ fun ArtistActionBar(
                     onClick = onMoreClick,
                     modifier = Modifier.size(36.dp)
                 ) {
-                    Icon(Icons.Default.MoreVert, "More", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
+                    Icon(MelodiaIcons.MoreVert, a.moreActionsDesc, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(24.dp))
                 }
             }
         }
@@ -136,7 +145,7 @@ fun ArtistActionBar(
                 onClick = onPlayAll,
                 modifier = Modifier.size(36.dp)
             ) {
-                Icon(Icons.Default.Shuffle, "Shuffle", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                Icon(MelodiaIcons.Shuffle, S.playlist.shufflePlay, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
             }
 
             Spacer(modifier = Modifier.width(12.dp))
@@ -152,7 +161,7 @@ fun ArtistActionBar(
                     .pressScale(MelodiaPress.Transport, playInteraction)
                     .size(56.dp)
             ) {
-                Icon(Icons.Default.PlayArrow, "Play All", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
+                Icon(MelodiaIcons.Play, S.explore.music.playAllDesc, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(32.dp))
             }
         }
     }

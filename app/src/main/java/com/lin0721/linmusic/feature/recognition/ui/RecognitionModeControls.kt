@@ -14,10 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
@@ -35,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
@@ -42,8 +39,11 @@ import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
-import com.lin0721.linmusic.core.ui.theme.TimerWarningRed
 import com.lin0721.linmusic.feature.recognition.domain.RecognitionMode
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
+import com.lin0721.linmusic.core.ui.icons.Mic
+import com.lin0721.linmusic.core.ui.icons.Phone
 
 private data class ModeOption(
     val mode: RecognitionMode,
@@ -52,10 +52,14 @@ private data class ModeOption(
     val icon: ImageVector
 )
 
-private val ModeOptions = listOf(
-    ModeOption(RecognitionMode.MICROPHONE, "麦克风", "识别身边外放的声音", Icons.Rounded.Mic),
-    ModeOption(RecognitionMode.PLAYBACK, "内录", "识别手机里其他 App 正在放的歌", Icons.Rounded.PhoneAndroid)
-)
+@Composable
+private fun rememberModeOptions(): List<ModeOption> {
+    val recognition = S.recognition
+    return listOf(
+        ModeOption(RecognitionMode.MICROPHONE, recognition.modeMicTitle, recognition.modeMicSubtitle, MelodiaIcons.Mic),
+        ModeOption(RecognitionMode.PLAYBACK, recognition.modePlaybackTitle, recognition.modePlaybackSubtitle, MelodiaIcons.Phone)
+    )
+}
 
 // 聆听中顶部的方式切换，切换即按新方式重新开始
 @OptIn(ExperimentalMaterial3Api::class)
@@ -65,12 +69,13 @@ internal fun RecognitionModeSwitch(
     onSelect: (RecognitionMode) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val options = rememberModeOptions()
     SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
-        ModeOptions.forEachIndexed { index, option ->
+        options.forEachIndexed { index, option ->
             SegmentedButton(
                 selected = option.mode == selected,
                 onClick = { if (option.mode != selected) onSelect(option.mode) },
-                shape = SegmentedButtonDefaults.itemShape(index = index, count = ModeOptions.size),
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 colors = SegmentedButtonDefaults.colors(
                     activeContainerColor = MelodiaColors.TextPrimary,
                     activeContentColor = MelodiaColors.Background,
@@ -95,6 +100,8 @@ internal fun RecognitionModeChooserSheet(
     onChoose: (RecognitionMode) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val recognition = S.recognition
+    val options = rememberModeOptions()
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -109,14 +116,14 @@ internal fun RecognitionModeChooserSheet(
                 .padding(start = MelodiaSpacing.md, end = MelodiaSpacing.md, bottom = MelodiaSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(text = "选择识别方式", color = MelodiaColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text(text = "点选后立即开始，识别中也可以在顶部切换", color = MelodiaColors.TextSecondary, fontSize = 13.sp)
+            Text(text = recognition.chooseModeTitle, color = MelodiaColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(text = recognition.chooseModeSubtitle, color = MelodiaColors.TextSecondary, fontSize = 13.sp)
             Spacer(Modifier.height(MelodiaSpacing.xs))
-            ModeOptions.forEach { option ->
+            options.forEach { option ->
                 ModeOptionCard(option = option, isLastUsed = option.mode == lastMode, onClick = { onChoose(option.mode) })
             }
             Text(
-                text = "内录需要授权屏幕录制；部分 App 禁止被内录，会录到静音",
+                text = recognition.playbackCaptureHint,
                 color = MelodiaColors.TextSecondary,
                 fontSize = 12.sp,
                 lineHeight = 18.sp
@@ -146,14 +153,15 @@ private fun ModeOptionCard(option: ModeOption, isLastUsed: Boolean, onClick: () 
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MelodiaSpacing.xs)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(text = option.label, color = MelodiaColors.OnAccent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                Text(text = option.label, color = MelodiaColors.TextPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                 if (isLastUsed) {
                     Spacer(Modifier.width(MelodiaSpacing.sm))
-                    Surface(shape = RoundedCornerShape(10.dp), color = MelodiaColors.AccentText.copy(alpha = 0.2f)) {
+                    Surface(shape = RoundedCornerShape(10.dp), color = MelodiaColors.AccentText.copy(alpha = 0.12f)) {
                         Text(
-                            text = "上次使用",
-                            color = TimerWarningRed,
+                            text = S.recognition.lastUsedBadge,
+                            color = MelodiaColors.AccentText,
                             fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(horizontal = MelodiaSpacing.sm, vertical = 2.dp)
                         )
                     }
@@ -161,6 +169,6 @@ private fun ModeOptionCard(option: ModeOption, isLastUsed: Boolean, onClick: () 
             }
             Text(text = option.description, color = MelodiaColors.TextSecondary, fontSize = 13.sp)
         }
-        Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null, tint = MelodiaColors.TextSecondary)
+        Icon(MelodiaIcons.ChevronRight, contentDescription = null, tint = MelodiaColors.TextSecondary)
     }
 }

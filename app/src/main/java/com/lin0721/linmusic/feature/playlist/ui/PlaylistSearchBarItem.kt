@@ -4,8 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,11 +20,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.headerCoverBase
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
 private val SearchBarHeight = 40.dp
 
@@ -40,7 +40,7 @@ fun SearchBarItem(
     topPadding: Dp,
     backgroundColor: Color,
     modifier: Modifier = Modifier,
-    placeholder: String = "在歌单中搜索",
+    placeholder: String = S.playlist.searchInPlaylistPlaceholder,
     // true 时聚焦输入框弹出键盘，回到 false 时收起键盘，随搜索栏展开状态联动
     requestFocus: Boolean = false
 ) {
@@ -75,7 +75,7 @@ fun SearchBarItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Spacer(Modifier.width(14.dp))
-                Icon(Icons.Default.Search, null, tint = MelodiaColors.TextPrimary.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
+                Icon(MelodiaIcons.Search, null, tint = MelodiaColors.TextPrimary.copy(alpha = 0.6f), modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(MelodiaSpacing.sm))
                 androidx.compose.foundation.text.BasicTextField(
                     value         = query,

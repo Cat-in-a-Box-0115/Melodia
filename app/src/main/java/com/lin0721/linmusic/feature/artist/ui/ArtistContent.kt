@@ -12,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.CompositionLocalProvider
@@ -25,7 +24,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Track
+import com.lin0721.linmusic.core.ui.back.MelodiaBackHandler
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectItem
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectSheet
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectState
@@ -46,6 +47,10 @@ import com.lin0721.linmusic.core.model.ArtistAlbum
 import com.lin0721.linmusic.core.model.ArtistDetailInfo
 import com.lin0721.linmusic.core.model.ArtistInfo
 import com.lin0721.linmusic.feature.playlist.ui.PlaylistSongOptionsSheet
+import com.lin0721.linmusic.core.ui.components.CollectPromptEffect
+import com.lin0721.linmusic.core.ui.components.CollectPromptEvent
+import com.lin0721.linmusic.core.ui.components.rememberShowLikedBadge
+import kotlinx.coroutines.flow.Flow
 
 // 搜索展开、头图收起后第 0 项保留的最小高度：保证列表位置可恢复，也用于背板对齐
 private val CollapsedHeaderMinHeight = 1.dp
@@ -77,6 +82,8 @@ fun ArtistContent(
     onBlockClick: () -> Unit,
     onPlaySong: (Track, List<Track>) -> Unit,
     onLikeClick: (Long) -> Unit,
+    onQuickLike: (Long) -> Unit,
+    collectPromptEvents: Flow<CollectPromptEvent>,
     onToggleLike: (Long, Boolean) -> Unit,
     onAddToPlayNext: (Track) -> Unit,
     onSaveCollection: (Long, List<PlaylistCollectItem>) -> Unit,
@@ -89,7 +96,15 @@ fun ArtistContent(
     selectionUi: TrackSelectionUi,
     selectionActions: List<SelectionAction>,
     onToggleSelectAll: (List<Long>) -> Unit,
-    onExitSelection: () -> Unit
+    onExitSelection: () -> Unit,
+    onNavigateToPrivateChat: (Long) -> Unit = {},
+    isKugou: Boolean = false,
+    albumEntityIds: Map<Long, String> = emptyMap(),
+    similarArtistEntityIds: Map<Long, String> = emptyMap(),
+    onArtistEntityClick: ((String) -> Unit)? = null,
+    onAlbumEntityClick: ((String) -> Unit)? = null,
+    resolveSongLink: ((Track) -> String?)? = null,
+    onShareArtistClick: (() -> Unit)? = null
 ) {
     val density = LocalDensity.current
     val listState = rememberLazyListState()
@@ -129,6 +144,12 @@ fun ArtistContent(
     }
 
     var collectSongId by remember { mutableStateOf<Long?>(null) }
+
+    CollectPromptEffect(collectPromptEvents) { songId ->
+        collectSongId = songId
+        onLikeClick(songId)
+    }
+    val showLikedBadge = rememberShowLikedBadge()
     var showBioDialog by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableStateOf(0) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
@@ -155,9 +176,12 @@ fun ArtistContent(
         if (!searchOpen) onSongSearchQueryChange("")
     }
     // 搜索展开中拦截系统返回：先关搜索，不直接退出歌手页
-    BackHandler(enabled = searchOpen) {
-        searchBarRevealState.close()
-    }
+    MelodiaBackHandler(
+        enabled = searchOpen,
+        onProgress = { searchBarRevealState.onBackProgress(it.progress) },
+        onCancel = { searchBarRevealState.onBackCancel() },
+        onBack = { searchBarRevealState.close() }
+    )
     BackHandler(enabled = selectionUi.active) {
         onExitSelection()
     }
@@ -198,7 +222,7 @@ fun ArtistContent(
                             enter = uiEnter(fadeIn() + expandVertically(expandFrom = Alignment.Top)),
                             exit = uiExit(fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top))
                         ) {
-                            ArtistNameSection(artist = artist, progress = progress, tintColor = dominantColor)
+                            ArtistNameSection(artist = artist, progress = progress, tintColor = dominantColor, isKugou = isKugou)
                         }
                     }
                 }
@@ -247,22 +271,26 @@ fun ArtistContent(
                         selectionUi = selectionUi,
                         onPlaySong = onPlaySong,
                         onLikeClick = onLikeClick,
+                        onQuickLike = onQuickLike,
+                        showLikedBadge = showLikedBadge,
                         onOpenCollectSheet = { collectSongId = it },
-                        onOpenMoreOptions = { track ->
-                            if (!isLoggedIn) onRequireLogin() else optionsTrack = track
-                        },
+                        onOpenMoreOptions = { track -> optionsTrack = track },
                         onRequireLogin = onRequireLogin
                     )
                     1 -> artistAlbumTab(
                         albums = albums,
                         loadingMore = albumsLoadingMore,
-                        onAlbumClick = onAlbumClick
+                        onAlbumClick = onAlbumClick,
+                        albumEntityIds = albumEntityIds,
+                        onAlbumEntityClick = onAlbumEntityClick
                     )
                     2 -> artistAboutTab(
                         artist = artist,
                         similarArtists = similarArtists,
                         onShowBioDialog = { showBioDialog = true },
-                        onArtistClick = onArtistClick
+                        onArtistClick = onArtistClick,
+                        similarArtistEntityIds = similarArtistEntityIds,
+                        onArtistEntityClick = onArtistEntityClick
                     )
                 }
 
@@ -276,7 +304,7 @@ fun ArtistContent(
             onQueryChange = onSongSearchQueryChange,
             topPadding = overlayHeight,
             backgroundColor = dominantColor,
-            placeholder = "搜索歌手的歌曲",
+            placeholder = S.artist.searchSongsPlaceholder,
             requestFocus = searchOpen,
             modifier = Modifier
                 .onSizeChanged { searchBarRevealState.searchBarHeightPx = it.height.toFloat() }
@@ -312,10 +340,11 @@ fun ArtistContent(
                 collectState = collectState,
                 onDismiss = { collectSongId = null },
                 onSaveCollection = onSaveCollection,
-                onSaveNewCollection = onSaveNewCollection,
-                confirmButtonShape = RoundedCornerShape(12.dp)
+                onSaveNewCollection = onSaveNewCollection
             )
         }
+
+        var shareTarget by remember { mutableStateOf<Track?>(null) }
 
         // 歌曲「更多操作」Bottom Sheet（下一首播放/喜欢/收藏到歌单/专辑；歌手详情页隐藏「歌手」项）
         optionsTrack?.let { track ->
@@ -333,7 +362,22 @@ fun ArtistContent(
                 onArtistClick = onArtistClick,
                 onAlbumClick = onAlbumClick,
                 onRequireLogin = onRequireLogin,
-                showArtistOption = false
+                showArtistOption = false,
+                showAlbumOption = if (isKugou) track.al.id in albumEntityIds else true,
+                onShareClick = { shareTarget = it },
+                albumEntityIds = albumEntityIds,
+                onAlbumEntityClick = onAlbumEntityClick
+            )
+        }
+
+        shareTarget?.let { target ->
+            val isNetease = target.id > 0L && !isKugou
+            com.lin0721.linmusic.feature.player.share.TrackShareCardSheet(
+                track = target,
+                isNetease = isNetease,
+                songLink = resolveSongLink?.invoke(target),
+                onDismiss = { shareTarget = null },
+                onNavigateToPrivateChat = onNavigateToPrivateChat
             )
         }
 
@@ -350,6 +394,7 @@ fun ArtistContent(
             ArtistMoreMenuSheet(
                 isBlocked = blockedArtistIds.contains(artist.id),
                 onBlockClick = onBlockClick,
+                onShareClick = onShareArtistClick,
                 onDismiss = { showMoreMenuSheet = false }
             )
         }

@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import com.lin0721.linmusic.core.ui.theme.melodiaNumberStyle
+
+import com.lin0721.linmusic.core.ui.components.MelodiaSwitch
 import com.lin0721.linmusic.core.ui.components.PlayPauseIcon
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
@@ -15,13 +18,9 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -29,14 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Repeat
-import androidx.compose.material.icons.filled.RepeatOne
-import androidx.compose.material.icons.filled.Shuffle
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,7 +36,6 @@ import androidx.compose.material3.SecondaryTabRow
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -58,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +58,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.Velocity
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.player.PlayMode
@@ -80,6 +72,18 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import com.lin0721.linmusic.core.plugin.CONTROL_BUTTONS
+import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
+import com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Repeat
+import com.lin0721.linmusic.core.ui.icons.RepeatOne
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.SkipNext
+import com.lin0721.linmusic.core.ui.icons.SkipPrevious
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.MoreVert
+import com.lin0721.linmusic.core.ui.icons.Share
 
 // ────────────────────────────────────────────────────────────────────────────
 // 全屏歌词操作工具栏（翻译/罗马音切换、分享、快捷歌词设置）
@@ -94,6 +98,7 @@ fun FullScreenLyricsToolbar(
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lyricsStrings = S.player.lyrics
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -102,8 +107,8 @@ fun FullScreenLyricsToolbar(
         // 左侧：翻译/罗马音多态切换按钮（文A / 音A）
         val hasAnySecondary = hasTranslation || hasRoma
         val (badgeText, badgeSub) = when (secondaryMode) {
-            "roma" -> "音" to "A"
-            else -> "文" to "A"
+            "roma" -> lyricsStrings.badgeRomaPrimary to lyricsStrings.badgeSecondaryChar
+            else -> lyricsStrings.badgeTranslationPrimary to lyricsStrings.badgeSecondaryChar
         }
         val badgeTint = when {
             !hasAnySecondary -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
@@ -145,8 +150,8 @@ fun FullScreenLyricsToolbar(
         ) {
             MelodiaIconButton(onClick = onShareClick) {
                 Icon(
-                    imageVector = Icons.Rounded.Share,
-                    contentDescription = "分享歌词",
+                    imageVector = MelodiaIcons.Share,
+                    contentDescription = lyricsStrings.shareLyricsDesc,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
                 )
@@ -154,8 +159,8 @@ fun FullScreenLyricsToolbar(
 
             MelodiaIconButton(onClick = onSettingsClick) {
                 Icon(
-                    imageVector = Icons.Default.MoreVert,
-                    contentDescription = "歌词设置",
+                    imageVector = MelodiaIcons.MoreVert,
+                    contentDescription = lyricsStrings.lyricSettingsDesc,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(24.dp)
                 )
@@ -345,7 +350,7 @@ private fun LyricCompactSwitchRow(
                 )
             }
         }
-        Switch(
+        MelodiaSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.graphicsLayer(scaleX = 0.85f, scaleY = 0.85f),
@@ -377,8 +382,8 @@ fun FullScreenLyricsSettingsSheet(
     hasRoma: Boolean,
     advancedKaraokeEffect: Boolean = true,
     onAdvancedKaraokeEffectChange: (Boolean) -> Unit = {},
-    karaokeGlowEffect: Boolean = false,
-    onKaraokeGlowEffectChange: (Boolean) -> Unit = {},
+    springScroll: Boolean = false,
+    onSpringScrollChange: (Boolean) -> Unit = {},
     neteaseLyricsEnabled: Boolean = true,
     onNeteaseLyricsEnabledChange: (Boolean) -> Unit = {},
     qqLyricsEnabled: Boolean = true,
@@ -389,6 +394,8 @@ fun FullScreenLyricsSettingsSheet(
     onAutoHideControlsChange: (Boolean) -> Unit = {},
     centerFirstLine: Boolean = false,
     onCenterFirstLineChange: (Boolean) -> Unit = {},
+    keepScreenOn: Boolean = false,
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val motion = LocalUiMotion.current
@@ -428,6 +435,7 @@ fun FullScreenLyricsSettingsSheet(
             disabledInactiveBorderColor = Color.Transparent
         )
 
+        val lyricsStrings = S.player.lyrics
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -438,7 +446,7 @@ fun FullScreenLyricsSettingsSheet(
                 .padding(bottom = MelodiaSpacing.md)
         ) {
             Text(
-                text = "全屏歌词设置",
+                text = lyricsStrings.fullscreenSettingsTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -459,7 +467,7 @@ fun FullScreenLyricsSettingsSheet(
             }
 
             var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-            val tabTitles = listOf("排版", "效果", "界面")
+            val tabTitles = listOf(lyricsStrings.tabLayout, lyricsStrings.tabEffects, lyricsStrings.tabInterface)
             SecondaryTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = Color.Transparent,
@@ -506,7 +514,7 @@ fun FullScreenLyricsSettingsSheet(
                     when (tab) {
                         0 -> {
                         LyricSliderSetting(
-                            label = "字号",
+                            label = lyricsStrings.fontSizeLabel,
                             valueText = "${displayFontSize} sp",
                             value = displayFontSize,
                             onValueChange = onFontSizeChange,
@@ -514,38 +522,38 @@ fun FullScreenLyricsSettingsSheet(
                         )
 
                         LyricSliderSetting(
-                            label = "行间距",
+                            label = lyricsStrings.lineSpacingLabel,
                             valueText = "${lineSpacing} dp",
                             value = lineSpacing,
                             onValueChange = onLineSpacingChange,
                             valueRange = 8f..48f,
-                            startLabel = "窄",
-                            endLabel = "宽"
+                            startLabel = lyricsStrings.spacingNarrow,
+                            endLabel = lyricsStrings.spacingWide
                         )
 
                         LyricSliderSetting(
-                            label = "翻译间距",
+                            label = lyricsStrings.translationSpacingLabel,
                             valueText = "${secondarySpacing} dp",
                             value = secondarySpacing,
                             onValueChange = onSecondarySpacingChange,
                             valueRange = 0f..24f,
-                            startLabel = "窄",
-                            endLabel = "宽"
+                            startLabel = lyricsStrings.spacingNarrow,
+                            endLabel = lyricsStrings.spacingWide
                         )
 
                         Spacer(modifier = Modifier.height(4.dp))
 
                         // 歌词对齐方式分段选择器
                         Text(
-                            text = "对齐方式",
+                            text = lyricsStrings.alignLabel,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
                         )
                         val alignments = listOf(
-                            "left" to "左对齐",
-                            "center" to "居中对齐",
-                            "right" to "右对齐"
+                            "left" to lyricsStrings.alignLeft,
+                            "center" to lyricsStrings.alignCenter,
+                            "right" to lyricsStrings.alignRight
                         )
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                             alignments.forEachIndexed { index, (key, label) ->
@@ -570,15 +578,15 @@ fun FullScreenLyricsSettingsSheet(
 
                         // 歌词副文本分段选择器
                         Text(
-                            text = "副文本",
+                            text = lyricsStrings.secondaryTextLabel,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
                         )
                         val secondaryOptions = listOf(
-                            "translation" to ("翻译" to hasTranslation),
-                            "roma" to ("罗马音" to hasRoma),
-                            "none" to ("仅原词" to true)
+                            "translation" to (lyricsStrings.secondaryTranslation to hasTranslation),
+                            "roma" to (lyricsStrings.secondaryRoma to hasRoma),
+                            "none" to (lyricsStrings.secondaryOriginalOnly to true)
                         )
                         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                             secondaryOptions.forEachIndexed { index, (key, pair) ->
@@ -593,7 +601,7 @@ fun FullScreenLyricsSettingsSheet(
                                     icon = {}
                                 ) {
                                     Text(
-                                        text = if (isAvailable) label else "$label(无)",
+                                        text = if (isAvailable) label else lyricsStrings.unavailableSuffix(label),
                                         fontSize = 13.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                     )
@@ -603,53 +611,60 @@ fun FullScreenLyricsSettingsSheet(
                         }
                         1 -> {
                             LyricCompactSwitchRow(
-                                title = "启用网易云歌词源",
-                                subtitle = "提供歌词、翻译与逐字歌词",
+                                title = lyricsStrings.sourceNeteaseTitle,
+                                subtitle = lyricsStrings.sourceNeteaseSubtitle,
                                 checked = neteaseLyricsEnabled,
                                 onCheckedChange = onNeteaseLyricsEnabledChange
                             )
 
                             LyricCompactSwitchRow(
-                                title = "启用QQ音乐歌词源",
-                                subtitle = "提供更多逐字歌词",
+                                title = lyricsStrings.sourceQqTitle,
+                                subtitle = lyricsStrings.sourceQqSubtitle,
                                 checked = qqLyricsEnabled,
                                 onCheckedChange = onQqLyricsEnabledChange
                             )
 
                             LyricCompactSwitchRow(
-                                title = "启用 AMLL 歌词源",
-                                subtitle = "支持对唱分边与背景和声",
+                                title = lyricsStrings.sourceAmllTitle,
+                                subtitle = lyricsStrings.sourceAmllSubtitle,
                                 checked = amllLyricsEnabled,
                                 onCheckedChange = onAmllLyricsEnabledChange
                             )
 
                             LyricCompactSwitchRow(
-                                title = "逐字歌词流光动效",
-                                subtitle = "开启柔和渐变推进边缘",
+                                title = lyricsStrings.wordGlowTitle,
+                                subtitle = lyricsStrings.wordGlowSubtitle,
                                 checked = advancedKaraokeEffect,
                                 onCheckedChange = onAdvancedKaraokeEffectChange
                             )
 
                             LyricCompactSwitchRow(
-                                title = "字词呼吸光晕动效",
-                                subtitle = "演唱字词叠加呼吸高亮微光",
-                                checked = karaokeGlowEffect,
-                                onCheckedChange = onKaraokeGlowEffectChange
+                                title = lyricsStrings.springLyricsTitle,
+                                subtitle = lyricsStrings.springLyricsSubtitle,
+                                checked = springScroll,
+                                onCheckedChange = onSpringScrollChange
                             )
                         }
                         else -> {
                             LyricCompactSwitchRow(
-                                title = "自动隐藏控制组件",
-                                subtitle = "无操作 5 秒后自动隐藏顶栏与播放控制，轻触屏幕重新呼出",
+                                title = lyricsStrings.autoHideTitle,
+                                subtitle = lyricsStrings.autoHideSubtitle,
                                 checked = autoHideControls,
                                 onCheckedChange = onAutoHideControlsChange
                             )
 
                             LyricCompactSwitchRow(
-                                title = "歌词首行居中",
-                                subtitle = "首行下沉到屏幕中央，不再吸顶",
+                                title = lyricsStrings.firstLineCenterTitle,
+                                subtitle = lyricsStrings.firstLineCenterSubtitle,
                                 checked = centerFirstLine,
                                 onCheckedChange = onCenterFirstLineChange
+                            )
+
+                            LyricCompactSwitchRow(
+                                title = lyricsStrings.keepScreenOnTitle,
+                                subtitle = lyricsStrings.keepScreenOnSubtitle,
+                                checked = keepScreenOn,
+                                onCheckedChange = onKeepScreenOnChange
                             )
 
                         }
@@ -683,11 +698,23 @@ fun FullScreenControls(
     onToggleSecondaryMode: () -> Unit,
     onShareLyrics: () -> Unit,
     onLyricsSettingsClick: () -> Unit,
+    isPersonalFm: Boolean = false,
+    onTrashFm: () -> Unit = {},
+    playerButtonLayout: PlayerButtonLayoutConfig = PlayerButtonLayout.DEFAULT,
+    isLiked: Boolean = false,
+    onToggleLike: () -> Unit = {},
+    isIntelligencePreferred: Boolean = false,
+    isHeartModeAvailable: Boolean = true,
+    onToggleIntelligence: () -> Unit = {},
+    sleepTimerActive: Boolean = false,
+    onSleepTimerClick: () -> Unit = {},
+    onDislikeNotSupported: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
     var isSeeking by remember { mutableStateOf(false) }
     var seekPosition by remember { mutableFloatStateOf(0f) }
+    val currentOnSeek by rememberUpdatedState(onSeek)
 
     val currentPosition = currentPositionProvider()
     val progress = if (duration > 0) {
@@ -729,37 +756,34 @@ fun FullScreenControls(
                 .height(24.dp)
                 .onSizeChanged { trackWidthPx = it.width.toFloat() }
                 .pointerInput(duration) {
-                    detectTapGestures(
-                        onPress = { offset ->
-                            if (trackWidthPx > 0f && duration > 0L) {
-                                isSeeking = true
-                                val newProgress = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                                seekPosition = newProgress
-                                val released = tryAwaitRelease()
-                                if (released) {
-                                    isSeeking = false
-                                    onSeek((seekPosition * duration).toLong())
-                                } else {
-                                    isSeeking = false
+                    // 点按与拖动合成一套手势并消费全部事件，避免外层滚动中途接手
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        if (trackWidthPx <= 0f || duration <= 0L) return@awaitEachGesture
+                        down.consume()
+                        isSeeking = true
+                        seekPosition = (down.position.x / trackWidthPx).coerceIn(0f, 1f)
+                        var released = false
+                        try {
+                            while (true) {
+                                val change = awaitPointerEvent().changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    change.consume()
+                                    released = true
+                                    break
+                                }
+                                if (change.positionChanged()) {
+                                    seekPosition = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
+                                    change.consume()
                                 }
                             }
+                        } finally {
+                            isSeeking = false
+                            if (released) currentOnSeek((seekPosition * duration).toLong())
                         }
-                    )
-                }
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        if (trackWidthPx > 0f && duration > 0L) {
-                            isSeeking = true
-                            seekPosition = (seekPosition + delta / trackWidthPx).coerceIn(0f, 1f)
-                        }
-                    },
-                    onDragStarted = { isSeeking = true },
-                    onDragStopped = {
-                        isSeeking = false
-                        onSeek((seekPosition * duration).toLong())
                     }
-                ),
+                },
             contentAlignment = Alignment.CenterStart
         ) {
             // 背景底轨
@@ -800,13 +824,26 @@ fun FullScreenControls(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             val displayPosition = if (isSeeking) (seekPosition * duration).toLong() else currentPosition
-            Text(formatTime(displayPosition), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
-            Text(formatTime(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+            Text(formatTime(displayPosition), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
+            Text(formatTime(duration), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, style = melodiaNumberStyle())
         }
 
         Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
 
         // 4. 底部播放控制五键（两端严格对齐）
+        val resolvedButtons = remember(playerButtonLayout, isPersonalFm) {
+            PlayerButtonLayout.resolveControlButtons(
+                buttons = CONTROL_BUTTONS,
+                config = playerButtonLayout,
+                isPersonalFm = isPersonalFm,
+                isPodcast = false
+            )
+        }
+        val prevIdx = resolvedButtons.indexOf("previous")
+        val nextIdx = resolvedButtons.indexOf("next")
+        val leftKey = if (prevIdx > 0) resolvedButtons[0] else null
+        val rightKey = if (nextIdx >= 0 && nextIdx < resolvedButtons.lastIndex) resolvedButtons[nextIdx + 1] else null
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -814,30 +851,50 @@ fun FullScreenControls(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .pressable(MelodiaPress.Icon) { onToggleShuffle() },
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Shuffle,
-                    contentDescription = null,
-                    tint = if (playMode == PlayMode.SHUFFLE) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp)
+            if (leftKey != null) {
+                PlayerSlotButton(
+                    buttonKey = leftKey,
+                    playMode = playMode,
+                    onToggleShuffle = onToggleShuffle,
+                    onToggleRepeat = onToggleRepeat,
+                    isPersonalFm = isPersonalFm,
+                    onTrashFm = onTrashFm,
+                    isLiked = isLiked,
+                    onToggleLike = onToggleLike,
+                    isHeartModeActive = isIntelligencePreferred,
+                    isHeartModeAvailable = isHeartModeAvailable,
+                    onToggleIntelligence = onToggleIntelligence,
+                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
+                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
+                    sleepTimerActive = sleepTimerActive,
+                    onSleepTimerClick = onSleepTimerClick,
+                    onDislikeNotSupported = onDislikeNotSupported,
+                    iconSize = 26.dp,
+                    activeTint = MaterialTheme.colorScheme.onSurface,
+                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp)
                 )
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
             }
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                MelodiaIconButton(onClick = onPlayPrevious, style = MelodiaPress.Transport) {
+                MelodiaIconButton(
+                    onClick = onPlayPrevious,
+                    enabled = !isPersonalFm,
+                    style = MelodiaPress.Transport
+                ) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipPrevious,
+                        imageVector = MelodiaIcons.SkipPrevious,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tint = if (isPersonalFm) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
                         modifier = Modifier.size(46.dp)
                     )
                 }
@@ -885,7 +942,7 @@ fun FullScreenControls(
 
                 MelodiaIconButton(onClick = onPlayNext, style = MelodiaPress.Transport) {
                     Icon(
-                        imageVector = Icons.Rounded.SkipNext,
+                        imageVector = MelodiaIcons.SkipNext,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(46.dp)
@@ -893,19 +950,31 @@ fun FullScreenControls(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .pressable(MelodiaPress.Icon) { onToggleRepeat() },
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Icon(
-                    imageVector = if (playMode == PlayMode.SINGLE_LOOP) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                    contentDescription = null,
-                    tint = if (playMode == PlayMode.SINGLE_LOOP) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(26.dp)
+            if (rightKey != null) {
+                PlayerSlotButton(
+                    buttonKey = rightKey,
+                    playMode = playMode,
+                    onToggleShuffle = onToggleShuffle,
+                    onToggleRepeat = onToggleRepeat,
+                    isPersonalFm = isPersonalFm,
+                    onTrashFm = onTrashFm,
+                    isLiked = isLiked,
+                    onToggleLike = onToggleLike,
+                    isHeartModeActive = isIntelligencePreferred,
+                    isHeartModeAvailable = isHeartModeAvailable,
+                    onToggleIntelligence = onToggleIntelligence,
+                    onSeekBack = { onSeek((currentPositionProvider() - 15_000L).coerceAtLeast(0L)) },
+                    onSeekForward = { onSeek((currentPositionProvider() + 15_000L).coerceAtMost(duration.coerceAtLeast(0L))) },
+                    sleepTimerActive = sleepTimerActive,
+                    onSleepTimerClick = onSleepTimerClick,
+                    onDislikeNotSupported = onDislikeNotSupported,
+                    iconSize = 26.dp,
+                    activeTint = MaterialTheme.colorScheme.onSurface,
+                    inactiveTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(40.dp)
                 )
+            } else {
+                Spacer(modifier = Modifier.size(40.dp))
             }
         }
     }

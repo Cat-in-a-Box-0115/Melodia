@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +43,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import com.lin0721.linmusic.core.i18n.S
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +56,8 @@ import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.core.preferences.PlayerCardEntries
 import com.lin0721.linmusic.core.preferences.PlayerCardEntry
 import com.lin0721.linmusic.core.ui.theme.uiSpring
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Menu
 
 // 全屏播放页信息卡片编辑弹窗：长按整行拖动排序，开关控制显隐
 @OptIn(ExperimentalMaterial3Api::class)
@@ -129,6 +130,7 @@ fun FullPlayerCardEditorSheet(
         shape = BottomSheetShape,
         dragHandle = { MelodiaDragHandle() }
     ) {
+        val coreStrings = S.player.core
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -138,13 +140,13 @@ fun FullPlayerCardEditorSheet(
                 .padding(bottom = MelodiaSpacing.lg)
         ) {
             Text(
-                text = "编辑卡片",
+                text = coreStrings.editCardsTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = "长按拖动调整顺序",
+                text = coreStrings.editCardsDragHint,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = MelodiaSpacing.sm)
@@ -178,7 +180,7 @@ fun FullPlayerCardEditorSheet(
                 horizontalArrangement = Arrangement.Center
             ) {
                 PlayerCapsuleButton(
-                    text = "恢复默认",
+                    text = S.common.resetToDefault,
                     onClick = { commit(defaults) },
                     enabled = draggedCard == null && items != defaults
                 )
@@ -242,14 +244,14 @@ private fun CardEditorRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Menu,
+            imageVector = MelodiaIcons.Menu,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
         Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
         Text(
-            text = setting.title,
+            text = setting.card?.let { S.player.core.fullPlayerCardTitle(it) } ?: setting.title,
             color = if (setting.visible) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             fontSize = 15.sp,

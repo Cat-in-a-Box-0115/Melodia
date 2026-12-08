@@ -1,9 +1,13 @@
 package com.lin0721.linmusic.desktop.player
 
+import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.player.NowPlaying
+import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlaySource
+import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.core.player.SimilarRoamingController
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -15,7 +19,7 @@ import kotlinx.coroutines.flow.asStateFlow
 class SilentPlaybackController : DesktopPlaybackController {
 
     companion object {
-        const val UNAVAILABLE_MESSAGE = "播放组件加载失败，当前无法播放，详见日志"
+        val UNAVAILABLE_MESSAGE: String get() = AppI18n.current.desktop.playbackComponentUnavailable
     }
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
@@ -174,6 +178,24 @@ class SilentPlaybackController : DesktopPlaybackController {
         refreshNeighbours()
     }
 
+    override fun reverseQueue() {
+        val ctx = _playContext.value
+        if (ctx == PlaybackController.CONTEXT_PERSONAL_FM ||
+            ctx == SimilarRoamingController.CONTEXT_ROAMING ||
+            ctx == PlaybackController.CONTEXT_INTELLIGENCE
+        ) return
+        val items = _queue.value
+        if (items.size <= 1) return
+        val reversed = items.reversed()
+        val cur = _currentIndex.value
+        _queue.value = reversed
+        _currentIndex.value = if (cur in reversed.indices) reversed.lastIndex - cur else cur
+        if (_playMode.value == PlayMode.SHUFFLE) {
+            _playMode.value = PlayMode.LIST_LOOP
+        }
+        refreshNeighbours()
+    }
+
     override fun clearQueue() {
         _queue.value = emptyList()
         _currentIndex.value = -1
@@ -181,6 +203,12 @@ class SilentPlaybackController : DesktopPlaybackController {
         _nowPlaying.value = null
         _currentPosition.value = 0L
         refreshNeighbours()
+    }
+
+    override fun stopAndClearQueue() {
+        clearQueue()
+        _playContext.value = null
+        _playSource.value = null
     }
 
     override fun toggleShuffle() {
@@ -228,6 +256,25 @@ class SilentPlaybackController : DesktopPlaybackController {
     override fun disableRoaming() = Unit
 
     override fun disableIntelligence() = Unit
+
+    override val intelligencePreferred: StateFlow<Boolean> = MutableStateFlow(false)
+
+    override fun toggleIntelligence() = Unit
+
+    override fun startPersonalFm(items: List<QueueItem>) {
+        if (items.isEmpty()) return
+        playQueue(items, 0, PlaybackController.CONTEXT_PERSONAL_FM, null)
+    }
+
+    override fun disablePersonalFm() {
+        if (_playContext.value == PlaybackController.CONTEXT_PERSONAL_FM) {
+            _playContext.value = null
+        }
+    }
+
+    override fun trashCurrentFmSong() = Unit
+
+    override fun switchPersonalFmMode(mode: PersonalFmMode) = Unit
 
     private fun step(delta: Int) {
         val size = _queue.value.size

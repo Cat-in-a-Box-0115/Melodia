@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.domain.LyricLine
+import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import dev.chrisbanes.haze.HazeState
@@ -64,6 +65,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
 import com.lin0721.linmusic.core.ui.theme.MelodiaWindowSizeClass
+import com.lin0721.linmusic.feature.player.presentation.hasSecondaryText
 import com.lin0721.linmusic.feature.player.share.LyricShareSheet
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
@@ -83,6 +85,8 @@ fun FullScreenLyricsView(
     artist: String,
     coverUrl: String = "",
     songLink: String? = null,
+    qrUrl: String? = null,
+    songId: Long? = null,
     base: Color,
     highlightColor: Color,
     onSeek: (Long) -> Unit,
@@ -106,12 +110,15 @@ fun FullScreenLyricsView(
     translationColor: Color? = null,
     romanizationColor: Color? = null,
     onControlsVisibilityChange: (Boolean) -> Unit = {},
+    onNavigateToPrivateChat: (Long) -> Unit = {},
+    isPersonalFm: Boolean = false,
+    onTrashFm: () -> Unit = {},
     coverage: LyricsOverlayCoverage? = null,
     isFullyEntered: () -> Boolean = { true },
     // 插件布局：替换整页内容，歌词列表与页面操作经 slots 交给布局
     pluginContent: (@Composable (LyricsPageSlots) -> Unit)? = null
 ) {
-    val hasCanvasBackground = LocalPlayerLayouts.current[PlayerLayoutArea.ANDROID_LYRICS]?.canvasScript != null
+    val hasCanvasBackground = LocalPlayerLayouts.current[PlayerLayoutArea.ANDROID_LYRICS]?.hasCustomBackdrop == true
     val lazyListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     var timerJob by remember { mutableStateOf<Job?>(null) }
@@ -123,7 +130,7 @@ fun FullScreenLyricsView(
     val fullScreenLyricAlignment by settingsPreferences.fullScreenLyricAlignment.collectAsStateWithLifecycle(initialValue = "left")
     val fullScreenLyricSecondaryMode by settingsPreferences.fullScreenLyricSecondaryMode.collectAsStateWithLifecycle(initialValue = "translation")
     val fullScreenKaraokeAdvancedEffect by settingsPreferences.fullScreenKaraokeAdvancedEffect.collectAsStateWithLifecycle(initialValue = true)
-    val fullScreenKaraokeGlowEffect by settingsPreferences.fullScreenKaraokeGlowEffect.collectAsStateWithLifecycle(initialValue = false)
+    val fullScreenLyricSpringScroll by settingsPreferences.fullScreenLyricSpringScroll.collectAsStateWithLifecycle(initialValue = false)
     val neteaseLyricsEnabled by settingsPreferences.neteaseLyricsEnabled.collectAsStateWithLifecycle(initialValue = true)
     val qqLyricsEnabled by settingsPreferences.qqLyricsEnabled.collectAsStateWithLifecycle(initialValue = true)
     val amllLyricsEnabled by settingsPreferences.amllLyricsEnabled.collectAsStateWithLifecycle(initialValue = true)
@@ -131,13 +138,14 @@ fun FullScreenLyricsView(
     val fullScreenLyricSecondarySpacing by settingsPreferences.fullScreenLyricSecondarySpacing.collectAsStateWithLifecycle(initialValue = 6)
     val fullScreenLyricAutoHideControls by settingsPreferences.fullScreenLyricAutoHideControls.collectAsStateWithLifecycle(initialValue = false)
     val fullScreenLyricCenterFirstLine by settingsPreferences.fullScreenLyricCenterFirstLine.collectAsStateWithLifecycle(initialValue = false)
+    val fullScreenLyricKeepScreenOn by settingsPreferences.fullScreenLyricKeepScreenOn.collectAsStateWithLifecycle(initialValue = false)
     // 状态栏随控件隐藏时仍需避开挖孔摄像头
     val topSafeInsets = WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)
     var areControlsVisible by remember { mutableStateOf(true) }
     var autoHideJob by remember { mutableStateOf<Job?>(null) }
 
-    val hasTranslation = remember(lyrics) { lyrics.any { it.translation != null } }
-    val hasRoma = remember(lyrics) { lyrics.any { it.roma != null } }
+    val hasTranslation = remember(lyrics) { hasSecondaryText(lyrics, "translation") }
+    val hasRoma = remember(lyrics) { hasSecondaryText(lyrics, "roma") }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showShareSheet by remember { mutableStateOf(false) }
 
@@ -346,12 +354,13 @@ fun FullScreenLyricsView(
                         onViewportHeightChange = { height -> dragState.onViewportHeightChange(height) },
                         gestureModifier = gestureModifier,
                         fontSize = effectiveLyricTextSize,
+                        lyricsStyle = rememberPluginLyricsStyle(),
                         alignment = fullScreenLyricAlignment,
                         secondaryMode = fullScreenLyricSecondaryMode,
                         lineSpacing = fullScreenLyricLineSpacing,
                         secondarySpacing = fullScreenLyricSecondarySpacing,
                         advancedKaraokeEffect = fullScreenKaraokeAdvancedEffect,
-                        karaokeGlowEffect = fullScreenKaraokeGlowEffect,
+                        springScrollEnabled = fullScreenLyricSpringScroll,
                         isPlaying = isPlaying,
                         onSeek = handleSeek,
                         onLyricClick = { line ->
@@ -438,6 +447,8 @@ fun FullScreenLyricsView(
                         }
                     }
                 ) {
+                    val lyricButtonLayout by settingsPreferences.playerButtonLayout
+                        .collectAsStateWithLifecycle(initialValue = PlayerButtonLayout.DEFAULT)
                     FullScreenControls(
                         isPlaying = isPlaying,
                         currentPositionProvider = currentPositionProvider,
@@ -454,7 +465,10 @@ fun FullScreenLyricsView(
                         hasRoma = hasRoma,
                         onToggleSecondaryMode = handleToggleSecondaryMode,
                         onShareLyrics = handleShareLyrics,
-                        onLyricsSettingsClick = { showSettingsSheet = true }
+                        onLyricsSettingsClick = { showSettingsSheet = true },
+                        isPersonalFm = isPersonalFm,
+                        onTrashFm = onTrashFm,
+                        playerButtonLayout = lyricButtonLayout
                     )
                 }
                 }
@@ -488,9 +502,9 @@ fun FullScreenLyricsView(
                 onAdvancedKaraokeEffectChange = { enabled ->
                     scope.launch { settingsPreferences.saveFullScreenKaraokeAdvancedEffect(enabled) }
                 },
-                karaokeGlowEffect = fullScreenKaraokeGlowEffect,
-                onKaraokeGlowEffectChange = { enabled ->
-                    scope.launch { settingsPreferences.saveFullScreenKaraokeGlowEffect(enabled) }
+                springScroll = fullScreenLyricSpringScroll,
+                onSpringScrollChange = { enabled ->
+                    scope.launch { settingsPreferences.saveFullScreenLyricSpringScroll(enabled) }
                 },
                 neteaseLyricsEnabled = neteaseLyricsEnabled,
                 onNeteaseLyricsEnabledChange = { enabled ->
@@ -512,6 +526,10 @@ fun FullScreenLyricsView(
                 onCenterFirstLineChange = { enabled ->
                     scope.launch { settingsPreferences.saveFullScreenLyricCenterFirstLine(enabled) }
                 },
+                keepScreenOn = fullScreenLyricKeepScreenOn,
+                onKeepScreenOnChange = { enabled ->
+                    scope.launch { settingsPreferences.saveFullScreenLyricKeepScreenOn(enabled) }
+                },
                 onDismiss = { showSettingsSheet = false }
             )
         }
@@ -525,7 +543,10 @@ fun FullScreenLyricsView(
                 coverUrl = coverUrl,
                 durationMs = duration,
                 songLink = songLink,
-                onDismiss = { showShareSheet = false }
+                qrUrl = qrUrl,
+                songId = songId,
+                onDismiss = { showShareSheet = false },
+                onNavigateToPrivateChat = onNavigateToPrivateChat
             )
         }
     }

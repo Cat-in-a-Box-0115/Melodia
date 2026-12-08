@@ -21,10 +21,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Folder
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -41,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.SecondaryScreenScaffold
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -53,6 +50,7 @@ import com.lin0721.linmusic.feature.localmusic.ui.LocalMusicViewModel
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalAlbumCard
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalCover
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
 @Composable
 fun LocalArtistsScreen(
@@ -60,15 +58,16 @@ fun LocalArtistsScreen(
     viewModel: LocalMusicViewModel = koinViewModel()
 ) {
     val library by viewModel.library.collectAsStateWithLifecycle()
-    CollectionScaffold(title = "歌手", navigation = navigation, viewModel = viewModel, isEmpty = library.artists.isEmpty()) {
+    val strings = S.localMusic
+    CollectionScaffold(title = strings.artistsTitle, navigation = navigation, viewModel = viewModel, isEmpty = library.artists.isEmpty()) {
         LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md)) {
             items(library.artists, key = { it.name }) { artist ->
                 CollectionRow(
                     coverSourceUri = artist.tracks.first().uri,
                     coverShape = CircleShape,
-                    fallbackIcon = Icons.Rounded.Person,
-                    title = artist.name,
-                    subtitle = "${artist.tracks.size} 首 · ${artist.albumCount} 张专辑",
+                    fallbackIcon = MelodiaIcons.Person,
+                    title = strings.displayArtist(artist.name),
+                    subtitle = strings.artistSummary(artist.tracks.size, artist.albumCount),
                     onClick = { navigation.openArtist(artist.name) }
                 )
             }
@@ -83,7 +82,8 @@ fun LocalAlbumsScreen(
 ) {
     val library by viewModel.library.collectAsStateWithLifecycle()
     val columns = rememberMelodiaGridColumns(compact = 2, expandedPortrait = 4, expandedLandscape = 6)
-    CollectionScaffold(title = "专辑", navigation = navigation, viewModel = viewModel, isEmpty = library.albums.isEmpty()) {
+    val strings = S.localMusic
+    CollectionScaffold(title = strings.albumsTitle, navigation = navigation, viewModel = viewModel, isEmpty = library.albums.isEmpty()) {
         LazyVerticalGrid(
             columns = GridCells.Fixed(columns),
             horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.md),
@@ -99,34 +99,12 @@ fun LocalAlbumsScreen(
                 BoxWithConstraints {
                     LocalAlbumCard(
                         coverSourceUri = album.coverSourceUri,
-                        title = album.name,
-                        subtitle = "${album.artist} · ${album.tracks.size} 首",
+                        title = strings.displayAlbum(album.name),
+                        subtitle = strings.albumSummary(strings.displayArtist(album.artist), album.tracks.size),
                         width = maxWidth,
                         onClick = { navigation.openAlbum(album.key) }
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-fun LocalFoldersScreen(
-    navigation: LocalMusicNavigation,
-    viewModel: LocalMusicViewModel = koinViewModel()
-) {
-    val library by viewModel.library.collectAsStateWithLifecycle()
-    CollectionScaffold(title = "文件夹", navigation = navigation, viewModel = viewModel, isEmpty = library.folders.isEmpty()) {
-        LazyColumn(contentPadding = PaddingValues(bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md)) {
-            items(library.folders, key = { it.path }) { folder ->
-                CollectionRow(
-                    coverSourceUri = null,
-                    coverShape = RoundedCornerShape(8.dp),
-                    fallbackIcon = Icons.Rounded.Folder,
-                    title = folder.name,
-                    subtitle = "${folder.tracks.size} 首 · ${folder.path}",
-                    onClick = { navigation.openFolder(folder.path) }
-                )
             }
         }
     }
@@ -145,7 +123,7 @@ private fun CollectionScaffold(
             LocalLibraryStateGate(viewModel) {
                 if (isEmpty) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyState(icon = Icons.Rounded.LibraryMusic, title = "还没有本地音频文件")
+                        EmptyState(icon = MelodiaIcons.Library, title = S.localMusic.emptyNoLocalAudio)
                     }
                 } else {
                     content()

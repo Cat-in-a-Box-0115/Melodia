@@ -26,11 +26,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +38,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.lin0721.linmusic.core.i18n.S
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
@@ -62,6 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.domain.LyricLine
 import com.lin0721.linmusic.core.player.domain.lyricLineKey
+import com.lin0721.linmusic.core.plugin.LayoutAlign
+import com.lin0721.linmusic.core.plugin.LayoutLyricsStyle
+import kotlin.math.roundToInt
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
@@ -69,6 +75,10 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.feature.player.presentation.LyricSpringEngine
+import com.lin0721.linmusic.feature.player.presentation.secondaryText
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
 
 // 全屏歌词列表区：加载态/空态、当前行自动居中定位、居中行推导与拖动定位覆盖层
 @Composable
@@ -89,12 +99,14 @@ fun FullScreenLyricsList(
     centerFirstLine: Boolean = false,
     topInsetPx: Float = 0f,
     fontSize: Int = 22,
+    // 插件声明的歌词样式，在用户设置之上叠加
+    lyricsStyle: LayoutLyricsStyle? = null,
     alignment: String = "left",
     secondaryMode: String = "translation",
     lineSpacing: Int = 24,
     secondarySpacing: Int = 6,
     advancedKaraokeEffect: Boolean = true,
-    karaokeGlowEffect: Boolean = false,
+    springScrollEnabled: Boolean = false,
     sungColor: Color? = null,
     harmonySungColor: Color? = null,
     harmonyUnsungColor: Color? = null,
@@ -105,68 +117,196 @@ fun FullScreenLyricsList(
     showSeekGuide: Boolean = true,
     userScrollEnabled: Boolean = true,
     onLineTextBounds: ((index: Int, bounds: Rect) -> Unit)? = null,
+    maxContentWidth: Dp = 760.dp,
     onSeek: (Long) -> Unit,
     onLyricClick: (LyricLine) -> Unit
 ) {
+    val fontScale = lyricsStyle?.fontScale ?: 1f
+    val fontSize = (fontSize * fontScale).roundToInt().coerceAtLeast(1)
+    val lineSpacing = (lineSpacing * (lyricsStyle?.lineSpacing ?: 1f)).roundToInt()
+    val alignment = when (lyricsStyle?.align) {
+        LayoutAlign.START -> "left"
+        LayoutAlign.CENTER -> "center"
+        else -> alignment
+    }
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val defaultHalfViewportDp = remember(configuration.screenHeightDp) { (configuration.screenHeightDp / 2).dp }
     val halfViewportPadding = if (viewportHeightPx > 0f) with(density) { (viewportHeightPx / 2f).toDp() } else defaultHalfViewportDp
     val effectiveTopInsetPx = if (topInsetPx > 0f) topInsetPx else with(density) { EdgeFadeHeight.toPx() }
     val effectiveTopInsetDp = with(density) { effectiveTopInsetPx.toDp() }
+    val lineSpacingPx = with(density) { lineSpacing.coerceAtLeast(0).dp.toPx() }
 
-    LaunchedEffect(currentIndex, lyrics, isUserScrolling, viewportHeightPx, fontSize, secondaryMode, lineSpacing, secondarySpacing, centerFirstLine, topInsetPx) {
+    val springEngine = remember { LyricSpringEngine() }
+    var springFrameTick by remember { mutableLongStateOf(0L) }
+    var springAnimating by remember { mutableStateOf(false) }
+    var previousLyrics by remember { mutableStateOf<List<LyricLine>?>(null) }
+
+    val resetSpring: () -> Unit = {
+        val wasActive = springEngine.isActive || springAnimating
+        springEngine.reset()
+        springAnimating = false
+        if (wasActive) {
+            springFrameTick++
+        }
+    }
+    val startSpring: () -> Unit = {
+        springFrameTick++
+        if (springEngine.isActive) {
+            springAnimating = true
+        }
+    }
+
+    LaunchedEffect(lyrics) {
+        resetSpring()
+    }
+
+    LaunchedEffect(isUserScrolling) {
+        if (isUserScrolling) {
+            resetSpring()
+        }
+    }
+
+    LaunchedEffect(springScrollEnabled) {
+        if (!springScrollEnabled) {
+            resetSpring()
+        }
+    }
+
+    LaunchedEffect(springAnimating) {
+        if (!springAnimating) return@LaunchedEffect
+        while (true) {
+            val active = withFrameNanos { frameNanos ->
+                val stillActive = springEngine.step(frameNanos)
+                springFrameTick++
+                stillActive
+            }
+            if (!active) {
+                springAnimating = false
+                break
+            }
+        }
+    }
+
+    LaunchedEffect(currentIndex, lyrics, isUserScrolling, viewportHeightPx, fontSize, secondaryMode, lineSpacing, secondarySpacing, centerFirstLine, topInsetPx, springScrollEnabled) {
         if (isUserScrolling || viewportHeightPx <= 0f) return@LaunchedEffect
+
+        val lyricsChanged = lyrics !== previousLyrics
+        if (lyricsChanged) {
+            previousLyrics = lyrics
+            resetSpring()
+        }
+
+        val useSpringScroll = !lyricsChanged && springScrollEnabled
 
         // 新歌前奏或歌词重载时当前行尚未开始：回到顶部，否则列表停在上一首的滚动位置
         if (currentIndex < 0) {
             if (lyrics.isNotEmpty()) {
-                lazyListState.springScrollToCentreClassic(
-                    targetIndex = 0,
-                    desiredOffsetPx = effectiveTopInsetPx.toInt(),
-                    fallbackScrollOffsetPx = 0
-                )
+                val desiredOffsetPx = effectiveTopInsetPx.toInt()
+                if (!useSpringScroll) {
+                    lazyListState.springScrollToCentreClassic(
+                        targetIndex = 0,
+                        desiredOffsetPx = desiredOffsetPx,
+                        fallbackScrollOffsetPx = 0
+                    )
+                } else {
+                    lazyListState.springShiftScroll(
+                        targetIndex = 0,
+                        viewportHeightPx = viewportHeightPx,
+                        lineSpacingPx = lineSpacingPx,
+                        springEngine = springEngine,
+                        onResetSpring = resetSpring,
+                        onSpringStarted = startSpring,
+                        computeDelta = { itemOffset, _, _ -> itemOffset - desiredOffsetPx.toFloat() },
+                        fallbackScroll = {
+                            lazyListState.springScrollToCentreClassic(
+                                targetIndex = 0,
+                                desiredOffsetPx = desiredOffsetPx,
+                                fallbackScrollOffsetPx = 0
+                            )
+                        }
+                    )
+                }
             }
             return@LaunchedEffect
         }
         if (currentIndex !in lyrics.indices) return@LaunchedEffect
 
         if (centerFirstLine) {
-            lazyListState.springScrollToCentre(
-                targetIndex = currentIndex,
-                viewportHeightPx = viewportHeightPx
-            )
+            if (!useSpringScroll) {
+                lazyListState.springScrollToCentre(
+                    targetIndex = currentIndex,
+                    viewportHeightPx = viewportHeightPx
+                )
+            } else {
+                lazyListState.springShiftScroll(
+                    targetIndex = currentIndex,
+                    viewportHeightPx = viewportHeightPx,
+                    lineSpacingPx = lineSpacingPx,
+                    springEngine = springEngine,
+                    onResetSpring = resetSpring,
+                    onSpringStarted = startSpring,
+                    computeDelta = { itemOffset, itemSize, info ->
+                        val actualCenter = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+                        (itemOffset + itemSize / 2f) - actualCenter
+                    },
+                    fallbackScroll = {
+                        lazyListState.springScrollToCentre(
+                            targetIndex = currentIndex,
+                            viewportHeightPx = viewportHeightPx
+                        )
+                    }
+                )
+            }
             return@LaunchedEffect
         }
 
         // 估算值以默认间距（行距 24dp、副文本距 6dp）为基准，按设置的差值修正
-        val itemStridePx = with(density) { (66 + lineSpacing - 24).coerceAtLeast(1).dp.toPx() }
+        val itemStridePx = with(density) { (66 * fontScale + lineSpacing - 24).roundToInt().coerceAtLeast(1).dp.toPx() }
         val linesAboveCentre = (viewportHeightPx / 2 / itemStridePx).toInt()
 
+        val targetIndex: Int
+        val desiredOffsetPx: Int
+        val fallbackScrollOffsetPx: Int
         if (currentIndex < linesAboveCentre) {
-            lazyListState.springScrollToCentreClassic(
-                targetIndex = 0,
-                desiredOffsetPx = effectiveTopInsetPx.toInt(),
-                fallbackScrollOffsetPx = 0
-            )
-            return@LaunchedEffect
+            targetIndex = 0
+            desiredOffsetPx = effectiveTopInsetPx.toInt()
+            fallbackScrollOffsetPx = 0
+        } else {
+            val current = lyrics[currentIndex]
+            val hasSecondary = current.backgroundLine != null || secondaryText(current, secondaryMode) != null
+            val itemHeightPx = with(density) {
+                ((if (hasSecondary) 96 + secondarySpacing - 6 else 54) * fontScale).roundToInt().coerceAtLeast(1).dp.toPx()
+            }
+            targetIndex = currentIndex
+            desiredOffsetPx = ((viewportHeightPx - itemHeightPx) / 2f).toInt()
+            fallbackScrollOffsetPx = -desiredOffsetPx
         }
 
-        val current = lyrics[currentIndex]
-        val hasSecondary = current.backgroundLine != null || when (secondaryMode) {
-            "translation" -> current.translation != null
-            "roma" -> current.roma != null
-            else -> false
+        if (!useSpringScroll) {
+            lazyListState.springScrollToCentreClassic(
+                targetIndex = targetIndex,
+                desiredOffsetPx = desiredOffsetPx,
+                fallbackScrollOffsetPx = fallbackScrollOffsetPx
+            )
+        } else {
+            lazyListState.springShiftScroll(
+                targetIndex = targetIndex,
+                viewportHeightPx = viewportHeightPx,
+                lineSpacingPx = lineSpacingPx,
+                springEngine = springEngine,
+                onResetSpring = resetSpring,
+                onSpringStarted = startSpring,
+                computeDelta = { itemOffset, _, _ -> itemOffset - desiredOffsetPx.toFloat() },
+                fallbackScroll = {
+                    lazyListState.springScrollToCentreClassic(
+                        targetIndex = targetIndex,
+                        desiredOffsetPx = desiredOffsetPx,
+                        fallbackScrollOffsetPx = fallbackScrollOffsetPx
+                    )
+                }
+            )
         }
-        val itemHeightPx = with(density) {
-            (if (hasSecondary) 96 + secondarySpacing - 6 else 54).coerceAtLeast(1).dp.toPx()
-        }
-        val desiredOffsetPx = ((viewportHeightPx - itemHeightPx) / 2f).toInt()
-        lazyListState.springScrollToCentreClassic(
-            targetIndex = currentIndex,
-            desiredOffsetPx = desiredOffsetPx,
-            fallbackScrollOffsetPx = -desiredOffsetPx
-        )
     }
 
     val centerLineIndex by remember {
@@ -197,7 +337,7 @@ fun FullScreenLyricsList(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth()
-                .widthIn(max = 760.dp)
+                .widthIn(max = maxContentWidth)
         ) {
             // 切换歌词源时保留当前列表，后台完成后再替换，避免移除列表后重新排版。
             if (isLoading && lyrics.isEmpty()) {
@@ -207,7 +347,7 @@ fun FullScreenLyricsList(
                 )
             } else if (lyrics.isEmpty()) {
                 Text(
-                    text = "暂无歌词",
+                    text = S.player.lyrics.noLyrics,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 18.sp,
                     modifier = Modifier.align(Alignment.Center)
@@ -244,6 +384,13 @@ fun FullScreenLyricsList(
                     val isCurrent = activeIndices?.contains(index) ?: (index == currentIndex)
                     val isCenterTarget = index == centerLineIndex && isUserScrolling && showSeekGuide
                     val distance = kotlin.math.abs(index - currentIndex).coerceAtMost(5)
+                    val springOffsetProvider = remember(index, springEngine) {
+                        {
+                            @Suppress("UNUSED_VARIABLE")
+                            val tick = springFrameTick
+                            springEngine.offsetOf(index)
+                        }
+                    }
 
                     FullScreenLyricsRow(
                         index = index,
@@ -260,11 +407,13 @@ fun FullScreenLyricsList(
                         currentPositionProvider = currentPositionProvider,
                         fontSize = fontSize,
                         alignment = alignment,
+                        activeScale = lyricsStyle?.activeScale,
+                        inactiveBlur = if (isUserScrolling) 0f else lyricsStyle?.inactiveBlur ?: 0f,
                         secondaryMode = secondaryMode,
                         secondarySpacing = secondarySpacing,
                         advancedKaraokeEffect = advancedKaraokeEffect,
-                        karaokeGlowEffect = karaokeGlowEffect,
                         isPlaying = isPlaying,
+                        springOffsetProvider = springOffsetProvider,
                         onTextBoundsInRoot = onLineTextBounds?.let { report -> { bounds -> report(index, bounds) } },
                         onClick = { onLyricClick(line) }
                     )
@@ -338,8 +487,8 @@ private fun PlayCapsule(
                     .padding(horizontal = 14.dp, vertical = MelodiaSpacing.sm)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.PlayArrow,
-                    contentDescription = "跳转到此处播放",
+                    imageVector = MelodiaIcons.Play,
+                    contentDescription = S.player.lyrics.seekHereDesc,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(16.dp)
                 )
@@ -352,6 +501,87 @@ private fun PlayCapsule(
                 )
             }
         }
+    }
+}
+
+// 合理跨度内瞬时滚动列表，并交给弹簧物理引擎按行错峰弹性归位；大跨度跳转回退常规滚动
+private suspend fun LazyListState.springShiftScroll(
+    targetIndex: Int,
+    viewportHeightPx: Float,
+    lineSpacingPx: Float,
+    springEngine: LyricSpringEngine,
+    onResetSpring: () -> Unit,
+    onSpringStarted: () -> Unit,
+    computeDelta: (itemOffset: Float, itemSize: Float, layoutInfo: LazyListLayoutInfo) -> Float,
+    fallbackScroll: suspend () -> Unit
+) {
+    val layoutInfo = this.layoutInfo
+    if (layoutInfo.totalItemsCount == 0 || targetIndex !in 0 until layoutInfo.totalItemsCount) return
+    val visibleItems = layoutInfo.visibleItemsInfo
+    if (visibleItems.isEmpty()) {
+        onResetSpring()
+        fallbackScroll()
+        return
+    }
+
+    val visibleItem = visibleItems.find { it.index == targetIndex }
+    val initialDelta = if (visibleItem != null) {
+        computeDelta(visibleItem.offset.toFloat(), visibleItem.size.toFloat(), layoutInfo)
+    } else {
+        val first = visibleItems.first()
+        val last = visibleItems.last()
+        when (targetIndex) {
+            last.index + 1 -> {
+                val estOffset = last.offset + last.size + lineSpacingPx
+                computeDelta(estOffset, last.size.toFloat(), layoutInfo)
+            }
+            first.index - 1 -> {
+                val estOffset = first.offset - first.size - lineSpacingPx
+                computeDelta(estOffset, first.size.toFloat(), layoutInfo)
+            }
+            else -> null
+        }
+    }
+
+    if (initialDelta == null || kotlin.math.abs(initialDelta) > viewportHeightPx * 1.2f) {
+        onResetSpring()
+        fallbackScroll()
+        return
+    }
+
+    if (kotlin.math.abs(initialDelta) <= 1f) return
+
+    val preScrollPositions = visibleItems.associate { it.index to it.offset.toFloat() }
+    var totalConsumed = 0f
+    this.scroll {
+        totalConsumed += scrollBy(initialDelta)
+        // 目标行刚进入视口时按真实尺寸补一次微调，避免行高估算偏差导致未居中
+        if (visibleItem == null) {
+            val postLayout = this@springShiftScroll.layoutInfo
+            val landed = postLayout.visibleItemsInfo.find { it.index == targetIndex }
+            if (landed != null) {
+                val fineDelta = computeDelta(landed.offset.toFloat(), landed.size.toFloat(), postLayout)
+                if (kotlin.math.abs(fineDelta) > 1f) {
+                    totalConsumed += scrollBy(fineDelta)
+                }
+            }
+        }
+    }
+
+    if (kotlin.math.abs(totalConsumed) > 0.5f) {
+        // 补齐滚后新入场但超出滚前邻居缓存的可见项，按总位移反推滚前位置，避免新行静止重叠
+        val mergedPositions = preScrollPositions.toMutableMap()
+        this.layoutInfo.visibleItemsInfo.forEach { item ->
+            if (item.index !in mergedPositions) {
+                mergedPositions[item.index] = item.offset.toFloat() + totalConsumed
+            }
+        }
+        springEngine.onScrollShift(
+            anchorIndex = targetIndex,
+            scrollDeltaPx = totalConsumed,
+            visibleItemPositions = mergedPositions
+        )
+        onSpringStarted()
     }
 }
 

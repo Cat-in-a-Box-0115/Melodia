@@ -1,7 +1,6 @@
 package com.lin0721.linmusic.feature.settings.ui
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
@@ -11,12 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Logout
-import androidx.compose.material.icons.automirrored.outlined.QueueMusic
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -30,6 +23,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.ui.back.BackTransitionGestureState
+import com.lin0721.linmusic.core.ui.back.MelodiaTransitionBackHandler
+import com.lin0721.linmusic.core.ui.back.PredictiveBackTransitionContainer
+import com.lin0721.linmusic.core.ui.back.predictiveContentTransform
+import com.lin0721.linmusic.core.ui.back.rememberPredictiveBackTransition
 import com.lin0721.linmusic.core.ui.components.AdaptiveContentWidth
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
@@ -44,23 +42,66 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import kotlinx.coroutines.flow.collectLatest
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.SettingsStrings
+import com.lin0721.linmusic.core.i18n.strings.SettingsSubMenuText
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricRequests
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Subtitles
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
+import com.lin0721.linmusic.core.ui.icons.HighQuality
+import com.lin0721.linmusic.core.ui.icons.Link
+import com.lin0721.linmusic.core.ui.icons.Comment
+import com.lin0721.linmusic.core.ui.icons.Info
+import com.lin0721.linmusic.core.ui.icons.Palette
+import com.lin0721.linmusic.core.ui.icons.Phone
+import com.lin0721.linmusic.core.ui.icons.PlayCircleOutline
+import com.lin0721.linmusic.core.ui.icons.Storage
+import com.lin0721.linmusic.core.ui.icons.Wifi
+import com.lin0721.linmusic.core.ui.icons.FolderOpen
+import com.lin0721.linmusic.feature.localmusic.ui.settings.LocalMusicSettingsContent
 
 // 定义多级菜单类型。sectionTitles 与子页面 SettingsGroupCard 的标题及顺序一致，子页面按下标引用；主菜单预览取前两项
-enum class SettingsSubMenu(val title: String, val sectionTitles: List<String>, val icon: ImageVector) {
-    PLAYBACK("播放", listOf("播放参数"), Icons.Outlined.PlayCircleOutline),
-    QUALITY_SOURCES("音质与音源", listOf("默认音质", "播放页显示", "换源基础设置", "社区扩展源", "远程 UNM 服务"), Icons.Outlined.HighQuality),
-    DOWNLOAD_STORAGE("下载与存储", listOf("下载", "存储管理"), Icons.Outlined.Storage),
-    NETWORK("网络设置", listOf("网络连接", "网络代理"), Icons.Outlined.Wifi),
-    LYRICS("歌词设置", listOf("全屏歌词", "悬浮歌词", "外部与系统歌词", "歌词过滤"), Icons.Outlined.Subtitles),
-    APPEARANCE("外观", listOf("显示", "底部导航栏", "播放页布局"), Icons.Outlined.Palette),
-    SYSTEM("系统与集成", listOf("悬浮与桌面", "设备与集成", "沉浸", "插件"), Icons.Outlined.Extension),
-    ABOUT("关于", listOf("版本更新", "应用说明与协议", "诊断与日志", "特别感谢"), Icons.Outlined.Info);
+enum class SettingsSubMenu(val icon: ImageVector) {
+    ACCOUNT(MelodiaIcons.Person),
+    LOCAL_SCAN(MelodiaIcons.FolderOpen),
+    PLAYBACK(MelodiaIcons.PlayCircleOutline),
+    QUALITY_SOURCES(MelodiaIcons.HighQuality),
+    DOWNLOAD_STORAGE(MelodiaIcons.Storage),
+    NETWORK(MelodiaIcons.Wifi),
+    LYRICS(MelodiaIcons.Subtitles),
+    APPEARANCE(MelodiaIcons.Palette),
+    SYSTEM(MelodiaIcons.Plugin),
+    ABOUT(MelodiaIcons.Info);
 
-    val subtitle: String get() = sectionTitles.take(2).joinToString("、")
+    fun text(strings: SettingsStrings = AppI18n.current.settings): SettingsSubMenuText = when (this) {
+        ACCOUNT -> strings.subMenuAccount
+        LOCAL_SCAN -> strings.subMenuLocalScan
+        PLAYBACK -> strings.subMenuPlayback
+        QUALITY_SOURCES -> strings.subMenuQualitySources
+        DOWNLOAD_STORAGE -> strings.subMenuDownloadStorage
+        NETWORK -> strings.subMenuNetwork
+        LYRICS -> strings.subMenuLyrics
+        APPEARANCE -> strings.subMenuAppearance
+        SYSTEM -> strings.subMenuSystem
+        ABOUT -> strings.subMenuAbout
+    }
+
+    val title: String get() = text().title
+    val sectionTitles: List<String> get() = text().sectionTitles
+
+    @Composable
+    @ReadOnlyComposable
+    fun localizedTitle(): String = text(S.settings).title
+
+    @Composable
+    @ReadOnlyComposable
+    fun localizedSectionTitles(): List<String> = text(S.settings).sectionTitles
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -79,7 +120,13 @@ fun SettingsScreen(
     }
 
     // 全局浮层开着时让位，避免抢先吞掉本该用来关浮层的返回事件
-    BackHandler(enabled = activeSubMenu != null && !LocalGlobalOverlayOpen.current) {
+    val backGestureState = remember { BackTransitionGestureState<SettingsSubMenu?>() }
+    MelodiaTransitionBackHandler(
+        enabled = activeSubMenu != null && !LocalGlobalOverlayOpen.current,
+        currentState = activeSubMenu,
+        targetState = null,
+        gestureState = backGestureState
+    ) {
         activeSubMenu = null
     }
     
@@ -95,7 +142,7 @@ fun SettingsScreen(
             TopAppBar(
                 title = {
                     Text(
-                        text = activeSubMenu?.title ?: "设置",
+                        text = activeSubMenu?.localizedTitle() ?: S.settings.settingsTitle,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onBackground
@@ -112,8 +159,8 @@ fun SettingsScreen(
                         }
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "返回",
+                            imageVector = MelodiaIcons.ArrowBack,
+                            contentDescription = S.common.back,
                             tint = MaterialTheme.colorScheme.onBackground
                         )
                     }
@@ -128,39 +175,51 @@ fun SettingsScreen(
         AdaptiveContentWidth(
             modifier = Modifier.padding(innerPadding)
         ) {
-            // 使用 AnimatedContent 实现主菜单和子菜单的平滑切换动画
+            // 使用 SeekableTransitionState 实现主菜单和子菜单的平滑切换及预见式跟手返回
             val motion = LocalUiMotion.current
-            AnimatedContent(
-                targetState = activeSubMenu,
-                transitionSpec = {
-                    motion.transform(
-                        if (targetState != null) {
-                            // 进入子菜单：从右往左滑入
-                            slideInHorizontally { width -> width } + fadeIn() togetherWith
-                                    slideOutHorizontally { width -> -width } + fadeOut()
-                        } else {
-                            // 返回主菜单：从左向右滑入
-                            slideInHorizontally { width -> -width } + fadeIn() togetherWith
-                                    slideOutHorizontally { width -> width } + fadeOut()
-                        }
-                    )
-                },
+            val menuTransition = rememberPredictiveBackTransition(
+                currentState = activeSubMenu,
+                gestureState = backGestureState,
                 label = "SettingsMenuTransition"
+            )
+            menuTransition.AnimatedContent(
+                transitionSpec = {
+                    predictiveContentTransform(backGestureState) {
+                        motion.transform(
+                            if (targetState != null) {
+                                // 进入子菜单：从右往左滑入
+                                slideInHorizontally { width -> width } + fadeIn() togetherWith
+                                        slideOutHorizontally { width -> -width } + fadeOut()
+                            } else {
+                                // 返回主菜单：从左向右滑入
+                                slideInHorizontally { width -> -width } + fadeIn() togetherWith
+                                        slideOutHorizontally { width -> width } + fadeOut()
+                            }
+                        )
+                    }
+                }
             ) { subMenu ->
-                if (subMenu == null) {
-                    // 主设置菜单
-                    MainSettingsMenu(
-                        onNavigate = { activeSubMenu = it },
-                        onBack = onBack,
-                        viewModel = viewModel
-                    )
-                } else {
-                    // 各分类子菜单内容
-                    SubMenuContent(
-                        subMenu = subMenu,
-                        viewModel = viewModel,
-                        context = context
-                    )
+                PredictiveBackTransitionContainer(
+                    parentTransition = menuTransition,
+                    itemState = subMenu,
+                    gestureState = backGestureState,
+                    containerColor = MelodiaColors.PageFill
+                ) {
+                    if (subMenu == null) {
+                        // 主设置菜单
+                        MainSettingsMenu(
+                            onNavigate = { activeSubMenu = it },
+                            onBack = onBack,
+                            viewModel = viewModel
+                        )
+                    } else {
+                        // 各分类子菜单内容
+                        SubMenuContent(
+                            subMenu = subMenu,
+                            viewModel = viewModel,
+                            context = context
+                        )
+                    }
                 }
             }
         }
@@ -175,8 +234,12 @@ private fun MainSettingsMenu(
     viewModel: SettingsViewModel
 ) {
     val isLoggedIn by viewModel.isLoggedIn.collectAsStateWithLifecycle()
+    val localMode by viewModel.isLocalMode.collectAsStateWithLifecycle()
+    val settingsStrings = S.settings
     var query by rememberSaveable { mutableStateOf("") }
-    val results = remember(query) { SettingsSearchIndex.search(query) }
+    val results = remember(query, localMode, settingsStrings) {
+        SettingsSearchIndex.search(query, localMode, settingsStrings)
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -189,7 +252,7 @@ private fun MainSettingsMenu(
             PlaceholderTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = "搜索设置",
+                placeholder = settingsStrings.searchPlaceholder,
                 modifier = Modifier.padding(horizontal = 0.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
             )
@@ -199,7 +262,7 @@ private fun MainSettingsMenu(
             if (results.isEmpty()) {
                 item {
                     Text(
-                        text = "没有找到相关设置",
+                        text = settingsStrings.searchNoResult,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(MelodiaSpacing.xs)
@@ -209,7 +272,7 @@ private fun MainSettingsMenu(
                 items(results) { entry ->
                     SettingsRow(
                         title = entry.title,
-                        subtitle = "${entry.subMenu.title} · ${entry.section}",
+                        subtitle = "${entry.subMenu.text(settingsStrings).title} · ${entry.section}",
                         onClick = { onNavigate(entry.subMenu) }
                     )
                 }
@@ -221,17 +284,17 @@ private fun MainSettingsMenu(
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "常规设置",
+                    text = settingsStrings.generalSettingsGroup,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.padding(start = MelodiaSpacing.xs, bottom = MelodiaSpacing.sm)
                 )
-                SettingsSubMenu.values().forEach { item ->
+                SettingsPlatformFilter.visibleSubMenus(localMode).forEach { item ->
                     SettingsMainMenuRow(
                         icon = item.icon,
-                        title = item.title,
-                        subtitle = item.subtitle,
+                        title = item.text(settingsStrings).title,
+                        subtitle = SettingsPlatformFilter.subtitle(item, localMode, settingsStrings),
                         onClick = { onNavigate(item) }
                     )
                 }
@@ -258,22 +321,22 @@ private fun MainSettingsMenu(
                         .height(50.dp),
                     shape = RoundedCornerShape(PillRadiusLarge),
                     colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
+                    border = BorderStroke(1.dp, MelodiaColors.Accent.copy(alpha = 0.6f))
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            imageVector = MelodiaIcons.Logout,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MelodiaColors.Accent,
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "退出登录",
-                            color = MaterialTheme.colorScheme.error,
+                            text = settingsStrings.logoutCurrentAccount,
+                            color = MelodiaColors.AccentText,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -291,19 +354,26 @@ private fun SubMenuContent(
     viewModel: SettingsViewModel,
     context: Context
 ) {
+    val localMode by viewModel.isLocalMode.collectAsStateWithLifecycle()
     Box(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = MelodiaSpacing.md)
     ) {
         when (subMenu) {
+            SettingsSubMenu.ACCOUNT -> MultiPlatformAccountSettingsView(viewModel)
+            SettingsSubMenu.LOCAL_SCAN -> LocalMusicSettingsContent(
+                contentPadding = PaddingValues(top = 8.dp, bottom = LocalBottomOverlayInset.current + 16.dp)
+            )
             SettingsSubMenu.PLAYBACK -> PlaybackSettingsView(viewModel)
             SettingsSubMenu.QUALITY_SOURCES -> SettingsMergedPage {
                 AudioQualitySettingsView(viewModel)
                 AudioSourcesSettingsView(viewModel)
             }
             SettingsSubMenu.DOWNLOAD_STORAGE -> SettingsMergedPage {
-                DownloadSettingsView(viewModel)
+                if (SettingsPlatformFilter.isSectionVisible(subMenu, subMenu.sectionTitles[0], localMode)) {
+                    DownloadSettingsView(viewModel)
+                }
                 StorageSettingsView(viewModel, context)
             }
             SettingsSubMenu.NETWORK -> NetworkSettingsView(viewModel)
@@ -373,7 +443,7 @@ private fun SettingsMainMenuRow(
             }
         }
         Icon(
-            imageVector = Icons.Default.ChevronRight,
+            imageVector = MelodiaIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -402,7 +472,7 @@ fun SettingsRow(
             }
         }
         Icon(
-            imageVector = Icons.Default.ChevronRight,
+            imageVector = MelodiaIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -439,9 +509,9 @@ fun SettingsSwitchRow(
 
 fun getBindingIcon(type: Int): androidx.compose.ui.graphics.vector.ImageVector {
     return when (type) {
-        1 -> Icons.Default.PhoneAndroid
-        10 -> Icons.Default.ChatBubbleOutline
-        20 -> Icons.Default.AccountCircle
-        else -> Icons.Default.Link
+        1 -> MelodiaIcons.Phone
+        10 -> MelodiaIcons.Comment
+        20 -> MelodiaIcons.Person
+        else -> MelodiaIcons.Link
     }
 }

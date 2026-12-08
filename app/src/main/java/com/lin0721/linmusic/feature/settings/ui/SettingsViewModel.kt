@@ -10,16 +10,31 @@ import com.lin0721.linmusic.core.player.domain.LyricFilterRules
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricStyle
 import com.lin0721.linmusic.core.preferences.BottomBarItemSetting
 import com.lin0721.linmusic.core.preferences.BottomBarLayout
+import com.lin0721.linmusic.core.preferences.NotificationButtonLayout
+import com.lin0721.linmusic.core.preferences.NotificationButtonSetting
+import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
+import com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.preferences.ThemeMode
 import com.lin0721.linmusic.core.preferences.ThemeSettings
 import com.lin0721.linmusic.core.preferences.UiScale
 import com.lin0721.linmusic.core.auth.UserPreferences
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.AppLanguage
+import com.lin0721.linmusic.core.kugou.KugouClientMode
+import com.lin0721.linmusic.core.kugou.KugouConfig
+import com.lin0721.linmusic.core.platform.AccountId
+import com.lin0721.linmusic.core.ui.font.FontRepository
+import com.lin0721.linmusic.core.ui.font.FontRole
+import com.lin0721.linmusic.core.ui.font.FontSettings
+import com.lin0721.linmusic.core.ui.font.FontStore
 import com.lin0721.linmusic.core.ui.skin.SkinRepository
 import com.lin0721.linmusic.feature.settings.data.UserBindingItem
 import com.lin0721.linmusic.feature.settings.data.UserLevelData
 import com.lin0721.linmusic.feature.settings.data.VipInfoData
-import com.lin0721.linmusic.core.auth.AuthRepository
+import com.lin0721.linmusic.core.auth.AccountSwitcher
+import com.lin0721.linmusic.core.auth.LoginSyncResult
+import com.lin0721.linmusic.core.auth.SyncProfileAfterLoginUseCase
 import com.lin0721.linmusic.feature.settings.data.SettingsRepository
 import com.lin0721.linmusic.core.player.AudioCacheManager
 import com.lin0721.linmusic.core.log.AppLogger
@@ -36,6 +51,17 @@ import com.lin0721.linmusic.core.source.LxPluginItem
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.source.SourcePreferences
 import com.lin0721.linmusic.core.source.LxPluginManager
+import com.lin0721.linmusic.core.lanlink.ConnectedPeerInfo
+import com.lin0721.linmusic.core.lanlink.DiscoveredLanDevice
+import com.lin0721.linmusic.core.lanlink.LanLinkAndroidClient
+import com.lin0721.linmusic.core.lanlink.LanLinkConnectionState
+import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackMode
+import com.lin0721.linmusic.core.lanlink.LanLinkSyncState
+import com.lin0721.linmusic.core.lanlink.PairedLanDevice
+import com.lin0721.linmusic.core.player.ffmpeg.FfmpegCatalogInfo
+import com.lin0721.linmusic.core.player.ffmpeg.FfmpegComponentManager
+import com.lin0721.linmusic.core.player.ffmpeg.FfmpegComponentState
+import kotlinx.coroutines.Job
 import java.io.File
 
 private const val TAG = "SettingsViewModel"
@@ -47,9 +73,15 @@ class SettingsViewModel(
     private val sourcePreferences: SourcePreferences,
     private val lxPluginManager: LxPluginManager,
     private val userPreferences: UserPreferences,
-    private val authRepository: AuthRepository,
+    private val accountSwitcher: AccountSwitcher,
     private val resourceProvider: ResourceProvider,
-    val skins: SkinRepository
+    val skins: SkinRepository,
+    val fonts: FontRepository,
+    val fontStore: FontStore,
+    private val ffmpegComponentManager: FfmpegComponentManager,
+    private val lanLinkClient: LanLinkAndroidClient,
+    private val syncProfileAfterLoginUseCase: SyncProfileAfterLoginUseCase,
+    private val kugouConfig: KugouConfig? = null
 ) : ViewModel() {
 
     // DataStore 的偏好流统一以相同策略转为 StateFlow，避免每项重复五行样板
@@ -66,8 +98,16 @@ class SettingsViewModel(
 
     // ─── 本地偏好设置对外状态流 ───
     val searchAggregationEnabled = sourcePreferences.searchAggregationEnabled.asState(false)
+    val fontSettings = settingsPreferences.fontSettings.asState(FontSettings())
+    fun setRoleFont(role: FontRole, fontId: String) = launchSave { settingsPreferences.setRoleFont(role, fontId) }
     val searchDefaultKeywordEnabled = settingsPreferences.searchDefaultKeywordEnabled.asState(true)
     val hotSearchEnabled = settingsPreferences.hotSearchEnabled.asState(true)
+    val playlistTagsEnabled = settingsPreferences.playlistTagsEnabled.asState(true)
+    val searchSuggestionEnabled = settingsPreferences.searchSuggestionEnabled.asState(true)
+    val homeRecentPlayEnabled = settingsPreferences.homeRecentPlayEnabled.asState(true)
+    val homeForYouEnabled = settingsPreferences.homeForYouEnabled.asState(true)
+    val homeSearchButtonEnabled = settingsPreferences.homeSearchButtonEnabled.asState(true)
+    val sidebarMessageEnabled = settingsPreferences.sidebarMessageEnabled.asState(true)
     val lyricFilterConfig = settingsPreferences.lyricFilterConfig.asState(LyricFilterConfig())
     val fallbackEnabled = sourcePreferences.fallbackEnabled.asState(false)
     val communityPriority = sourcePreferences.communityPriority.asState(false)
@@ -86,8 +126,13 @@ class SettingsViewModel(
 
     val wifiQuality = settingsPreferences.wifiQuality.asState("lossless")
     val showPlaybackQuality = settingsPreferences.showPlaybackQuality.asState(false)
+    val showPlaybackSource = settingsPreferences.showPlaybackSource.asState(false)
+    val showSongMaxQuality = settingsPreferences.showSongMaxQuality.asState(false)
 
     val mobileQuality = settingsPreferences.mobileQuality.asState("standard")
+    val downloadQuality = settingsPreferences.downloadQuality.asState("lossless")
+    val askDownloadQuality = settingsPreferences.askDownloadQuality.asState(true)
+    val downloadFallbackHighestQuality = settingsPreferences.downloadFallbackHighestQuality.asState(false)
 
     val useRealIp = settingsPreferences.useRealIp.asState(false)
 
@@ -103,6 +148,8 @@ class SettingsViewModel(
 
     val downloadLyricsEnabled = settingsPreferences.downloadLyricsEnabled.asState(true)
 
+    val downloadFuzzyLegacyId = settingsPreferences.downloadFuzzyLegacyId.asState(false)
+
     val autoPlayNext = settingsPreferences.autoPlayNext.asState(true)
 
     val playWithOtherApps = settingsPreferences.playWithOtherApps.asState(false)
@@ -113,6 +160,10 @@ class SettingsViewModel(
 
     val previousRestartsTrack = settingsPreferences.previousRestartsTrack.asState(true)
     val resumeAfterExternalInterruption = settingsPreferences.resumeAfterExternalInterruption.asState(true)
+
+    val autoPlayOnStartup = settingsPreferences.autoPlayOnStartup.asState(false)
+
+    val previousRestartsTrack = settingsPreferences.previousRestartsTrack.asState(true)
 
     val crossfadeEnabled = settingsPreferences.crossfadeEnabled.asState(false)
 
@@ -126,7 +177,6 @@ class SettingsViewModel(
 
     val mobileAlert = settingsPreferences.mobileAlert.asState(true)
 
-    val useProxy = settingsPreferences.useProxy.asState(false)
 
     val showDesktopLrc = settingsPreferences.showDesktopLrc.asState(false)
 
@@ -136,11 +186,16 @@ class SettingsViewModel(
 
     val carMode = settingsPreferences.carMode.asState(false)
 
-    val showCreateEntry = settingsPreferences.showCreateEntry.asState(true)
+    val clipboardLinkEnabled = settingsPreferences.clipboardLinkEnabled.asState(true)
 
     val bottomBarLayout = settingsPreferences.bottomBarLayout.asState(BottomBarLayout.DEFAULT)
 
     val bottomBarIconOnly = settingsPreferences.bottomBarIconOnly.asState(false)
+    val bottomBarGradient = settingsPreferences.bottomBarGradient.asState(false)
+
+    val notificationButtons = settingsPreferences.notificationButtons.asState(NotificationButtonLayout.DEFAULT)
+
+    val playerButtonLayout = settingsPreferences.playerButtonLayout.asState(PlayerButtonLayout.DEFAULT)
 
     // 启动默认打开音乐库
     val startInLibrary = settingsPreferences.startInLibrary.asState(false)
@@ -153,12 +208,18 @@ class SettingsViewModel(
 
     val tabletImmersiveMode = settingsPreferences.tabletImmersiveMode.asState(false)
 
+    val tabletEdgeToEdgeCards = settingsPreferences.tabletEdgeToEdgeCards.asState(false)
+
     val uiScalePercent = settingsPreferences.uiScalePercent.asState(UiScale.DEFAULT_PERCENT)
     val themeSettings = settingsPreferences.themeSettings.asState(ThemeSettings())
+    val appLanguage: StateFlow<AppLanguage> = settingsPreferences.appLanguage.asState(AppLanguage.SYSTEM)
 
     val uiAnimationsEnabled = settingsPreferences.uiAnimationsEnabled.asState(true)
 
+    val predictiveBackEnabled = settingsPreferences.predictiveBackEnabled.asState(false)
+
     val playlistTrackIndexEnabled = settingsPreferences.playlistTrackIndexEnabled.asState(false)
+    val alwaysShowLikedBadge = settingsPreferences.alwaysShowLikedBadge.asState(true)
 
     val floatingLyricStyle = settingsPreferences.floatingLyricStyle.asState(FloatingLyricStyle(fontSizeSp = 14, backgroundAlpha = 70))
 
@@ -174,6 +235,10 @@ class SettingsViewModel(
 
     val fullScreenKaraokeAdvancedEffect = settingsPreferences.fullScreenKaraokeAdvancedEffect.asState(true)
 
+    val fullScreenLyricSpringScroll = settingsPreferences.fullScreenLyricSpringScroll.asState(false)
+
+    val fullScreenLyricKeepScreenOn = settingsPreferences.fullScreenLyricKeepScreenOn.asState(false)
+
     val superLyricEnabled = settingsPreferences.superLyricEnabled.asState(false)
 
     val lyricInfoEnabled = settingsPreferences.lyricInfoEnabled.asState(true)
@@ -183,6 +248,7 @@ class SettingsViewModel(
     val lyriconEnabled = settingsPreferences.lyriconEnabled.asState(false)
 
     val fluidCloudLyricEnabled = settingsPreferences.fluidCloudLyricEnabled.asState(false)
+    val flymeStatusBarLyricEnabled = settingsPreferences.flymeStatusBarLyricEnabled.asState(false)
 
     val logLevel = settingsPreferences.logLevel.asState(if (BuildConfig.DEBUG) "DEBUG" else "WARN")
 
@@ -271,6 +337,18 @@ class SettingsViewModel(
 
     fun updateHotSearchEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveHotSearchEnabled(enabled) }
 
+    fun updatePlaylistTagsEnabled(enabled: Boolean) = launchSave { settingsPreferences.savePlaylistTagsEnabled(enabled) }
+
+    fun updateSearchSuggestionEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveSearchSuggestionEnabled(enabled) }
+
+    fun updateHomeRecentPlayEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveHomeRecentPlayEnabled(enabled) }
+
+    fun updateHomeForYouEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveHomeForYouEnabled(enabled) }
+
+    fun updateHomeSearchButtonEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveHomeSearchButtonEnabled(enabled) }
+
+    fun updateSidebarMessageEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveSidebarMessageEnabled(enabled) }
+
     fun updateLyricFilterEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveLyricFilterEnabled(enabled) }
 
     fun updateLyricFilterAmll(enabled: Boolean) = launchSave { settingsPreferences.saveLyricFilterAmll(enabled) }
@@ -326,7 +404,9 @@ class SettingsViewModel(
             try {
                 onDone(lxPluginManager.importScripts(scripts))
             } catch (e: Exception) {
-                ToastManager.showToast("导入异常: ${e.message}")
+                ToastManager.showToast(
+                    AppI18n.current.settingsDetail.qualitySources.importExceptionToast(e.message.orEmpty())
+                )
             }
         }
     }
@@ -350,7 +430,14 @@ class SettingsViewModel(
     fun updateWifiQuality(quality: String) = launchSave { settingsPreferences.saveWifiQuality(quality) }
     fun updateShowPlaybackQuality(show: Boolean) = launchSave { settingsPreferences.saveShowPlaybackQuality(show) }
 
+    fun updateShowPlaybackSource(show: Boolean) = launchSave { settingsPreferences.saveShowPlaybackSource(show) }
+    fun updateShowSongMaxQuality(show: Boolean) = launchSave { settingsPreferences.saveShowSongMaxQuality(show) }
+
     fun updateMobileQuality(quality: String) = launchSave { settingsPreferences.saveMobileQuality(quality) }
+    fun updateDownloadQuality(quality: String) = launchSave { settingsPreferences.saveDownloadQuality(quality) }
+    fun updateAskDownloadQuality(ask: Boolean) = launchSave { settingsPreferences.saveAskDownloadQuality(ask) }
+    fun updateDownloadFallbackHighestQuality(enabled: Boolean) =
+        launchSave { settingsPreferences.saveDownloadFallbackHighestQuality(enabled) }
 
     fun updateUseRealIp(enabled: Boolean) = launchSave { settingsPreferences.saveUseRealIp(enabled) }
 
@@ -364,6 +451,8 @@ class SettingsViewModel(
     fun updateDownloadFolderUri(uri: String?) = launchSave { settingsPreferences.saveDownloadFolderUri(uri) }
 
     fun updateDownloadLyricsEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveDownloadLyricsEnabled(enabled) }
+
+    fun updateDownloadFuzzyLegacyId(enabled: Boolean) = launchSave { settingsPreferences.saveDownloadFuzzyLegacyId(enabled) }
 
     fun updateAudioCacheMaxSize(context: Context, size: Long) {
         viewModelScope.launch {
@@ -391,6 +480,10 @@ class SettingsViewModel(
     fun updatePreviousRestartsTrack(enabled: Boolean) = launchSave { settingsPreferences.savePreviousRestartsTrack(enabled) }
     fun updateResumeAfterExternalInterruption(enabled: Boolean) = launchSave { settingsPreferences.saveResumeAfterExternalInterruption(enabled) }
 
+    fun updateAutoPlayOnStartup(enabled: Boolean) = launchSave { settingsPreferences.saveAutoPlayOnStartup(enabled) }
+
+    fun updatePreviousRestartsTrack(enabled: Boolean) = launchSave { settingsPreferences.savePreviousRestartsTrack(enabled) }
+
     fun updateCrossfadeEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveCrossfadeEnabled(enabled) }
 
     fun updateCrossfadeDurationMs(durationMs: Int) = launchSave { settingsPreferences.saveCrossfadeDurationMs(durationMs) }
@@ -403,7 +496,6 @@ class SettingsViewModel(
 
     fun updateMobileAlert(enabled: Boolean) = launchSave { settingsPreferences.saveMobileAlert(enabled) }
 
-    fun updateUseProxy(enabled: Boolean) = launchSave { settingsPreferences.saveUseProxy(enabled) }
 
     fun updateShowDesktopLrc(enabled: Boolean) = launchSave { settingsPreferences.saveShowDesktopLrc(enabled) }
 
@@ -411,7 +503,9 @@ class SettingsViewModel(
 
     fun updateCarMode(enabled: Boolean) = launchSave { settingsPreferences.saveCarMode(enabled) }
 
-    fun updateShowCreateEntry(enabled: Boolean) = launchSave { settingsPreferences.saveShowCreateEntry(enabled) }
+    fun updateClipboardLinkEnabled(enabled: Boolean) = launchSave {
+        settingsPreferences.setClipboardLinkEnabled(enabled)
+    }
 
     fun updateBottomBarLayout(layout: List<BottomBarItemSetting>) = launchSave {
         settingsPreferences.saveBottomBarLayout(layout)
@@ -419,6 +513,18 @@ class SettingsViewModel(
 
     fun updateBottomBarIconOnly(iconOnly: Boolean) = launchSave {
         settingsPreferences.saveBottomBarIconOnly(iconOnly)
+    }
+
+    fun updateBottomBarGradient(enabled: Boolean) = launchSave {
+        settingsPreferences.saveBottomBarGradient(enabled)
+    }
+
+    fun updateNotificationButtons(layout: List<NotificationButtonSetting>) = launchSave {
+        settingsPreferences.saveNotificationButtons(layout)
+    }
+
+    fun updatePlayerButtonLayout(config: PlayerButtonLayoutConfig) = launchSave {
+        settingsPreferences.savePlayerButtonLayout(config)
     }
 
     fun updateStartInLibrary(enabled: Boolean) = launchSave { settingsPreferences.saveStartInLibrary(enabled) }
@@ -431,6 +537,8 @@ class SettingsViewModel(
  
     fun updateTabletImmersiveMode(enabled: Boolean) = launchSave { settingsPreferences.saveTabletImmersiveMode(enabled) }
 
+    fun updateTabletEdgeToEdgeCards(enabled: Boolean) = launchSave { settingsPreferences.saveTabletEdgeToEdgeCards(enabled) }
+
     fun updateUiScalePercent(percent: Int) = launchSave { settingsPreferences.saveUiScalePercent(percent) }
 
     fun updateThemeMode(mode: ThemeMode) = launchSave { settingsPreferences.saveThemeMode(mode) }
@@ -439,9 +547,14 @@ class SettingsViewModel(
 
     fun updateThemeCustomColor(isDark: Boolean, hex: String) = launchSave { settingsPreferences.saveThemeCustomColor(isDark, hex) }
 
+    fun setAppLanguage(language: AppLanguage) = launchSave { settingsPreferences.setAppLanguage(language) }
+
     fun updateUiAnimationsEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveUiAnimationsEnabled(enabled) }
 
+    fun updatePredictiveBackEnabled(enabled: Boolean) = launchSave { settingsPreferences.savePredictiveBackEnabled(enabled) }
+
     fun updatePlaylistTrackIndexEnabled(enabled: Boolean) = launchSave { settingsPreferences.savePlaylistTrackIndexEnabled(enabled) }
+    fun updateAlwaysShowLikedBadge(enabled: Boolean) = launchSave { settingsPreferences.saveAlwaysShowLikedBadge(enabled) }
 
     fun updateFloatingLyricStyle(transform: (FloatingLyricStyle) -> FloatingLyricStyle) =
         launchSave { settingsPreferences.saveFloatingLyricStyle(transform(settingsPreferences.floatingLyricStyle.first())) }
@@ -458,6 +571,10 @@ class SettingsViewModel(
     
     fun updateFullScreenKaraokeAdvancedEffect(enabled: Boolean) = launchSave { settingsPreferences.saveFullScreenKaraokeAdvancedEffect(enabled) }
 
+    fun updateFullScreenLyricSpringScroll(enabled: Boolean) = launchSave { settingsPreferences.saveFullScreenLyricSpringScroll(enabled) }
+
+    fun updateFullScreenLyricKeepScreenOn(enabled: Boolean) = launchSave { settingsPreferences.saveFullScreenLyricKeepScreenOn(enabled) }
+
     fun updateSuperLyricEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveSuperLyricEnabled(enabled) }
 
     fun updateLyricInfoEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveLyricInfoEnabled(enabled) }
@@ -467,6 +584,8 @@ class SettingsViewModel(
     fun updateLyriconEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveLyriconEnabled(enabled) }
 
     fun updateFluidCloudLyricEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveFluidCloudLyricEnabled(enabled) }
+
+    fun updateFlymeStatusBarLyricEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveFlymeStatusBarLyricEnabled(enabled) }
 
     fun updateAutoCheckUpdateEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveAutoCheckUpdateEnabled(enabled) }
 
@@ -511,10 +630,11 @@ class SettingsViewModel(
         viewModelScope.launch {
             settingsRepository.dailySignin(type).collect { res ->
                 res.onSuccess { point ->
+                    val accountAbout = AppI18n.current.settingsDetail.accountAbout
                     if (point > 0) {
-                        _toastEvent.emit("签到成功！积分+$point")
+                        _toastEvent.emit(accountAbout.toastDailySignInSuccess(point))
                     } else {
-                        _toastEvent.emit("今天已经签到过了")
+                        _toastEvent.emit(accountAbout.toastDailySignInAlready)
                     }
                 }.onFailure {
                     _toastEvent.emit(it.toUserMessage(resourceProvider))
@@ -534,7 +654,7 @@ class SettingsViewModel(
                     if (currentProfile != null) {
                         userPreferences.saveUserProfile(currentProfile.copy(avatarUrl = newUrl))
                     }
-                    _toastEvent.emit("头像更新成功")
+                    _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastAvatarUpdated)
                 }.onFailure {
                     _toastEvent.emit(it.toUserMessage(resourceProvider))
                 }
@@ -563,7 +683,7 @@ class SettingsViewModel(
                             currentProfile.copy(nickname = nickname)
                         )
                     }
-                    _toastEvent.emit("资料保存成功")
+                    _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastProfileSaved)
                     onFinished(true)
                 }.onFailure {
                     _toastEvent.emit(it.toUserMessage(resourceProvider))
@@ -574,12 +694,11 @@ class SettingsViewModel(
         }
     }
 
-    // 退出登录，注销远端会话并清空本地 preferences 缓存
+    // 退出当前账户：停播清队列、注销远端会话、移除本地账户并切换到最近剩余账户
     fun executeLogout(onFinished: () -> Unit) {
         viewModelScope.launch {
-            authRepository.logout().collect { }
-            userPreferences.clearUserProfile()
-            _toastEvent.emit("已成功退出登录")
+            accountSwitcher.logoutCurrent()
+            _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastLoggedOutCurrent)
             onFinished()
         }
     }
@@ -625,7 +744,7 @@ class SettingsViewModel(
             _logCacheSize.value = 0L
             _updatePackageSize.value = 0L
             _otherCacheSize.value = 0L
-            _toastEvent.emit("应用临时数据与图片缓存已清理完成")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastAllTempAndImageCleared)
             _isLoading.value = false
         }
     }
@@ -660,7 +779,7 @@ class SettingsViewModel(
             runCatching { AudioCacheManager.clearCache(context) }
                 .onFailure { AppLogger.e(TAG, "清理音频缓存失败", it) }
             _audioCacheSize.value = 0L
-            _toastEvent.emit("音频缓存已清理")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastAudioCacheCleared)
         }
     }
 
@@ -673,7 +792,7 @@ class SettingsViewModel(
                 imageLoader.diskCache?.clear()
             }.onFailure { AppLogger.e(TAG, "清理图片缓存失败", it) }
             _imageCacheSize.value = 0L
-            _toastEvent.emit("图片缓存已清理")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastImageCacheCleared)
         }
     }
 
@@ -681,7 +800,7 @@ class SettingsViewModel(
         viewModelScope.launch {
             AppLogger.clearLogs()
             _logCacheSize.value = 0L
-            _toastEvent.emit("日志文件已清理")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastLogFilesCleared)
         }
     }
 
@@ -693,7 +812,7 @@ class SettingsViewModel(
                 }
             }.onFailure { AppLogger.e(TAG, "清理更新安装包失败", it) }
             _updatePackageSize.value = 0L
-            _toastEvent.emit("更新安装包已清理")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastUpdateApkCleared)
         }
     }
 
@@ -705,7 +824,156 @@ class SettingsViewModel(
                 context.externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
             }.onFailure { AppLogger.e(TAG, "清理其他临时文件失败", it) }
             _otherCacheSize.value = 0L
-            _toastEvent.emit("其他临时文件已清理")
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastOtherTempCleared)
+        }
+    }
+
+    // ─── ffmpeg 解码组件管理 ───
+
+    val ffmpegComponentState: StateFlow<FfmpegComponentState> = ffmpegComponentManager.state
+    val ffmpegCatalogInfo: StateFlow<FfmpegCatalogInfo> = ffmpegComponentManager.catalogInfo
+    private var ffmpegInstallJob: Job? = null
+
+    fun hasFfmpegUpdate(state: FfmpegComponentState, catalog: FfmpegCatalogInfo): Boolean =
+        ffmpegComponentManager.hasUpdate(state, catalog)
+
+    fun refreshFfmpegCatalog() {
+        viewModelScope.launch {
+            ffmpegComponentManager.refreshCatalog()
+        }
+    }
+
+    fun installOrUpdateFfmpegComponent() {
+        if (ffmpegInstallJob?.isActive == true) return
+        val hadInstalled = ffmpegComponentManager.isInstalled
+        ffmpegInstallJob = viewModelScope.launch {
+            try {
+                if (ffmpegComponentManager.installOrUpdate()) {
+                    val pd = AppI18n.current.settingsDetail.playbackDownload
+                    _toastEvent.emit(if (hadInstalled) pd.ffmpegUpdatedToast else pd.ffmpegInstalledToast)
+                }
+            } finally {
+                ffmpegInstallJob = null
+            }
+        }
+    }
+
+    fun cancelFfmpegInstallOrRestore() {
+        ffmpegInstallJob?.cancel()
+        ffmpegInstallJob = null
+        ffmpegComponentManager.restoreLocalStateIfIdle()
+    }
+
+    fun deleteFfmpegComponent() {
+        ffmpegInstallJob?.cancel()
+        ffmpegInstallJob = null
+        viewModelScope.launch {
+            ffmpegComponentManager.deleteComponent()
+            _toastEvent.emit(AppI18n.current.settingsDetail.playbackDownload.ffmpegDeletedToast)
+        }
+    }
+
+    // ─── 局域网联动 ───
+
+    val lanLinkEnabled = settingsPreferences.lanLinkEnabled.asState(false)
+    val lanLinkBackgroundKeepalive = settingsPreferences.lanLinkBackgroundKeepalive.asState(true)
+    val lanLinkPlaybackMode = settingsPreferences.lanLinkPlaybackMode.asState(LanLinkPlaybackMode.SINGLE_DEVICE)
+    val lanLinkIsDiscovering: StateFlow<Boolean> = lanLinkClient.isDiscovering
+    val lanLinkDiscoveredDevices: StateFlow<List<DiscoveredLanDevice>> = lanLinkClient.discoveredDevices
+    val lanLinkPairedDevices: StateFlow<List<PairedLanDevice>> = lanLinkClient.pairedDevices
+    val lanLinkConnectionState: StateFlow<LanLinkConnectionState> = lanLinkClient.connectionState
+    val lanLinkConnectedDevice: StateFlow<ConnectedPeerInfo?> = lanLinkClient.connectedDevice
+    val lanLinkSyncState: StateFlow<LanLinkSyncState> = lanLinkClient.syncState
+    val lanLinkSyncStatusMessage: StateFlow<String> = lanLinkClient.syncStatusMessage
+
+    fun updateLanLinkEnabled(enabled: Boolean) = launchSave {
+        settingsPreferences.saveLanLinkEnabled(enabled)
+    }
+
+    fun updateLanLinkBackgroundKeepalive(enabled: Boolean) = launchSave {
+        settingsPreferences.saveLanLinkBackgroundKeepalive(enabled)
+    }
+
+    fun updateLanLinkPlaybackMode(mode: LanLinkPlaybackMode) = launchSave {
+        settingsPreferences.saveLanLinkPlaybackMode(mode)
+    }
+
+    fun discoverLanDesktops() {
+        viewModelScope.launch {
+            val found = lanLinkClient.discoverDevices()
+            if (found.isEmpty()) {
+                _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.lanDiscoveryEmptyToast)
+            }
+        }
+    }
+
+    fun pairLanDevice(
+        device: DiscoveredLanDevice,
+        code: String,
+        onFinished: (success: Boolean, error: String?) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = lanLinkClient.pairWithDevice(device, code)
+            result.onSuccess {
+                onFinished(true, null)
+            }.onFailure { err ->
+                onFinished(false, err.message ?: AppI18n.current.settingsDetail.networkStorage.lanPairFailedToast)
+            }
+        }
+    }
+
+    fun unpairLanDevice(deviceId: String) {
+        lanLinkClient.unpairDevice(deviceId)
+    }
+
+    fun triggerLanReconnect() {
+        lanLinkClient.triggerReconnectNow()
+    }
+
+    // ─── 多平台账号与酷狗平台设置 ───
+
+    val allAccounts = userPreferences.allAccounts.asState(emptyList())
+    val currentAccountId = userPreferences.currentAccountId.asState(null)
+    val currentPlatform = userPreferences.currentPlatform.asState(MusicPlatform.NETEASE)
+    val isLocalMode = userPreferences.currentPlatform.map { it == MusicPlatform.LOCAL }.asState(false)
+    val activeNeteaseAccount = userPreferences.activeAccountOf(MusicPlatform.NETEASE).asState(null)
+    val kugouPlatformEnabled = settingsPreferences.kugouPlatformEnabled.asState(true)
+    val kugouClientMode = settingsPreferences.kugouClientMode.asState(KugouClientMode.LITE)
+
+    fun updateKugouPlatformEnabled(enabled: Boolean) = launchSave {
+        settingsPreferences.saveKugouPlatformEnabled(enabled)
+    }
+
+    fun updateKugouClientMode(mode: KugouClientMode) {
+        kugouConfig?.updateMode(mode)
+        launchSave { settingsPreferences.saveKugouClientMode(mode) }
+    }
+
+    fun switchPlatformAccount(accountId: AccountId, displayName: String) {
+        viewModelScope.launch {
+            if (accountSwitcher.switchToAccount(accountId)) {
+                _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastSwitchedToAccount(displayName))
+            }
+        }
+    }
+
+    fun logoutPlatformAccount(accountId: AccountId, displayName: String) {
+        viewModelScope.launch {
+            accountSwitcher.logout(accountId)
+            _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastLoggedOutAccount(displayName))
+        }
+    }
+
+    // 设置页「添加账号」里的网易登录收尾
+    fun handleLoginSuccess(cookies: String) {
+        viewModelScope.launch {
+            when (syncProfileAfterLoginUseCase.syncAccount(cookies)) {
+                is LoginSyncResult.Success -> _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastLoginSuccess)
+                LoginSyncResult.LimitReached -> _toastEvent.emit(
+                    AppI18n.current.common.onboardingAccountLimitReached(UserPreferences.MAX_ACCOUNTS)
+                )
+                LoginSyncResult.Failed -> _toastEvent.emit(AppI18n.current.common.onboardingLoginFailed)
+            }
         }
     }
 }

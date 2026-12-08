@@ -9,10 +9,6 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,6 +33,7 @@ import coil3.compose.SubcomposeAsyncImage
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.PlaylistDetail
 import com.lin0721.linmusic.core.ui.components.DiscoverySectionSkeleton
 import com.lin0721.linmusic.core.ui.components.EmptyState
@@ -48,13 +45,9 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.rememberMelodiaGridColumns
 import org.koin.androidx.compose.koinViewModel
-
-// 精品歌单播放量简易格式化，与 feature/playlist 的同名函数逻辑一致但不跨域引用，保持模块边界干净
-private fun formatPlayCount(count: Long): String = when {
-    count >= 100000000 -> "${(count / 10000000) / 10.0}亿"
-    count >= 10000 -> "${(count / 1000) / 10.0}万"
-    else -> count.toString()
-}
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
 
 private val HEADER_HEIGHT = 220.dp
 private val SIMPLE_HEADER_HEIGHT = 56.dp
@@ -94,7 +87,7 @@ fun PlaylistCategoryScreen(
                 PlaylistCategoryUiState.Empty -> {
                     SimpleHeader(category)
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        EmptyState(icon = Icons.Rounded.LibraryMusic, title = "该分类下暂时没有歌单")
+                        EmptyState(icon = MelodiaIcons.Library, title = S.search.categoryEmptyTitle)
                     }
                 }
                 is PlaylistCategoryUiState.Error -> {
@@ -170,8 +163,8 @@ fun PlaylistCategoryScreen(
                 .background(Color.Black.copy(alpha = 0.3f))
         ) {
             Icon(
-                Icons.AutoMirrored.Rounded.ArrowBack,
-                contentDescription = "返回",
+                MelodiaIcons.ArrowBack,
+                contentDescription = S.common.back,
                 tint = Color.White
             )
         }
@@ -246,7 +239,7 @@ private fun CategoryHeroHeader(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "共 $total 个精品歌单",
+                text = S.search.categoryTotalPlaylists(total),
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 13.sp
             )
@@ -287,13 +280,13 @@ private fun PlaylistCategoryCard(playlist: PlaylistDetail, onClick: () -> Unit) 
             Spacer(Modifier.height(2.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Rounded.PlayArrow,
+                    MelodiaIcons.Play,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(12.dp)
                 )
                 Text(
-                    text = formatPlayCount(playlist.playCount),
+                    text = S.search.formatCompactCount(playlist.playCount),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     maxLines = 1

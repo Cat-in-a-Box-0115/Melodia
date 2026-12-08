@@ -17,8 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -38,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.comment.data.CommentSortType
 import com.lin0721.linmusic.core.comment.domain.CommentComposerState
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.CommentItem
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
@@ -51,6 +50,8 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
 
 // 全屏主评论页：全屏 overlay 覆盖层，展示完整评论流并内嵌底部输入栏
 @Composable
@@ -73,6 +74,7 @@ fun CommentFullScreen(
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
+    val c = S.social.comment
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -80,7 +82,7 @@ fun CommentFullScreen(
             .statusBarsPadding()
     ) {
         val totalCount = commentsState.totalCount ?: (commentsState as? CommentsState.Success)?.total ?: 0
-        val titleText = if (totalCount > 0) "评论 ($totalCount)" else "评论"
+        val titleText = c.commentsTitle(totalCount)
 
         // 顶部导航栏
         Row(
@@ -92,8 +94,8 @@ fun CommentFullScreen(
         ) {
             MelodiaIconButton(onClick = onBack) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "返回",
+                    imageVector = MelodiaIcons.ArrowBack,
+                    contentDescription = S.common.back,
                     tint = MelodiaColors.TextPrimary
                 )
             }
@@ -106,12 +108,14 @@ fun CommentFullScreen(
             Box(modifier = Modifier.size(40.dp))
         }
 
-        // 排序胶囊栏：常驻顶部，不受内容区加载态影响
-        CommentSortTabs(
-            current = commentsState.sortType,
-            onSelect = onSortChange,
-            modifier = Modifier.padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.xs)
-        )
+        // 排序胶囊栏：不支持排序的平台隐藏
+        if ((commentsState as? CommentsState.Success)?.supportsSort != false) {
+            CommentSortTabs(
+                current = commentsState.sortType,
+                onSelect = onSortChange,
+                modifier = Modifier.padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.xs)
+            )
+        }
 
         // 中间内容与列表区
         Box(
@@ -132,7 +136,7 @@ fun CommentFullScreen(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = "加载失败: ${commentsState.message}",
+                            text = c.loadFailedMessage(commentsState.message),
                             color = MelodiaColors.TextSecondary,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
@@ -142,7 +146,7 @@ fun CommentFullScreen(
                             onClick = onRetry,
                             colors = ButtonDefaults.buttonColors(containerColor = MelodiaColors.Accent)
                         ) {
-                            Text("重试", color = MelodiaColors.OnAccent)
+                            Text(S.common.retry, color = MelodiaColors.OnAccent)
                         }
                     }
                 }
@@ -156,7 +160,7 @@ fun CommentFullScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "暂无评论",
+                                text = c.emptyComments,
                                 color = MelodiaColors.TextSecondary,
                                 fontSize = 14.sp
                             )
@@ -186,8 +190,9 @@ fun CommentFullScreen(
                             items(allComments, key = { it.commentId }) { comment ->
                                 CommentRowItem(
                                     comment = comment,
-                                    isLikeClickable = !commentsState.readOnly,
-                                    allowReply = !commentsState.readOnly,
+                                    isLikeClickable = commentsState.canLike,
+                                    allowReply = !commentsState.readOnly && commentsState.canReply,
+                                    supportsFloor = !commentsState.readOnly && commentsState.supportsFloor,
                                     onLikeClick = { onLikeComment(comment) },
                                     onUserClick = onUserClick,
                                     onReplyClick = {
@@ -201,7 +206,7 @@ fun CommentFullScreen(
                                         }
                                     },
                                     onExpandFloorClick = { onExpandFloor(comment) },
-                                    onDeleteClick = if (comment.user.userId == currentUserId) {
+                                    onDeleteClick = if (commentsState.canDelete && currentUserId != null && currentUserId > 0L && comment.user.userId == currentUserId) {
                                         { onDeleteClick(comment) }
                                     } else null
                                 )

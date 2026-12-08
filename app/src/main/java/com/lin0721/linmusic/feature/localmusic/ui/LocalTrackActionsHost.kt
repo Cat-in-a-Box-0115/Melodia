@@ -7,16 +7,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.rounded.PlaylistRemove
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,7 +19,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.LoginBottomSheet
+import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectSheet
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.components.WebViewLoginScreen
@@ -38,6 +34,12 @@ import com.lin0721.linmusic.feature.localmusic.ui.components.rememberLocalCoverU
 import com.lin0721.linmusic.feature.localmusic.ui.playlist.LocalPlaylistPickerSheet
 import com.lin0721.linmusic.feature.playlist.ui.OptionRow
 import com.lin0721.linmusic.feature.playlist.ui.PlaylistSongOptionsSheet
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.PlaylistRemove
+import com.lin0721.linmusic.core.ui.icons.Info
 
 // 同时负责投递 toast，每个本地页挂一个即可
 @Composable
@@ -49,11 +51,14 @@ fun LocalTrackActionsHost(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val userProfile by viewModel.userProfile.collectAsStateWithLifecycle()
     val likedSongIds by viewModel.likedSongIds.collectAsStateWithLifecycle()
+    val likedLocations by viewModel.likedLocations.collectAsStateWithLifecycle()
     val collectState by viewModel.collectState.collectAsStateWithLifecycle()
+    val isLocalMode by viewModel.isLocalMode.collectAsStateWithLifecycle()
     val playlists by viewModel.playlists.collectAsStateWithLifecycle()
     val pickerTracks by viewModel.playlistPickerTracks.collectAsStateWithLifecycle()
     var deleteTarget by remember { mutableStateOf<LocalTrack?>(null) }
     var collectSongId by remember { mutableStateOf<Long?>(null) }
+    var shareTarget by remember { mutableStateOf<com.lin0721.linmusic.core.model.Track?>(null) }
     var showLoginSheet by remember { mutableStateOf(false) }
     var showWebViewLogin by remember { mutableStateOf(false) }
 
@@ -65,6 +70,16 @@ fun LocalTrackActionsHost(
         navigation.onLoginScreenVisibilityChanged(showWebViewLogin)
     }
 
+    shareTarget?.let { target ->
+        com.lin0721.linmusic.feature.player.share.TrackShareCardSheet(
+            track = target,
+            isNetease = target.id > 0L,
+            onDismiss = { shareTarget = null },
+            onNavigateToPrivateChat = navigation.openPrivateChat
+        )
+    }
+
+    val strings = S.localMusic
     val state = uiState as? LocalMusicUiState.Success ?: return
 
     when (val menu = state.menuState) {
@@ -73,39 +88,52 @@ fun LocalTrackActionsHost(
         is LocalMusicMenuState.Matched -> {
             val track = menu.track
             val fullTrack = menu.fullTrack
+            val isMatchedLiked = if (isLocalMode) track.uri.toString() in likedLocations else fullTrack.id in likedSongIds
             PlaylistSongOptionsSheet(
                 track = fullTrack,
-                isLiked = fullTrack.id in likedSongIds,
-                isLoggedIn = userProfile != null,
+                isLiked = isMatchedLiked,
+                isLoggedIn = !isLocalMode && userProfile != null,
+                requireLoginForLike = !isLocalMode,
                 onDismiss = { viewModel.closeTrackMenu() },
                 onAddToPlayNext = { viewModel.addTrackToPlayNext(it) },
-                onToggleLike = { songId, like -> viewModel.toggleLikeSong(songId, like) },
-                onCollectClick = { songId ->
-                    collectSongId = songId
-                    viewModel.prepareCollectDialog(songId)
+                onToggleLike = { songId, like ->
+                    if (isLocalMode) viewModel.toggleLiked(track) else viewModel.toggleLikeSong(songId, like)
                 },
-                onArtistClick = navigation.openOnlineArtist,
-                onAlbumClick = navigation.openOnlineAlbum,
+                onCollectClick = { songId ->
+                    if (isLocalMode) {
+                        viewModel.openPlaylistPicker(listOf(track))
+                    } else {
+                        collectSongId = songId
+                        viewModel.prepareCollectDialog(songId)
+                    }
+                },
+                onArtistClick = { id ->
+                    if (isLocalMode) navigation.openArtist(track.artist) else navigation.openOnlineArtist(id)
+                },
+                onAlbumClick = { id ->
+                    if (!isLocalMode) navigation.openOnlineAlbum(id)
+                },
                 onRequireLogin = { showLoginSheet = true },
+                onShareClick = { shareTarget = it },
                 extraOptions = {
-                    OptionRow(icon = Icons.AutoMirrored.Rounded.PlaylistAdd, text = "加入本地歌单") {
+                    OptionRow(icon = MelodiaIcons.PlaylistAdd, text = strings.optionAddToLocalPlaylist) {
                         viewModel.openPlaylistPicker(listOf(track))
                     }
                     menu.playlistId?.let { playlistId ->
-                        OptionRow(icon = Icons.Rounded.PlaylistRemove, text = "从歌单移除") {
+                        OptionRow(icon = MelodiaIcons.PlaylistRemove, text = strings.optionRemoveFromPlaylist) {
                             viewModel.removeFromPlaylist(playlistId, track)
                         }
                     }
-                    OptionRow(icon = Icons.Rounded.Edit, text = "编辑标签") {
+                    OptionRow(icon = MelodiaIcons.Edit, text = strings.optionEditTags) {
                         viewModel.closeTrackMenu()
                         navigation.openTagEditor(track.uri.toString())
                     }
-                    OptionRow(icon = Icons.Rounded.Info, text = "查看详情") {
+                    OptionRow(icon = MelodiaIcons.Info, text = strings.optionViewDetails) {
                         viewModel.openDetail(track)
                     }
                     OptionRow(
-                        icon = Icons.Rounded.Delete,
-                        text = "删除本地文件",
+                        icon = MelodiaIcons.Delete,
+                        text = strings.optionDeleteLocalFile,
                         iconTint = MaterialTheme.colorScheme.error
                     ) {
                         viewModel.closeTrackMenu()
@@ -132,6 +160,8 @@ fun LocalTrackActionsHost(
                 onDetailClick = { viewModel.openDetail(track) },
                 onDeleteClick = { deleteTarget = track },
                 onAddToPlaylistClick = { viewModel.openPlaylistPicker(listOf(track)) },
+                isLiked = track.uri.toString() in likedLocations,
+                onToggleLikeClick = { viewModel.toggleLiked(track) },
                 onRemoveFromPlaylistClick = menu.playlistId?.let { playlistId -> { viewModel.removeFromPlaylist(playlistId, track) } }
             )
         }
@@ -140,7 +170,7 @@ fun LocalTrackActionsHost(
     pickerTracks?.let { tracks ->
         LocalPlaylistPickerSheet(
             tracks = tracks,
-            playlists = playlists,
+            playlists = playlists.filterNot { it.isSystem },
             onDismiss = { viewModel.closePlaylistPicker() },
             onCreate = { name -> viewModel.createPlaylist(name, tracks) },
             onToggleSingle = { playlist, track -> viewModel.togglePlaylistMembership(playlist, track) },
@@ -157,7 +187,7 @@ fun LocalTrackActionsHost(
             songId = songId,
             collectState = collectState,
             onDismiss = { collectSongId = null },
-            onSaveCollection = { id, items -> viewModel.savePlaylistCollection(id, items) },
+            onSaveCollection = { id, items -> viewModel.savePlaylistCollection(id, items, silent = true) },
             onSaveNewCollection = { name, id -> viewModel.createPlaylistAndAddSong(name, id) }
         )
     }
@@ -166,23 +196,25 @@ fun LocalTrackActionsHost(
         val imported = target.source == LocalTrackSource.IMPORTED
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
-            title = { Text(if (imported) "移除歌曲" else "删除文件", fontWeight = FontWeight.Bold) },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium,
+            title = { Text(if (imported) strings.removeTrackDialogTitle else strings.deleteFileDialogTitle, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    if (imported) "确定要从本地音乐移除「${target.title}」吗？不会删除您的原始音频文件。"
-                    else "确定要删除「${target.title}」吗？本地文件会被永久删除，不可恢复。"
+                    if (imported) strings.removeTrackDialogMessage(target.title)
+                    else strings.deleteFileDialogMessage(target.title)
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                MelodiaTextButton(onClick = {
                     viewModel.deleteTrack(target)
                     deleteTarget = null
                 }) {
-                    Text(if (imported) "移除" else "删除", color = MaterialTheme.colorScheme.error)
+                    Text(if (imported) strings.removeAction else S.common.delete, color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                MelodiaTextButton(onClick = { deleteTarget = null }) { Text(S.common.cancel, color = MaterialTheme.colorScheme.onSurface) }
             }
         )
     }
@@ -222,5 +254,5 @@ private fun shareLocalTrackFile(context: Context, track: LocalTrack) {
         putExtra(Intent.EXTRA_STREAM, track.uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(intent, "分享「${track.title}」"))
+    context.startActivity(Intent.createChooser(intent, AppI18n.current.localMusic.shareTrackChooserTitle(track.title)))
 }

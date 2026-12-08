@@ -7,12 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
-import androidx.compose.material.icons.automirrored.filled.QueueMusic
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material.icons.rounded.AddCircleOutline
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,7 +16,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlayMode
+import com.lin0721.linmusic.core.platform.AlbumId
+import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.share.SongShareLink
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.feature.player.share.CollectionShareRequest
+import com.lin0721.linmusic.feature.player.share.CollectionShareSheet
+import com.lin0721.linmusic.core.ui.back.MelodiaDismissBackHandler
+import com.lin0721.linmusic.core.ui.back.backDismissPreview
+import com.lin0721.linmusic.core.ui.back.rememberBackDismissState
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.LoginBottomSheet
@@ -38,10 +42,13 @@ import com.lin0721.linmusic.core.ui.theme.ScreenSlideDurationMs
 import com.lin0721.linmusic.core.comment.ui.CommentFullScreen
 import com.lin0721.linmusic.core.comment.domain.CommentFloorState
 import com.lin0721.linmusic.core.comment.ui.CommentFloorScreen
+import com.lin0721.linmusic.core.comment.ui.CommentsState
+import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.model.CommentItem
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -66,6 +73,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.zIndex
 import coil3.compose.SubcomposeAsyncImage
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
+import com.lin0721.linmusic.core.ui.components.LikedHeartCoverOverlay
+import com.lin0721.linmusic.core.ui.components.toSizedCoverUrl
 import com.canhub.cropper.CropImageContract
 import com.canhub.cropper.CropImageContractOptions
 import com.canhub.cropper.CropImageOptions
@@ -89,6 +98,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.CheckCircleFilled
+import com.lin0721.linmusic.core.ui.icons.Favorite
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.AddCircle
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Download
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.Share
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,8 +118,14 @@ fun PlaylistScreen(
     onBack: () -> Unit,
     onArtistClick: (Long) -> Unit,
     onAlbumClick: (Long) -> Unit,
-    onNavigateToProfile: (Long) -> Unit = {}
+    onNavigateToProfile: (Long) -> Unit = {},
+    onNavigateToPrivateChat: (Long) -> Unit = {},
+    entityId: String? = null,
+    onArtistEntityClick: ((String) -> Unit)? = null,
+    onAlbumEntityClick: ((String) -> Unit)? = null
 ) {
+    val p = S.playlist
+    val common = S.common
     val motion = LocalUiMotion.current
     val settingsPreferences = koinInject<com.lin0721.linmusic.core.preferences.SettingsPreferences>()
     val showTrackIndex by settingsPreferences.playlistTrackIndexEnabled.collectAsStateWithLifecycle(false)
@@ -112,9 +137,28 @@ fun PlaylistScreen(
     val likedSongIds by viewModel.likedSongIds.collectAsStateWithLifecycle()
     val unplayableIds by viewModel.unplayableIds.collectAsStateWithLifecycle()
     val externalTracks by viewModel.externalTracks.collectAsStateWithLifecycle()
-    val externalPlatforms = remember(externalTracks) { externalTracks.mapValues { it.value.platform } }
+    val unifiedTracks by viewModel.unifiedTracks.collectAsStateWithLifecycle()
+    val externalPlatforms = remember(externalTracks, unifiedTracks, uiState) {
+        val currentPlatform = (uiState as? PlaylistUiState.Success)?.platform ?: com.lin0721.linmusic.core.source.MusicPlatform.NETEASE
+        val map = LinkedHashMap<Long, com.lin0721.linmusic.core.source.MusicPlatform>()
+        unifiedTracks.forEach { (id, u) -> if (u.platform != currentPlatform) map[id] = u.platform }
+        externalTracks.forEach { (id, ext) -> map[id] = ext.platform }
+        map
+    }
     val collectState by viewModel.collectState.collectAsStateWithLifecycle()
     val userProfile  by viewModel.userProfile.collectAsStateWithLifecycle()
+    val kugouAccount by viewModel.kugouAccount.collectAsStateWithLifecycle()
+    val isKugouEnabled by viewModel.isKugouEnabled.collectAsStateWithLifecycle()
+    val activeKugou = kugouAccount?.takeIf { isKugouEnabled }
+    val hasCloudAccount = userProfile != null || activeKugou != null
+    val availableCreatePlatforms = remember(userProfile, activeKugou) {
+        buildList {
+            if (userProfile != null) add(com.lin0721.linmusic.core.source.MusicPlatform.NETEASE)
+            if (activeKugou != null) add(com.lin0721.linmusic.core.source.MusicPlatform.KUGOU)
+        }
+    }
+    val availableAddMusicSources by viewModel.availableAddMusicSources.collectAsStateWithLifecycle()
+    val addMusicSource by viewModel.addMusicSource.collectAsStateWithLifecycle()
     val commentsState by viewModel.commentsState.collectAsStateWithLifecycle()
     val historyRecommendState by viewModel.historyRecommendState.collectAsStateWithLifecycle()
     val importState by viewModel.importState.collectAsStateWithLifecycle()
@@ -125,15 +169,9 @@ fun PlaylistScreen(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    fun sharePlaylistOrAlbum(name: String, id: Long) {
-        val resourceLabel = if (isAlbum) "专辑" else "歌单"
-        val urlPath = if (isAlbum) "album" else "playlist"
-        val shareText = "$name https://music.163.com/$urlPath?id=$id"
-        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(android.content.Intent.EXTRA_TEXT, shareText)
-        }
-        context.startActivity(android.content.Intent.createChooser(intent, "分享$resourceLabel"))
+    var shareRequest by remember { mutableStateOf<CollectionShareRequest?>(null) }
+    fun openShare(state: PlaylistUiState.Success) {
+        shareRequest = CollectionShareRequest.forPlaylistOrAlbum(isAlbum, state.platform, state.shareRawId(isAlbum), state.playlist)
     }
     // 裁剪结果只暂存本地 uri 做预览，等用户点「保存」才读字节上传，
     // 与名称/简介保持同一套提交时机
@@ -199,7 +237,14 @@ fun PlaylistScreen(
     // reorderedTracks 是引用不变的 SnapshotStateList，remember(keys) 感知不到其内容变化，必须用 derivedStateOf 才能正确响应拖拽
     val isOrderChanged by remember {
         derivedStateOf {
-            val current = (uiState as? PlaylistUiState.Success)?.playlist?.tracks.orEmpty().filter { it.id > 0L }
+            val s = uiState as? PlaylistUiState.Success
+            val current = s?.playlist?.tracks.orEmpty().filter { track ->
+                if (s?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU) {
+                    unifiedTracks[track.id]?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+                } else {
+                    track.id > 0L
+                }
+            }
             reorderedTracks.isNotEmpty() && reorderedTracks != current
         }
     }
@@ -217,11 +262,19 @@ fun PlaylistScreen(
         }
     }
 
-    BackHandler(enabled = showCommentsSheet && !isGlobalOverlayOpen) {
+    val commentsDismissState = rememberBackDismissState()
+    MelodiaDismissBackHandler(
+        enabled = showCommentsSheet && !isGlobalOverlayOpen,
+        state = commentsDismissState
+    ) {
         showCommentsSheet = false
     }
 
-    BackHandler(enabled = showCommentFloor && !isGlobalOverlayOpen) {
+    val commentFloorDismissState = rememberBackDismissState()
+    MelodiaDismissBackHandler(
+        enabled = showCommentFloor && !isGlobalOverlayOpen,
+        state = commentFloorDismissState
+    ) {
         showCommentFloor = false
     }
 
@@ -232,10 +285,14 @@ fun PlaylistScreen(
     LaunchedEffect(viewModel) {
         viewModel.toastEvent.collect { com.lin0721.linmusic.core.ui.components.ToastManager.showToast(it) }
     }
-    LaunchedEffect(playlistId, isAlbum) {
-        viewModel.loadPlaylistIfNeeded(playlistId, isAlbum)
-        if (playlistId == -1L) {
-            viewModel.loadHistoryDates()
+    LaunchedEffect(playlistId, isAlbum, entityId) {
+        if (entityId != null) {
+            viewModel.loadEntityIfNeeded(entityId, isAlbum)
+        } else {
+            viewModel.loadPlaylistIfNeeded(playlistId, isAlbum)
+            if (playlistId == -1L) {
+                viewModel.loadHistoryDates()
+            }
         }
     }
 
@@ -248,25 +305,50 @@ fun PlaylistScreen(
             is PlaylistUiState.Error ->
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("加载失败", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
+                        Text(p.loadFailed, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(MelodiaSpacing.sm))
                         Text(state.message, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
                         Spacer(Modifier.height(MelodiaSpacing.md))
-                        MelodiaButton(onClick = { viewModel.loadPlaylist(playlistId, isAlbum) },
+                        MelodiaButton(onClick = {
+                            if (entityId != null) viewModel.loadEntity(entityId, isAlbum)
+                            else viewModel.loadPlaylist(playlistId, isAlbum)
+                        },
                             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)) {
-                            Text("重试", color = MaterialTheme.colorScheme.onPrimary)
+                            Text(common.retry, color = MaterialTheme.colorScheme.onPrimary)
                         }
-                        MelodiaTextButton(onClick = onBack) { Text("返回", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                        MelodiaTextButton(onClick = onBack) { Text(common.back, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             is PlaylistUiState.Success -> {
+                val isStale = if (entityId != null) {
+                    state.entityId != entityId
+                } else {
+                    state.playlist.id != playlistId && !isAlbum
+                }
+                if (isStale) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                    }
+                } else {
+                val isKugou = state.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
                 val profile = userProfile
-                val isLikedSongsPlaylistView = profile != null &&
+                val isLikedSongsPlaylistView = !isKugou && profile != null &&
                     isLikedSongsPlaylist(state.playlist.name, state.playlist.id, profile.uid)
-                val isOwnedPlaylist = profile != null &&
-                    state.playlist.id > 0L &&
-                    state.playlist.creator?.userId == profile.uid &&
-                    !isLikedSongsPlaylistView
+                val isOwnedPlaylist = if (isKugou) {
+                    !state.isReadOnlyKugou && !isAlbum && activeKugou != null &&
+                        (state.creatorEntityId == activeKugou.accountId.canonical || state.playlist.creator?.userId == activeKugou.uid)
+                } else {
+                    profile != null &&
+                        !isAlbum &&
+                        state.playlist.id > 0L &&
+                        state.playlist.creator?.userId == profile.uid &&
+                        !isLikedSongsPlaylistView
+                }
+                val canSubscribe = !state.isReadOnlyKugou && !isOwnedPlaylist && !isLikedSongsPlaylistView && (
+                    if (isKugou) !isAlbum else state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)
+                )
+                val canComment = !state.isReadOnlyKugou && (isKugou || (state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)))
+                val canShare = state.shareRawId(isAlbum) != null
                 val isShuffleActive = playMode == PlayMode.SHUFFLE
                 // 当前播放队列的来源是否就是这个歌单（playContext 存的是歌单名）
                 val isThisPlaylistContext = playContext == state.playlist.name
@@ -458,7 +540,7 @@ fun PlaylistScreen(
                                     draggedIndex = -1
                                     dragOffset = 0f
                                     settlingIndex = -1
-                                    viewModel.updateTrackOrder(state.playlist.id, reorderedTracks.toList()) { success ->
+                                    viewModel.updateTrackOrderByEntity(state.entityId, reorderedTracks.toList()) { success ->
                                         isSavingOrder = false
                                         if (success) {
                                             isReorderMode = false
@@ -492,7 +574,9 @@ fun PlaylistScreen(
                                             id = item.id,
                                             title = item.name,
                                             artist = item.ar.joinToString("/") { it.name },
-                                            coverUrl = item.al.picUrl
+                                            coverUrl = item.al.picUrl,
+                                            qualitySongId = item.id.takeIf { it > 0L },
+                                            maxBrLevel = item.privilege?.maxBrLevel
                                         ),
                                         isCurrent = currentTrack?.mediaId == item.id.toString(),
                                         isPlaying = isPlaying,
@@ -559,8 +643,17 @@ fun PlaylistScreen(
                             // 排序保存是全量覆盖，必须先补全未加载的曲目，否则会把服务端剩余部分删掉
                             viewModel.ensureAllTracksLoaded { allTracks ->
                                 reorderedTracks.clear()
-                                // 外部歌曲的位置跟随加入时间，不参与手动排序
-                                reorderedTracks.addAll(allTracks.filter { it.id > 0L })
+                                val currentUnified = viewModel.unifiedTracks.value
+                                // 外部混排歌曲的位置跟随加入时间，不参与手动排序
+                                reorderedTracks.addAll(
+                                    allTracks.filter { track ->
+                                        if (isKugou) {
+                                            currentUnified[track.id]?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+                                        } else {
+                                            track.id > 0L
+                                        }
+                                    }
+                                )
                                 isReorderMode = true
                             }
                         },
@@ -570,120 +663,140 @@ fun PlaylistScreen(
                         onLoadMoreTracks = { viewModel.loadMoreTracks() },
                         onLocateTrack = { trackId -> viewModel.ensureTrackLoaded(trackId) },
                         currentTrackId = currentTrack?.mediaId,
-                    isPlaying      = isPlaying,
-                    likedSongIds   = likedSongIds,
-                    unplayableIds  = unplayableIds,
-                    externalPlatforms = externalPlatforms,
-                    showTrackIndex = showTrackIndex,
-                    collectState   = collectState,
-                    isLoggedIn     = userProfile != null,
-                    recommendedSongs = state.recommendedSongs,
-                    onBack         = onBack,
-                    onArtistClick  = onArtistClick,
-                    onAlbumClick   = onAlbumClick,
-                    onToggleLike   = viewModel::toggleLikeSong,
-                    onPlaySong     = { track ->
-                        // 队列需包含歌单全部曲目，超过1000首时会先补全未加载的部分
-                        viewModel.playTrackInPlaylist(track)
-                    },
-                    onPlayRecommendedSong = viewModel::playRecommendedTrack,
-                    onAddToPlayNext = { track ->
-                        viewModel.addTrackToPlayNext(track)
-                    },
-                    onPlayAll = {
-                        if (isThisPlaylistContext) {
-                            // 已经是当前播放队列，播放键只做暂停/继续切换
-                            viewModel.playerManager.togglePlayPause()
-                        } else {
-                            // 随机开关是全局播放模式，起播时按当前开关状态决定顺序播放还是打乱播放；
-                            // 超过1000首的歌单会先补全未加载的曲目再起播
-                            viewModel.playAll(shuffle = isShuffleActive)
-                        }
-                    },
-                    isShuffleActive = isShuffleActive,
-                    isCurrentlyPlayingThis = isCurrentlyPlayingThis,
-                    onShuffleToggle = {
-                        // 纯开关，不直接触发播放；复用全局播放模式，跟全屏播放器的随机按钮保持一致
-                        viewModel.playerManager.toggleShuffle()
-                    },
-                    onLikeClick = { songId ->
-                        viewModel.prepareCollectDialog(songId)
-                    },
-                    onSaveCollection = { songId, items ->
-                        viewModel.savePlaylistCollection(songId, items)
-                    },
-                    onSaveNewCollection = { name, songId ->
-                        viewModel.createPlaylistAndAddSong(name, songId)
-                    },
-                    onRequireLogin = {
-                        showLoginSheet = true
-                    },
-                    onRefreshRecommendations = {
-                        viewModel.refreshRecommendations()
-                    },
-                    onAddRecommendSong = { track ->
-                        viewModel.addRecommendSongToPlaylist(state.playlist.id, track)
-                    },
-                    isSubscribed = state.isSubscribed,
-                    onSubscribeClick = {
-                        if (userProfile == null) {
+                        isPlaying      = isPlaying,
+                        likedSongIds   = likedSongIds,
+                        unplayableIds  = unplayableIds,
+                        externalPlatforms = externalPlatforms,
+                        showTrackIndex = showTrackIndex,
+                        collectState   = collectState,
+                        isLoggedIn     = hasCloudAccount,
+                        recommendedSongs = state.recommendedSongs,
+                        onBack         = onBack,
+                        onArtistClick  = onArtistClick,
+                        onAlbumClick   = onAlbumClick,
+                        onToggleLike   = viewModel::toggleLikeSong,
+                        onPlaySong     = { track ->
+                            // 队列需包含歌单全部曲目，超过1000首时会先补全未加载的部分
+                            viewModel.playTrackInPlaylist(track)
+                        },
+                        onPlayRecommendedSong = viewModel::playRecommendedTrack,
+                        onAddToPlayNext = { track ->
+                            viewModel.addTrackToPlayNext(track)
+                        },
+                        onPlayAll = {
+                            if (isThisPlaylistContext) {
+                                // 已经是当前播放队列，播放键只做暂停/继续切换
+                                viewModel.playerManager.togglePlayPause()
+                            } else {
+                                // 随机开关是全局播放模式，起播时按当前开关状态决定顺序播放还是打乱播放；
+                                // 超过1000首的歌单会先补全未加载的曲目再起播
+                                viewModel.playAll(shuffle = isShuffleActive)
+                            }
+                        },
+                        isShuffleActive = isShuffleActive,
+                        isCurrentlyPlayingThis = isCurrentlyPlayingThis,
+                        onShuffleToggle = {
+                            // 纯开关，不直接触发播放；复用全局播放模式，跟全屏播放器的随机按钮保持一致
+                            viewModel.playerManager.toggleShuffle()
+                        },
+                        onLikeClick = { songId ->
+                            viewModel.prepareCollectDialog(songId)
+                        },
+                        onQuickLike = viewModel::quickLike,
+                        collectPromptEvents = viewModel.collectPromptEvent,
+                        onSaveCollection = { songId, items ->
+                            viewModel.savePlaylistCollection(songId, items, silent = true)
+                        },
+                        onSaveNewCollection = { name, songId ->
+                            viewModel.createPlaylistAndAddSong(name, songId)
+                        },
+                        onRequireLogin = {
                             showLoginSheet = true
-                        } else {
-                            viewModel.toggleSubscribePlaylist()
-                        }
-                    },
-                    onCommentsClick = {
-                        showCommentsSheet = true
-                        viewModel.loadPlaylistComments(playlistId)
-                    },
-                    onMoreClick = {
-                        showMoreMenuSheet = true
-                    },
-                    isLikedSongsPlaylistView = isLikedSongsPlaylistView,
-                    onShareClick = { sharePlaylistOrAlbum(state.playlist.name, state.playlist.id) },
-                    onDownloadClick = { showDownloadQualitySheet = true },
-                    onDownloadSongClick = { pendingDownloadTrack = it },
-                    onHistoryClick = {},
-                    historyDates = historyRecommendState.dates,
-                    historySongsLoading = historyRecommendState.songsLoading,
-                    showHistoryDatePicker = true,
-                    selectedHistoryDate = selectedHistoryDate,
-                    onSelectedHistoryDateChange = { selectedHistoryDate = it },
-                    onLoadHistoryDetail = { viewModel.loadHistoryDetail(it) },
-                    onLoadDailyRecommend = { viewModel.loadPlaylist(-1L) },
-                    onReduceRecommend = viewModel::reduceDailyRecommend,
-                    onCreatorClick = onNavigateToProfile,
-                    selectionUi = TrackSelectionUi(
-                        active = selection.active,
-                        selectedIds = selection.selectedIds,
-                        onEnter = viewModel::enterSelection,
-                        onToggle = viewModel::toggleSelected
-                    ),
-                    selectionActions = buildList {
-                        add(SelectionAction("下一首播放", Icons.AutoMirrored.Filled.QueueMusic) { viewModel.batchPlayNext() })
-                        add(SelectionAction("添加到歌单", Icons.AutoMirrored.Filled.PlaylistAdd) {
-                            if (userProfile == null) {
+                        },
+                        onRefreshRecommendations = {
+                            viewModel.refreshRecommendations()
+                        },
+                        onAddRecommendSong = { track ->
+                            viewModel.addRecommendSongToPlaylist(state.playlist.id, track)
+                        },
+                        isSubscribed = state.isSubscribed,
+                        onSubscribeClick = {
+                            if (!hasCloudAccount) {
                                 showLoginSheet = true
                             } else {
-                                viewModel.prepareImportTargets(state.playlist.id)
-                                showBatchTargetSheet = true
+                                viewModel.toggleSubscribePlaylist()
                             }
-                        })
-                        add(SelectionAction("喜欢", Icons.Default.FavoriteBorder) {
-                            if (userProfile == null) showLoginSheet = true else viewModel.batchLike()
-                        })
-                        add(SelectionAction("下载", Icons.Default.Download) { showBatchDownloadSheet = true })
-                        if (isOwnedPlaylist) {
-                            add(SelectionAction("删除", Icons.Default.Delete) { showBatchRemoveConfirm = true })
+                        },
+                        onCommentsClick = {
+                            showCommentsSheet = true
+                            if (isKugou) viewModel.loadEntityComments() else viewModel.loadPlaylistComments(playlistId)
+                        },
+                        onMoreClick = {
+                            showMoreMenuSheet = true
+                        },
+                        isLikedSongsPlaylistView = isLikedSongsPlaylistView,
+                        onShareClick = { openShare(state) },
+                        onDownloadClick = { showDownloadQualitySheet = true },
+                        onDownloadSongClick = { pendingDownloadTrack = it },
+                        onHistoryClick = {},
+                        historyDates = historyRecommendState.dates,
+                        historySongsLoading = historyRecommendState.songsLoading,
+                        showHistoryDatePicker = true,
+                        selectedHistoryDate = selectedHistoryDate,
+                        onSelectedHistoryDateChange = { selectedHistoryDate = it },
+                        onLoadHistoryDetail = { viewModel.loadHistoryDetail(it) },
+                        onLoadDailyRecommend = { viewModel.loadPlaylist(-1L) },
+                        onReduceRecommend = viewModel::reduceDailyRecommend,
+                        onCreatorClick = onNavigateToProfile,
+                        selectionUi = TrackSelectionUi(
+                            active = selection.active,
+                            selectedIds = selection.selectedIds,
+                            onEnter = viewModel::enterSelection,
+                            onToggle = viewModel::toggleSelected
+                        ),
+                        selectionActions = buildList {
+                            add(SelectionAction(p.playNext, MelodiaIcons.Queue) { viewModel.batchPlayNext() })
+                            add(SelectionAction(p.addToPlaylistTitle, MelodiaIcons.PlaylistAdd) {
+                                if (!hasCloudAccount) {
+                                    showLoginSheet = true
+                                } else {
+                                    viewModel.prepareImportTargets(state.playlist.id, state.entityId)
+                                    showBatchTargetSheet = true
+                                }
+                            })
+                            add(SelectionAction(p.likeAction, MelodiaIcons.Favorite) {
+                                if (!hasCloudAccount) showLoginSheet = true else viewModel.batchLike()
+                            })
+                            if (!isKugou) {
+                                add(SelectionAction(common.download, MelodiaIcons.Download) { showBatchDownloadSheet = true })
+                            }
+                            if (isOwnedPlaylist) {
+                                add(SelectionAction(common.delete, MelodiaIcons.Delete) { showBatchRemoveConfirm = true })
+                            }
+                        },
+                        onToggleSelectAll = viewModel::toggleSelectAll,
+                        onExitSelection = viewModel::exitSelection,
+                        onNavigateToPrivateChat = onNavigateToPrivateChat,
+                        artistEntityIds = state.artistEntityIds,
+                        albumEntityIds = state.albumEntityIds,
+                        onArtistEntityClick = onArtistEntityClick,
+                        onAlbumEntityClick = onAlbumEntityClick,
+                        canSubscribe = canSubscribe,
+                        canComment = canComment,
+                        canShare = canShare,
+                        isKugou = isKugou,
+                        overlayLikedHeart = state.overlayLikedHeart,
+                        resolveSongLink = { track ->
+                            unifiedTracks[track.id]?.let(SongShareLink::from)
+                                ?: externalTracks[track.id]?.let(SongShareLink::from)
+                                ?: track.id.takeIf { it > 0L && !isKugou && it !in externalPlatforms }?.let(SongShareLink::netease)
                         }
-                    },
-                    onToggleSelectAll = viewModel::toggleSelectAll,
-                    onExitSelection = viewModel::exitSelection
-                )
-            }
+                    )
+                }
+                }
+                }
             }
         }
-    }
 
     if (showLoginSheet) {
             LoginBottomSheet(
@@ -713,36 +826,63 @@ fun PlaylistScreen(
             )
         }
 
+        val commentSuccess = commentsState as? CommentsState.Success
+        val isKugouComment = (uiState as? PlaylistUiState.Success)?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+        val currentCommentUserId = if (isKugouComment) {
+            activeKugou?.uid
+        } else {
+            userProfile?.uid
+        }
+        val requireCommentLogin: () -> Unit = {
+            if (isKugouComment) {
+                ToastManager.showToast(p.toastLoginKugouFirst)
+            } else {
+                showLoginSheet = true
+            }
+        }
+
         AnimatedVisibility(
             visible = showCommentsSheet,
             enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
             exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
         ) {
-            CommentFullScreen(
-                commentsState = commentsState,
-                currentUserId = userProfile?.uid,
-                composerState = composerState,
-                onBack = { showCommentsSheet = false },
-                onSortChange = viewModel::changeCommentSort,
-                onLikeComment = viewModel::likeComment,
-                onUserClick = onNavigateToProfile,
-                onExpandFloor = { comment ->
-                    showCommentFloor = true
-                    viewModel.openCommentFloor(comment)
-                },
-                onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
-                onSubmitComment = { content, target ->
-                    if (target != null) {
-                        viewModel.submitCommentReply(target.commentId, content)
-                    } else {
-                        viewModel.submitComment(content)
-                    }
-                },
-                onRequireLogin = { showLoginSheet = true },
-                onLoadMore = viewModel::loadMoreComments,
-                onRetry = { viewModel.loadPlaylistComments(playlistId) },
-                bottomOverlayInset = LocalBottomOverlayInset.current
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .backDismissPreview(commentsDismissState, TransformOrigin(0.5f, 1f))
+            ) {
+                CommentFullScreen(
+                    commentsState = commentsState,
+                    currentUserId = currentCommentUserId,
+                    composerState = composerState,
+                    onBack = { showCommentsSheet = false },
+                    onSortChange = viewModel::changeCommentSort,
+                    onLikeComment = viewModel::likeComment,
+                    onUserClick = onNavigateToProfile,
+                    onExpandFloor = { comment ->
+                        showCommentFloor = true
+                        viewModel.openCommentFloor(comment)
+                    },
+                    onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
+                    onSubmitComment = { content, target ->
+                        if (target != null) {
+                            viewModel.submitCommentReply(target.commentId, content)
+                        } else {
+                            viewModel.submitComment(content)
+                        }
+                    },
+                    onRequireLogin = requireCommentLogin,
+                    onLoadMore = viewModel::loadMoreComments,
+                    onRetry = {
+                        if (isKugouComment) {
+                            viewModel.loadEntityComments()
+                        } else {
+                            viewModel.loadPlaylistComments(playlistId)
+                        }
+                    },
+                    bottomOverlayInset = LocalBottomOverlayInset.current
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -750,21 +890,28 @@ fun PlaylistScreen(
             enter = slideInVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeIn(uiTween(ScreenSlideDurationMs)),
             exit = slideOutVertically(uiTween(ScreenSlideDurationMs)) { it } + fadeOut(uiTween(ScreenSlideDurationMs))
         ) {
-            CommentFloorScreen(
-                floorState = floorState,
-                currentUserId = userProfile?.uid,
-                composerState = composerState,
-                onBack = { showCommentFloor = false },
-                onLoadMore = viewModel::loadMoreCommentFloor,
-                onSubmitReply = { parentCommentId, content ->
-                    viewModel.submitCommentReply(parentCommentId, content)
-                },
-                onRequireLogin = { showLoginSheet = true },
-                onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
-                onLikeClick = { comment -> viewModel.likeComment(comment) },
-                onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
-                onUserClick = onNavigateToProfile
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .backDismissPreview(commentFloorDismissState, TransformOrigin(0.5f, 1f))
+            ) {
+                CommentFloorScreen(
+                    floorState = floorState,
+                    currentUserId = currentCommentUserId,
+                    composerState = composerState,
+                    onBack = { showCommentFloor = false },
+                    onLoadMore = viewModel::loadMoreCommentFloor,
+                    onSubmitReply = { parentCommentId, content ->
+                        viewModel.submitCommentReply(parentCommentId, content)
+                    },
+                    onRequireLogin = requireCommentLogin,
+                    onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
+                    onLikeClick = { comment -> viewModel.likeComment(comment) },
+                    onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                    onUserClick = onNavigateToProfile,
+                    isLikeClickable = commentSuccess?.canLike ?: true
+                )
+            }
         }
 
 
@@ -783,7 +930,7 @@ fun PlaylistScreen(
                 },
                 onDismiss = { showDownloadQualitySheet = false },
                 headline = playlist.name,
-                supportingText = "共 ${batchSongIds.size} 首",
+                supportingText = p.batchCountSupporting(batchSongIds.size),
                 batchSongIds = batchSongIds
             )
         }
@@ -799,6 +946,15 @@ fun PlaylistScreen(
                 onCreateAndImport = { name ->
                     viewModel.batchCreatePlaylistAndAdd(name)
                     showBatchTargetSheet = false
+                },
+                onSelectUnifiedTarget = { targetPid ->
+                    viewModel.batchAddToUnifiedPlaylist(targetPid)
+                    showBatchTargetSheet = false
+                },
+                availablePlatforms = availableCreatePlatforms,
+                onCreateForPlatformAndImport = { name, platform ->
+                    viewModel.batchCreatePlaylistAndAdd(name, targetPlatform = platform)
+                    showBatchTargetSheet = false
                 }
             )
         }
@@ -810,8 +966,8 @@ fun PlaylistScreen(
                     showBatchDownloadSheet = false
                 },
                 onDismiss = { showBatchDownloadSheet = false },
-                headline = "批量下载",
-                supportingText = "共 ${selection.count} 首",
+                headline = p.batchDownloadHeadline,
+                supportingText = p.batchCountSupporting(selection.count),
                 batchSongIds = selection.selectedIds.toList()
             )
         }
@@ -821,14 +977,14 @@ fun PlaylistScreen(
                 onDismissRequest = { showBatchRemoveConfirm = false },
                 title = {
                     Text(
-                        text = "从歌单中删除",
+                        text = p.batchRemoveTitle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 text = {
                     Text(
-                        text = "确定要从歌单中删除选中的 ${selection.count} 首歌曲吗？",
+                        text = p.batchRemoveConfirmMessage(selection.count),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -838,15 +994,17 @@ fun PlaylistScreen(
                         onClick = {
                             showBatchRemoveConfirm = false
                             viewModel.batchRemove()
-                        }
-                    ) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                        },
+                        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) { Text(common.delete, fontWeight = FontWeight.Bold) }
                 },
                 dismissButton = {
                     MelodiaTextButton(onClick = { showBatchRemoveConfirm = false }) {
-                        Text("取消", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(common.cancel, color = MaterialTheme.colorScheme.onSurface)
                     }
                 },
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                containerColor = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium
             )
         }
 
@@ -869,12 +1027,18 @@ fun PlaylistScreen(
             ArtistPickerSheet(
                 artists = artistPickerEntries,
                 onArtistClick = onArtistClick,
-                onDismiss = { artistPickerEntries = emptyList() }
+                onDismiss = { artistPickerEntries = emptyList() },
+                onArtistEntityClick = onArtistEntityClick
             )
+        }
+
+        shareRequest?.let { request ->
+            CollectionShareSheet(request = request, onDismiss = { shareRequest = null })
         }
 
         if (showMoreMenuSheet && successState != null) {
             val playlist = successState.playlist
+            val isKugou = successState.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
             val moreMenuSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showMoreMenuSheet = false },
@@ -892,10 +1056,10 @@ fun PlaylistScreen(
                     // 优先用专辑署名歌手，旧数据/歌单退回首曲歌手；多位时全部保留供选择
                     val linkedArtists = playlist.artists
                         .ifEmpty { playlist.tracks.firstOrNull()?.ar.orEmpty() }
-                        .filter { it.id > 0L }
+                        .filter { it.id > 0L || it.id in successState.artistEntityIds }
                         .distinctBy { it.id }
-                    val artistName = linkedArtists.joinToString(" / ") { it.name }.ifBlank { "未知歌手" }
-                    val resourceLabel = if (isAlbum) "专辑" else "歌单"
+                    val artistName = linkedArtists.joinToString(" / ") { it.name }.ifBlank { common.unknownArtist }
+                    val resourceLabel = if (isAlbum) p.typeAlbum else p.typePlaylist
 
                     val subtitleText = buildString {
                         val author = if (isAlbum) artistName else playlist.creator?.nickname
@@ -905,7 +1069,7 @@ fun PlaylistScreen(
                         val totalTrackCount = if (playlist.trackIds.isNotEmpty()) playlist.trackIds.size else playlist.tracks.size
                         if (totalTrackCount > 0) {
                             if (isNotEmpty()) append(" · ")
-                            append("${totalTrackCount}首")
+                            append(p.songCountShort(totalTrackCount))
                         }
                     }
 
@@ -915,16 +1079,23 @@ fun PlaylistScreen(
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SubcomposeAsyncImage(
-                            model = if (playlist.coverImgUrl.isNotEmpty()) "${playlist.coverImgUrl}?param=150y150" else null,
-                            contentDescription = playlist.name,
-                            contentScale = ContentScale.Crop,
-                            loading = { CoverPlaceholder() },
-                            error = { CoverPlaceholder() },
+                        Box(
                             modifier = Modifier
                                 .size(54.dp)
                                 .clip(MaterialTheme.shapes.small)
-                        )
+                        ) {
+                            SubcomposeAsyncImage(
+                                model = playlist.coverImgUrl.toSizedCoverUrl("150y150"),
+                                contentDescription = playlist.name,
+                                contentScale = ContentScale.Crop,
+                                loading = { CoverPlaceholder() },
+                                error = { CoverPlaceholder() },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            if (successState.overlayLikedHeart && playlist.coverImgUrl.isNotBlank()) {
+                                LikedHeartCoverOverlay(54.dp)
+                            }
+                        }
                         Spacer(modifier = Modifier.width(MelodiaSpacing.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -953,39 +1124,58 @@ fun PlaylistScreen(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = MelodiaSpacing.sm)
                     )
 
-                    val isManageable = !isAlbum && userProfile != null &&
-                        playlist.creator?.userId == userProfile?.uid &&
-                        playlist.id > 0L &&
-                        playlist.id != userProfile?.uid
+                    val isManageable = if (isKugou) {
+                        !successState.isReadOnlyKugou && !isAlbum && activeKugou != null &&
+                            (successState.creatorEntityId == activeKugou.accountId.canonical || playlist.creator?.userId == activeKugou.uid)
+                    } else {
+                        !isAlbum && userProfile != null &&
+                            playlist.creator?.userId == userProfile?.uid &&
+                            playlist.id > 0L &&
+                            playlist.id != userProfile?.uid
+                    }
+                    val canSubscribeMore = !successState.isReadOnlyKugou && !isManageable && (
+                        if (isKugou) !isAlbum else playlist.id > 0L && !isPluginCollectionId(playlist.id)
+                    )
 
                     val menuItems = buildList {
-                        add(
-                            PlaylistMenuItem(
-                                icon = if (successState.isSubscribed) Icons.Rounded.CheckCircle else Icons.Rounded.AddCircleOutline,
-                                title = if (successState.isSubscribed) "取消收藏$resourceLabel" else "收藏$resourceLabel"
-                            ) {
-                                showMoreMenuSheet = false
-                                if (userProfile == null) {
-                                    showLoginSheet = true
-                                } else {
-                                    viewModel.toggleSubscribePlaylist()
+                        if (canSubscribeMore) {
+                            add(
+                                PlaylistMenuItem(
+                                    icon = if (successState.isSubscribed) MelodiaIcons.CheckCircleFilled else MelodiaIcons.AddCircle,
+                                    title = p.toggleSubscribeTitle(successState.isSubscribed, resourceLabel)
+                                ) {
+                                    showMoreMenuSheet = false
+                                    if (!hasCloudAccount) {
+                                        showLoginSheet = true
+                                    } else {
+                                        viewModel.toggleSubscribePlaylist()
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                         add(
                             PlaylistMenuItem(
-                                icon = Icons.Default.Person,
-                                title = "跳转至艺人"
+                                icon = MelodiaIcons.Person,
+                                title = p.goToArtist
                             ) {
                                 showMoreMenuSheet = false
                                 when (linkedArtists.size) {
-                                    0 -> com.lin0721.linmusic.core.ui.components.ToastManager.showToast("未找到关联艺人信息")
-                                    1 -> onArtistClick(linkedArtists.first().id)
+                                    0 -> com.lin0721.linmusic.core.ui.components.ToastManager.showToast(p.noLinkedArtistToast)
+                                    1 -> {
+                                        val first = linkedArtists.first()
+                                        val eid = successState.artistEntityIds[first.id]
+                                        if (eid != null && onArtistEntityClick != null) {
+                                            onArtistEntityClick(eid)
+                                        } else {
+                                            onArtistClick(first.id)
+                                        }
+                                    }
                                     else -> artistPickerEntries = linkedArtists.map { artist ->
                                         ArtistPickerEntry(
                                             id = artist.id,
                                             name = artist.name,
-                                            avatarUrl = artist.picUrl.ifBlank { artist.img1v1Url }.takeIf { it.isNotBlank() }
+                                            avatarUrl = artist.picUrl.ifBlank { artist.img1v1Url }.takeIf { it.isNotBlank() },
+                                            entityId = successState.artistEntityIds[artist.id]
                                         )
                                     }
                                 }
@@ -993,8 +1183,8 @@ fun PlaylistScreen(
                         )
                         add(
                             PlaylistMenuItem(
-                                icon = Icons.AutoMirrored.Filled.QueueMusic,
-                                title = "加入播放队列"
+                                icon = MelodiaIcons.Queue,
+                                title = p.addToQueue
                             ) {
                                 showMoreMenuSheet = false
                                 viewModel.addAllTracksToPlayNext()
@@ -1002,32 +1192,34 @@ fun PlaylistScreen(
                         )
                         add(
                             PlaylistMenuItem(
-                                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                                title = "添加到歌单"
+                                icon = MelodiaIcons.PlaylistAdd,
+                                title = p.addToPlaylistTitle
                             ) {
                                 showMoreMenuSheet = false
-                                if (userProfile == null) {
+                                if (!hasCloudAccount) {
                                     showLoginSheet = true
                                 } else {
-                                    viewModel.prepareImportTargets(playlist.id)
+                                    viewModel.prepareImportTargets(playlist.id, successState.entityId)
                                     showImportTargetSheet = true
                                 }
                             }
                         )
-                        if (!isPluginCollectionId(playlist.id)) {
+                        if (successState.shareRawId(isAlbum) != null) {
                             add(
                                 PlaylistMenuItem(
-                                    icon = Icons.Default.Share,
-                                    title = "分享$resourceLabel"
+                                    icon = MelodiaIcons.Share,
+                                    title = p.shareTitle(resourceLabel)
                                 ) {
                                     showMoreMenuSheet = false
-                                    sharePlaylistOrAlbum(playlist.name, playlist.id)
+                                    openShare(successState)
                                 }
                             )
+                        }
+                        if (!isKugou && !successState.isReadOnlyKugou && !isPluginCollectionId(playlist.id)) {
                             add(
                                 PlaylistMenuItem(
-                                    icon = Icons.Default.Download,
-                                    title = "下载$resourceLabel"
+                                    icon = MelodiaIcons.Download,
+                                    title = p.downloadResourceTitle(resourceLabel)
                                 ) {
                                     showMoreMenuSheet = false
                                     showDownloadQualitySheet = true
@@ -1037,8 +1229,8 @@ fun PlaylistScreen(
                         if (isManageable) {
                             add(
                                 PlaylistMenuItem(
-                                    icon = Icons.Default.Edit,
-                                    title = "编辑歌单信息"
+                                    icon = MelodiaIcons.Edit,
+                                    title = p.editPlaylistInfoTitle
                                 ) {
                                     showMoreMenuSheet = false
                                     showEditInfoDialog = true
@@ -1046,8 +1238,8 @@ fun PlaylistScreen(
                             )
                             add(
                                 PlaylistMenuItem(
-                                    icon = Icons.Default.Delete,
-                                    title = "删除歌单",
+                                    icon = MelodiaIcons.Delete,
+                                    title = p.deletePlaylistTitle,
                                     isDestructive = true
                                 ) {
                                     showMoreMenuSheet = false
@@ -1110,6 +1302,15 @@ fun PlaylistScreen(
                 onCreateAndImport = { name ->
                     viewModel.createPlaylistAndImportAll(name)
                     showImportTargetSheet = false
+                },
+                onSelectUnifiedTarget = { targetPid ->
+                    viewModel.importAllTracksToUnified(targetPid)
+                    showImportTargetSheet = false
+                },
+                availablePlatforms = availableCreatePlatforms,
+                onCreateForPlatformAndImport = { name, platform ->
+                    viewModel.createPlaylistAndImportAll(name, targetPlatform = platform)
+                    showImportTargetSheet = false
                 }
             )
         }
@@ -1126,12 +1327,15 @@ fun PlaylistScreen(
                 onQueryChange = viewModel::updateAddMusicSearchQuery,
                 onClearQuery = viewModel::clearAddMusicSearch,
                 onAddTrack = { track, onComplete ->
-                    viewModel.addTrackToPlaylist(playlist.id, track) { onComplete() }
+                    viewModel.addTrackToEntityPlaylist(successState.entityId, track) { onComplete() }
                 },
                 onDismiss = {
                     showAddMusicSheet = false
                     viewModel.clearAddMusicSearch()
-                }
+                },
+                availableSources = availableAddMusicSources,
+                selectedSource = addMusicSource,
+                onSourceChange = viewModel::setAddMusicSource
             )
         }
 
@@ -1157,11 +1361,11 @@ fun PlaylistScreen(
                             }
                         }
                         if (stagedUri != null && coverBytes == null) {
-                            com.lin0721.linmusic.core.ui.components.ToastManager.showToast("读取裁剪后的图片失败")
+                            com.lin0721.linmusic.core.ui.components.ToastManager.showToast(p.readCroppedCoverFailedToast)
                             return@launch
                         }
-                        viewModel.updatePlaylistInfo(
-                            id = playlist.id,
+                        viewModel.updatePlaylistInfoByEntity(
+                            entityId = successState.entityId,
                             originalName = playlist.name,
                             newName = newName,
                             originalDesc = playlist.description,
@@ -1184,14 +1388,14 @@ fun PlaylistScreen(
                 onDismissRequest = { showDeleteConfirmDialog = false },
                 title = {
                     Text(
-                        text = "删除歌单",
+                        text = p.deletePlaylistTitle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 text = {
                     Text(
-                        text = "确定要删除歌单「${playlist.name}」吗？删除后将无法恢复。",
+                        text = p.deletePlaylistConfirmMessage(playlist.name),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -1200,18 +1404,18 @@ fun PlaylistScreen(
                     MelodiaTextButton(
                         onClick = {
                             showDeleteConfirmDialog = false
-                            viewModel.deletePlaylist(playlist.id) {
+                            viewModel.deletePlaylistByEntity(successState.entityId) {
                                 onBack()
                             }
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
-                        Text("删除", fontWeight = FontWeight.Bold)
+                        Text(common.delete, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
                     MelodiaTextButton(onClick = { showDeleteConfirmDialog = false }) {
-                        Text("取消", color = MaterialTheme.colorScheme.onSurface)
+                        Text(common.cancel, color = MaterialTheme.colorScheme.onSurface)
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -1224,14 +1428,14 @@ fun PlaylistScreen(
                 onDismissRequest = { showDiscardConfirmDialog = false },
                 title = {
                     Text(
-                        text = "放弃修改？",
+                        text = p.discardReorderTitle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold
                     )
                 },
                 text = {
                     Text(
-                        text = "当前调整的歌曲顺序尚未保存，确定要放弃修改吗？",
+                        text = p.discardReorderMessage,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 14.sp
                     )
@@ -1244,12 +1448,12 @@ fun PlaylistScreen(
                         },
                         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
                     ) {
-                        Text("放弃", fontWeight = FontWeight.Bold)
+                        Text(p.discardAction, fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
                     MelodiaTextButton(onClick = { showDiscardConfirmDialog = false }) {
-                        Text("继续调整", color = MaterialTheme.colorScheme.onSurface)
+                        Text(p.continueEditingAction, color = MaterialTheme.colorScheme.onSurface)
                     }
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
@@ -1266,3 +1470,16 @@ private data class PlaylistMenuItem(
     val isDestructive: Boolean = false,
     val onClick: () -> Unit
 )
+
+// 分享用的平台 id：网易云取数字 id，酷狗取 entityId 中的原始 id；本地、插件、酷狗只读推荐页返回 null
+private fun PlaylistUiState.Success.shareRawId(isAlbum: Boolean): String? {
+    if (isReadOnlyKugou) return null
+    return when (platform) {
+        MusicPlatform.NETEASE -> playlist.id.takeIf { it > 0L && !isPluginCollectionId(it) }?.toString()
+        MusicPlatform.KUGOU -> {
+            val parsed = if (isAlbum) AlbumId.parseOrNull(entityId) else PlaylistId.parseOrNull(entityId)
+            parsed?.takeIf { it.platform == MusicPlatform.KUGOU }?.rawId
+        }
+        else -> null
+    }
+}

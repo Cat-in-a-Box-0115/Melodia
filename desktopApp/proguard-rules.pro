@@ -37,10 +37,8 @@
 -keep class * implements coil3.util.FetcherServiceLoaderTarget { *; }
 -keep class * implements coil3.util.DecoderServiceLoaderTarget { *; }
 
-# OkHttp / BouncyCastle 的平台探测与算法提供者
+# OkHttp 平台探测
 -keep class okhttp3.internal.platform.** { *; }
--keep class org.bouncycastle.jcajce.provider.** { *; }
--keep class org.bouncycastle.jce.provider.** { *; }
 
 # DataStore 偏好序列化依赖 protobuf 反射
 -keep class androidx.datastore.preferences.protobuf.** { *; }
@@ -81,3 +79,8 @@
 
 # 音频标签读写：枚举 values() 与帧类型按反射访问，裁剪后静态初始化会失败
 -keep class org.jaudiotagger.** { *; }
+
+-keepclasseswithmembers class androidx.sqlite.driver.bundled.** { native <methods>; }
+
+# Room 运行时反射查找生成的 _Impl
+-keep class androidx.room.** { *; }

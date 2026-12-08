@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.lin0721.linmusic.core.comment.ui.CommentsPreviewCard
 import com.lin0721.linmusic.core.comment.ui.CommentsState
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.preferences.FullPlayerCard
 import com.lin0721.linmusic.core.player.LyricsSource
 import com.lin0721.linmusic.core.preferences.FullPlayerCardSetting
@@ -60,10 +61,8 @@ internal fun visibleInfoCards(
     val cards = mutableListOf<FullPlayerCard>()
     for (setting in cardLayout) {
         if (!setting.visible) continue
-        // 本地未匹配歌曲不请求在线数据，评论状态会停留在上一首或 Loading，需直接跳过；外部平台歌曲另有 QQ 音乐评论
-        if (songState.isLocalOnly && setting.card != FullPlayerCard.LYRICS &&
-            !(songState.isExternal && setting.card == FullPlayerCard.COMMENTS_PREVIEW)
-        ) continue
+        // 本地未匹配歌曲不请求在线数据，评论状态会停留在上一首或 Loading，需直接跳过；外部平台歌曲按各卡片实际数据展示
+        if (songState.isLocalOnly && !songState.isExternal && setting.card != FullPlayerCard.LYRICS) continue
         val (settled, ready) = slotState(setting.card)
         if (!settled) return VisibleInfoCards(cards, allSettled = false)
         if (ready) cards += setting.card
@@ -210,7 +209,7 @@ private fun LazyListScope.editCardsItem(onEditCardsClick: () -> Unit) {
                     .padding(vertical = MelodiaSpacing.sm),
                 contentAlignment = Alignment.Center
             ) {
-                PlayerCapsuleButton(text = "编辑卡片", onClick = onEditCardsClick)
+                PlayerCapsuleButton(text = S.player.core.editCardsButton, onClick = onEditCardsClick)
             }
         }
     }
@@ -242,7 +241,7 @@ private fun FullPlayerInfoCard(
                 base = colors.base,
                 animateMesh = animateLyricsMesh,
                 isAmll = songState.lyricsSource == LyricsSource.AMLL,
-                isQrc = songState.lyricsSource == LyricsSource.QQ && songState.lyrics.any { it.words.isNotEmpty() },
+                isQrc = (songState.lyricsSource == LyricsSource.QQ || songState.lyricsSource == LyricsSource.KUGOU) && songState.lyrics.any { it.words.isNotEmpty() },
                 onOpenFullScreen = onOpenFullScreenLyrics
             )
         }

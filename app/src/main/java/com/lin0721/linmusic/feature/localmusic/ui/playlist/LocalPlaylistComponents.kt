@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CreatePlaylistDialog
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.interaction.pressable
@@ -49,6 +45,10 @@ import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.feature.localmusic.domain.LocalPlaylist
 import com.lin0721.linmusic.feature.localmusic.domain.LocalTrack
 import com.lin0721.linmusic.feature.localmusic.ui.components.LocalCover
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.CheckCircle
+import com.lin0721.linmusic.core.ui.icons.Unchecked
 
 private const val MOSAIC_SIZE = 4
 
@@ -62,7 +62,7 @@ fun LocalPlaylistCover(tracks: List<LocalTrack>, size: Dp, modifier: Modifier = 
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                Icons.AutoMirrored.Rounded.QueueMusic,
+                MelodiaIcons.Queue,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(size * 0.4f)
@@ -92,7 +92,7 @@ fun NewPlaylistTile(size: Dp, modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            Icons.Rounded.Add,
+            MelodiaIcons.Plus,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(size * 0.35f)
@@ -111,6 +111,7 @@ fun LocalPlaylistPickerSheet(
     onToggleSingle: (LocalPlaylist, LocalTrack) -> Unit,
     onAddBatch: (LocalPlaylist) -> Unit
 ) {
+    val strings = S.localMusic
     var showCreateDialog by remember { mutableStateOf(false) }
     val trackUris = remember(tracks) { tracks.mapTo(HashSet()) { it.uri.toString() } }
     val single = tracks.singleOrNull()
@@ -124,7 +125,7 @@ fun LocalPlaylistPickerSheet(
     ) {
         Column(modifier = Modifier.padding(bottom = MelodiaSpacing.xl)) {
             Text(
-                text = if (single != null) "「${single.title}」加入本地歌单" else "${tracks.size} 首加入本地歌单",
+                text = strings.addToLocalPlaylistTitle(single?.title, tracks.size),
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -136,7 +137,7 @@ fun LocalPlaylistPickerSheet(
                 item(key = "create") {
                     PickerRow(
                         leading = { NewPlaylistTile(size = 44.dp) },
-                        title = "新建歌单",
+                        title = strings.newPlaylistAction,
                         subtitle = null,
                         onClick = { showCreateDialog = true }
                     )
@@ -145,8 +146,8 @@ fun LocalPlaylistPickerSheet(
                     val allContained = playlist.tracks.count { it.uri.toString() in trackUris } == tracks.size
                     PickerRow(
                         leading = { LocalPlaylistCover(tracks = playlist.tracks, size = 44.dp) },
-                        title = playlist.name,
-                        subtitle = "${playlist.tracks.size} 首" + if (allContained) " · 已包含" else "",
+                        title = strings.displayPlaylistName(playlist.isLiked, playlist.name),
+                        subtitle = strings.playlistItemSubtitle(playlist.tracks.size, allContained),
                         trailingChecked = allContained,
                         onClick = {
                             if (single != null) onToggleSingle(playlist, single) else onAddBatch(playlist)
@@ -161,8 +162,8 @@ fun LocalPlaylistPickerSheet(
         CreatePlaylistDialog(
             onDismiss = { showCreateDialog = false },
             onCreate = onCreate,
-            title = "新建本地歌单",
-            confirmText = "创建并加入"
+            title = strings.newLocalPlaylistDialogTitle,
+            confirmText = strings.createAndAddAction
         )
     }
 }
@@ -192,9 +193,10 @@ private fun PickerRow(
             }
         }
         if (trailingChecked != null) {
+            val strings = S.localMusic
             Icon(
-                imageVector = if (trailingChecked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                contentDescription = if (trailingChecked) "已包含" else "未包含",
+                imageVector = if (trailingChecked) MelodiaIcons.CheckCircle else MelodiaIcons.Unchecked,
+                contentDescription = if (trailingChecked) strings.includedDesc else strings.notIncludedDesc,
                 tint = if (trailingChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp)
             )

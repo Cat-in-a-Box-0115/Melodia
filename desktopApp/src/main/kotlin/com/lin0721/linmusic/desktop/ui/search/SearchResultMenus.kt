@@ -1,23 +1,14 @@
 package com.lin0721.linmusic.desktop.ui.search
 
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.PersonAdd
-import androidx.compose.material.icons.rounded.PersonRemove
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Artist
 import com.lin0721.linmusic.core.playlistexternal.toPlaylistTrack
 import com.lin0721.linmusic.core.source.ExternalTrack
+import com.lin0721.linmusic.desktop.ui.components.DownloadQualitySubMenu
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
 import com.lin0721.linmusic.desktop.ui.components.MenuScope
@@ -31,15 +22,31 @@ import com.lin0721.linmusic.desktop.ui.track.CollectSubmenuContent
 import com.lin0721.linmusic.desktop.ui.track.TrackActions
 import com.lin0721.linmusic.feature.podcast.domain.PodcastProgram
 import com.lin0721.linmusic.feature.search.ui.SearchViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Copy
+import com.lin0721.linmusic.core.ui.icons.Link
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.Mic
+import com.lin0721.linmusic.core.ui.icons.PersonRemove
 
 private const val NETEASE_WEB = "https://music.163.com"
 
 private fun DesktopNavigator.copyLink(url: String) {
-    showMessage(if (copyTextToClipboard(url)) "已复制链接" else "复制失败")
+    showMessage(if (copyTextToClipboard(url)) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
 }
 
 private fun DesktopNavigator.requireLogin(action: () -> Unit) {
-    if (isLoggedIn) action() else showMessage("请先登录账号")
+    if (isLoggedIn) action() else showMessage(AppI18n.current.playlist.toastLoginRequired)
+}
+
+private fun DesktopNavigator.requireCloudFor(isKugou: Boolean, action: () -> Unit) {
+    if (isKugou) {
+        if (isKugouEnabled && isKugouLoggedIn) action() else showMessage(AppI18n.current.search.loginKugouFirstToast)
+    } else {
+        requireLogin(action)
+    }
 }
 
 // 歌单与专辑共用：整体播放、下一首、下载，歌单可收藏，专辑可跳到署名歌手
@@ -49,76 +56,103 @@ internal fun MenuScope.CollectionMenuItems(
     isAlbum: Boolean,
     albumArtists: List<Artist>,
     viewModel: SearchViewModel,
-    dismiss: () -> Unit
+    dismiss: () -> Unit,
+    entityId: String? = null,
+    entityIds: Map<String, String> = emptyMap()
 ) {
     val navigator = LocalDesktopNavigator.current
-    MenuItem("播放", icon = Icons.Rounded.PlayArrow, onClick = {
+    val isKugou = entityId?.startsWith("kugou:") == true || id < 0L
+    MenuItem(S.playlist.playDesc, icon = MelodiaIcons.Play, onClick = {
         dismiss()
-        viewModel.playCollection(id, isAlbum)
+        if (entityId != null) viewModel.playCollectionEntity(entityId, isAlbum)
+        else viewModel.playCollection(id, isAlbum)
     })
-    MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
+    MenuItem(S.desktop.playAllNextAction, icon = MelodiaIcons.Queue, onClick = {
         dismiss()
-        viewModel.addCollectionToPlayNext(id, isAlbum)
+        if (entityId != null) viewModel.addCollectionEntityToPlayNext(entityId, isAlbum)
+        else viewModel.addCollectionToPlayNext(id, isAlbum)
     })
     if (!isAlbum) {
-        MenuItem("收藏歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = {
+        MenuItem(S.desktop.collectPlaylistAction, icon = MelodiaIcons.PlaylistAdd, onClick = {
             dismiss()
-            navigator.requireLogin { viewModel.subscribePlaylist(id) }
+            navigator.requireCloudFor(isKugou) {
+                if (entityId != null) viewModel.subscribePlaylistEntity(entityId)
+                else viewModel.subscribePlaylist(id)
+            }
         })
     }
-    MenuItem("下载", icon = Icons.Rounded.Download, onClick = {
-        dismiss()
-        viewModel.downloadCollection(id, isAlbum, navigator.downloadLevel)
-    })
-    val artists = albumArtists.filter { it.id > 0 }
+    if (!isKugou && id > 0L) {
+        DownloadQualitySubMenu(
+            onDismissParent = dismiss,
+            onSelectQuality = { level -> viewModel.downloadCollection(id, isAlbum, level) }
+        )
+    }
+    val artists = albumArtists.filter { it.id > 0L || entityIds.containsKey("artist_${it.id}") }
     if (isAlbum && artists.isNotEmpty()) {
         MenuDivider()
         if (artists.size > 1) {
-            SubMenuItem("查看歌手", icon = Icons.Rounded.Person) {
+            SubMenuItem(S.desktop.viewArtistAction, icon = MelodiaIcons.Person) {
                 artists.forEach { artist ->
+                    val artistEid = entityIds["artist_${artist.id}"]
                     SimpleMenuItem(artist.name, onClick = {
                         dismiss()
-                        navigator.openArtist(artist.id, artist.name)
+                        if (artistEid != null) navigator.openArtistEntity(artistEid, artist.name)
+                        else navigator.openArtist(artist.id, artist.name)
                     })
                 }
             }
         } else {
-            MenuItem("查看歌手", icon = Icons.Rounded.Person, onClick = {
+            val artist = artists[0]
+            val artistEid = entityIds["artist_${artist.id}"]
+            MenuItem(S.desktop.viewArtistAction, icon = MelodiaIcons.Person, onClick = {
                 dismiss()
-                navigator.openArtist(artists[0].id, artists[0].name)
+                if (artistEid != null) navigator.openArtistEntity(artistEid, artist.name)
+                else navigator.openArtist(artist.id, artist.name)
             })
         }
     }
-    MenuItem(if (isAlbum) "复制专辑链接" else "复制歌单链接", icon = Icons.Rounded.Link, onClick = {
-        dismiss()
-        navigator.copyLink("$NETEASE_WEB/${if (isAlbum) "album" else "playlist"}?id=$id")
-    })
+    if (!isKugou && id > 0L) {
+        MenuItem(if (isAlbum) S.desktop.copyAlbumLink else S.desktop.copyPlaylistLink, icon = MelodiaIcons.Link, onClick = {
+            dismiss()
+            navigator.copyLink("$NETEASE_WEB/${if (isAlbum) "album" else "playlist"}?id=$id")
+        })
+    }
 }
 
 // 关注状态在菜单展开时才查询，查到之前“关注”置灰
 @Composable
-internal fun MenuScope.ArtistMenuItems(artist: Artist, viewModel: SearchViewModel, dismiss: () -> Unit) {
+internal fun MenuScope.ArtistMenuItems(
+    artist: Artist,
+    viewModel: SearchViewModel,
+    dismiss: () -> Unit,
+    entityId: String? = null
+) {
     val navigator = LocalDesktopNavigator.current
-    val followed by produceState<Boolean?>(null, artist.id, navigator.isLoggedIn) {
-        value = if (navigator.isLoggedIn) viewModel.isArtistFollowed(artist.id) else false
+    val isKugou = entityId?.startsWith("kugou:") == true || artist.id < 0L
+    val accountReady = if (isKugou) navigator.isKugouEnabled && navigator.isKugouLoggedIn else navigator.isLoggedIn
+    val followed by produceState<Boolean?>(null, artist.id, entityId, accountReady) {
+        value = if (accountReady) viewModel.isArtistFollowed(artist.id, entityId) else false
     }
-    MenuItem("打开歌手", icon = Icons.Rounded.Person, onClick = {
+    MenuItem(S.desktop.openArtistAction, icon = MelodiaIcons.Person, onClick = {
         dismiss()
-        navigator.openArtist(artist.id, artist.name)
+        if (entityId != null) navigator.openArtistEntity(entityId, artist.name)
+        else navigator.openArtist(artist.id, artist.name)
     })
     MenuItem(
-        if (followed == true) "取消关注" else "关注",
-        icon = if (followed == true) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAdd,
+        if (followed == true) S.desktop.unfollowAction else S.artist.followButton,
+        icon = if (followed == true) MelodiaIcons.PersonRemove else MelodiaIcons.PersonAdd,
         enabled = followed != null,
         onClick = {
             dismiss()
-            navigator.requireLogin { viewModel.setArtistFollowed(artist.id, followed != true) }
+            navigator.requireCloudFor(isKugou) { viewModel.setArtistFollowed(artist.id, followed != true, entityId) }
         }
     )
-    MenuItem("复制歌手链接", icon = Icons.Rounded.Link, onClick = {
-        dismiss()
-        navigator.copyLink("$NETEASE_WEB/artist?id=${artist.id}")
-    })
+    if (!isKugou && artist.id > 0L) {
+        MenuItem(S.desktop.copyArtistLink, icon = MelodiaIcons.Link, onClick = {
+            dismiss()
+            navigator.copyLink("$NETEASE_WEB/artist?id=${artist.id}")
+        })
+    }
 }
 
 @Composable
@@ -127,20 +161,20 @@ internal fun MenuScope.RadioMenuItems(radioId: Long, viewModel: SearchViewModel,
     val subscribed by produceState<Boolean?>(null, radioId, navigator.isLoggedIn) {
         value = if (navigator.isLoggedIn) viewModel.isRadioSubscribed(radioId) else false
     }
-    MenuItem("打开电台", icon = Icons.Rounded.Mic, onClick = {
+    MenuItem(S.desktop.openRadioAction, icon = MelodiaIcons.Mic, onClick = {
         dismiss()
         navigator.openRadio(radioId)
     })
     MenuItem(
-        if (subscribed == true) "取消订阅" else "订阅",
-        icon = if (subscribed == true) Icons.Rounded.PersonRemove else Icons.Rounded.PersonAdd,
+        if (subscribed == true) S.desktop.unsubscribeAction else S.podcast.subscribeLabel,
+        icon = if (subscribed == true) MelodiaIcons.PersonRemove else MelodiaIcons.PersonAdd,
         enabled = subscribed != null,
         onClick = {
             dismiss()
             navigator.requireLogin { viewModel.setRadioSubscribed(radioId, subscribed != true) }
         }
     )
-    MenuItem("复制电台链接", icon = Icons.Rounded.Link, onClick = {
+    MenuItem(S.desktop.copyRadioLink, icon = MelodiaIcons.Link, onClick = {
         dismiss()
         navigator.copyLink("$NETEASE_WEB/djradio?id=$radioId")
     })
@@ -154,21 +188,21 @@ internal fun MenuScope.ProgramMenuItems(
     dismiss: () -> Unit
 ) {
     val navigator = LocalDesktopNavigator.current
-    MenuItem("播放", icon = Icons.Rounded.PlayArrow, onClick = {
+    MenuItem(S.playlist.playDesc, icon = MelodiaIcons.Play, onClick = {
         dismiss()
         onPlay()
     })
-    MenuItem("下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
+    MenuItem(S.playlist.playNext, icon = MelodiaIcons.Queue, onClick = {
         dismiss()
         viewModel.addProgramToPlayNext(program)
     })
     if (program.radioId > 0) {
-        MenuItem("打开电台", icon = Icons.Rounded.Mic, onClick = {
+        MenuItem(S.desktop.openRadioAction, icon = MelodiaIcons.Mic, onClick = {
             dismiss()
             navigator.openRadio(program.radioId)
         })
     }
-    MenuItem("复制节目链接", icon = Icons.Rounded.Link, onClick = {
+    MenuItem(S.desktop.copyProgramLink, icon = MelodiaIcons.Link, onClick = {
         dismiss()
         navigator.copyLink("$NETEASE_WEB/program?id=${program.id}")
     })
@@ -184,33 +218,33 @@ internal fun MenuScope.ExternalTrackMenuItems(
     dismiss: () -> Unit
 ) {
     val navigator = LocalDesktopNavigator.current
-    MenuItem("播放", icon = Icons.Rounded.PlayArrow, onClick = {
+    MenuItem(S.playlist.playDesc, icon = MelodiaIcons.Play, onClick = {
         dismiss()
         onPlay()
     })
-    MenuItem("下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
+    MenuItem(S.playlist.playNext, icon = MelodiaIcons.Queue, onClick = {
         dismiss()
         viewModel.addExternalToPlayNext(track)
     })
     val asTrack = track.toPlaylistTrack()
     if (navigator.isLoggedIn) {
-        SubMenuItem("收藏到歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onOpen = { actions.onPrepareCollect(asTrack) }) {
+        SubMenuItem(S.playlist.collectToPlaylist, icon = MelodiaIcons.PlaylistAdd, onOpen = { actions.onPrepareCollect(asTrack) }) {
             CollectSubmenuContent(asTrack, actions, dismiss)
         }
     } else {
-        MenuItem("收藏到歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = {
+        MenuItem(S.playlist.collectToPlaylist, icon = MelodiaIcons.PlaylistAdd, onClick = {
             dismiss()
-            navigator.showMessage("请先登录账号")
+            navigator.showMessage(AppI18n.current.playlist.toastLoginRequired)
         })
     }
     MenuDivider()
-    MenuItem("在网易云中搜索", icon = Icons.Rounded.Search, onClick = {
+    MenuItem(S.search.searchInNetease, icon = MelodiaIcons.Search, onClick = {
         dismiss()
         viewModel.searchOnNetease(track)
     })
-    MenuItem("复制歌曲信息", icon = Icons.Rounded.ContentCopy, onClick = {
+    MenuItem(S.desktop.copySongInfo, icon = MelodiaIcons.Copy, onClick = {
         dismiss()
         val ok = copyTextToClipboard(songInfoText(track.name, track.artists))
-        navigator.showMessage(if (ok) "已复制歌曲信息" else "复制失败")
+        navigator.showMessage(if (ok) AppI18n.current.desktop.copiedSongInfoToast else AppI18n.current.desktop.copyFailedToast)
     })
 }

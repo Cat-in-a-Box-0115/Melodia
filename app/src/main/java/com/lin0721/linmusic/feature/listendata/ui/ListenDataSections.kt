@@ -21,17 +21,6 @@ import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.EmojiEvents
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.NightsStay
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.WbSunny
-import androidx.compose.material.icons.rounded.WbTwilight
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.DataEnterStaggerFraction
@@ -66,6 +56,14 @@ import com.lin0721.linmusic.feature.listendata.domain.TopArtist
 import com.lin0721.linmusic.feature.listendata.domain.YearStat
 import com.lin0721.linmusic.feature.listendata.domain.toHours
 import com.lin0721.linmusic.feature.listendata.domain.toHoursText
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Clock
+import com.lin0721.linmusic.core.ui.icons.Medal
+import com.lin0721.linmusic.core.ui.icons.Mic
+import com.lin0721.linmusic.core.ui.icons.Moon
+import com.lin0721.linmusic.core.ui.icons.Sun
+import com.lin0721.linmusic.core.ui.icons.Sunset
+import com.lin0721.linmusic.core.ui.icons.Trophy
 
 private val CardShape = RoundedCornerShape(10.dp)
 private val CardColor: Color @Composable @ReadOnlyComposable get() = MelodiaColors.Overlay.copy(alpha = 0.06f)
@@ -207,6 +205,7 @@ fun HeroSection(
     periodLabel: String,
     progress: Float
 ) {
+    val ld = S.social.listenData
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(modifier = Modifier.fillMaxWidth()) {
             CoverWall(wallpaperUrls)
@@ -214,13 +213,13 @@ fun HeroSection(
             Column(modifier = Modifier.padding(top = MelodiaSpacing.lg, bottom = MelodiaSpacing.sm)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "${periodLabel}收听",
+                        text = ld.periodListeningTitle(periodLabel),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
                     if (songCount > 0) {
                         Text(
-                            text = " · 听过 $songCount 首",
+                            text = ld.heardSongsSuffix(songCount),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 12.sp
                         )
@@ -237,7 +236,7 @@ fun HeroSection(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "分钟",
+                        text = ld.unitMinutes,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 13.sp,
                         modifier = Modifier.padding(start = MelodiaSpacing.xs, bottom = 7.dp)
@@ -282,7 +281,7 @@ fun HeroSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Rounded.EmojiEvents,
+                    imageVector = MelodiaIcons.Trophy,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(22.dp)
@@ -311,14 +310,14 @@ fun HeroSection(
             horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
         ) {
             StatCard(
-                label = "听歌天数",
+                label = ld.listenDaysLabel,
                 value = listenDays.byProgress(progress).toString(),
-                unit = "天"
+                unit = ld.unitDays
             )
             StatCard(
-                label = "累计收听",
+                label = ld.totalListeningLabel,
                 value = toHours(totalSeconds).toInt().byProgress(progress).toString(),
-                unit = "小时"
+                unit = ld.unitHours
             )
         }
     }
@@ -331,7 +330,7 @@ fun HeroSection(
 fun HighlightSection(highlights: List<Highlight>, periodLabel: String, onSongClick: (Long) -> Unit) {
     if (highlights.isEmpty()) return
 
-    SectionTitle("${periodLabel}亮点")
+    SectionTitle(S.social.listenData.periodHighlightsTitle(periodLabel))
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm),
         contentPadding = PaddingValues(vertical = MelodiaSpacing.xxs)
@@ -397,13 +396,14 @@ fun DailyChartSection(
     onSelect: (Int?) -> Unit
 ) {
     if (days.isEmpty()) return
+    val ld = S.social.listenData
     val maxMinutes = days.maxOf { it.minutes }.coerceAtLeast(1)
     val selected = selectedIndex?.let { days.getOrNull(it) }
 
     // 选中时标题右侧顶替成该日详情，省去在细柱子上做气泡定位
     SectionTitle(
-        text = "每日时长",
-        trailing = selected?.let { "${it.fullLabel} · ${it.minutes} 分钟" }
+        text = ld.dailyDurationTitle,
+        trailing = selected?.let { ld.dailyDetailTrailing(it.fullLabel, it.minutes) }
     )
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -436,7 +436,7 @@ fun DailyChartSection(
 
                 val showValue = if (selectedIndex == null) isPeak else isSelected
                 Text(
-                    text = "${day.minutes.byProgress(grow)}分",
+                    text = ld.shortMinutes(day.minutes.byProgress(grow)),
                     color = if (showValue) MaterialTheme.colorScheme.onSurface else Color.Transparent,
                     fontSize = 10.sp,
                     maxLines = 1,
@@ -473,13 +473,13 @@ fun DailyChartSection(
 
 // 六个时段各自的意象图标，未知 key 退回通用时钟
 private fun periodIcon(key: String): ImageVector = when (key) {
-    "early_morning" -> Icons.Rounded.Bedtime
-    "morning" -> Icons.Rounded.WbSunny
-    "noon" -> Icons.Rounded.LightMode
-    "afternoon" -> Icons.Rounded.WbTwilight
-    "night" -> Icons.Rounded.NightsStay
-    "deep_night" -> Icons.Rounded.DarkMode
-    else -> Icons.Rounded.Schedule
+    "early_morning" -> MelodiaIcons.Moon
+    "morning" -> MelodiaIcons.Sun
+    "noon" -> MelodiaIcons.Sun
+    "afternoon" -> MelodiaIcons.Sunset
+    "night" -> MelodiaIcons.Moon
+    "deep_night" -> MelodiaIcons.Moon
+    else -> MelodiaIcons.Clock
 }
 
 @Composable
@@ -490,17 +490,19 @@ fun TimePeriodSection(
     onSelect: (Int?) -> Unit
 ) {
     if (periods.isEmpty()) return
+    val ld = S.social.listenData
     // 按时长降序，最长的时段排在最上，弱化全天几乎为零的时段
     val sorted = periods.sortedByDescending { it.minutes }
     val maxMinutes = sorted.first().minutes.coerceAtLeast(1)
     val totalMinutes = sorted.sumOf { it.minutes }
     val selected = selectedIndex?.let { sorted.getOrNull(it) }
+    val labelWidth = if (sorted.any { it.label.length > 4 }) 68.dp else 32.dp
 
     SectionTitle(
-        text = "时段偏好",
+        text = ld.timePreferenceTitle,
         trailing = selected?.let {
             // 全天为零时不显示占比，避免除零后给出 0% 的误导结论
-            if (totalMinutes > 0) "${it.label}占 ${it.minutes * 100 / totalMinutes}%" else it.label
+            if (totalMinutes > 0) ld.periodShareTrailing(it.label, it.minutes * 100 / totalMinutes) else it.label
         }
     )
     sorted.forEachIndexed { index, period ->
@@ -527,7 +529,9 @@ fun TimePeriodSection(
                 text = period.label,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
-                modifier = Modifier.width(32.dp)
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(labelWidth)
             )
             Spacer(Modifier.width(MelodiaSpacing.sm))
             Box(
@@ -555,7 +559,7 @@ fun TimePeriodSection(
             }
             Spacer(Modifier.width(MelodiaSpacing.sm))
             Text(
-                text = "${period.minutes.byProgress(grow)}分",
+                text = ld.shortMinutes(period.minutes.byProgress(grow)),
                 color = if (isSelected || (selectedIndex == null && period.minutes == maxMinutes)) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
@@ -575,7 +579,7 @@ fun TimePeriodSection(
 fun TopArtistsSection(artists: List<TopArtist>, onArtistClick: (Long) -> Unit) {
     if (artists.isEmpty()) return
 
-    SectionTitle("最常听的歌手")
+    SectionTitle(S.social.listenData.topArtistsTitle)
     LazyRow(
         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.md),
         contentPadding = PaddingValues(vertical = MelodiaSpacing.xxs)
@@ -620,11 +624,14 @@ fun TopArtistsSection(artists: List<TopArtist>, onArtistClick: (Long) -> Unit) {
 
 @Composable
 fun PreferenceSection(genreName: String, ageLabel: String, languageName: String) {
-    val items = listOf("曲风" to genreName, "年代" to ageLabel, "语种" to languageName)
-        .filter { it.second.isNotBlank() }
+    val ld = S.social.listenData
+    val items = remember(ld, genreName, ageLabel, languageName) {
+        listOf(ld.prefGenre to genreName, ld.prefEra to ageLabel, ld.prefLanguage to languageName)
+            .filter { it.second.isNotBlank() }
+    }
     if (items.isEmpty()) return
 
-    SectionTitle("听歌偏好")
+    SectionTitle(ld.preferencesTitle)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
@@ -663,6 +670,7 @@ fun PodcastVipSection(
     vipSubText: String,
     progress: Float
 ) {
+    val ld = S.social.listenData
     val hasPodcast = podcastMinutes > 0 || podcastEpisodes > 0
     val hasVip = vipMainText.isNotBlank()
     if (!hasPodcast && !hasVip) return
@@ -673,13 +681,13 @@ fun PodcastVipSection(
     ) {
         if (hasPodcast) {
             StatCard(
-                label = "播客",
+                label = ld.podcastLabel,
                 value = podcastMinutes.byProgress(progress).toString(),
-                unit = "分钟",
-                caption = "$podcastEpisodes 期节目",
+                unit = ld.unitMinutes,
+                caption = ld.podcastEpisodesCount(podcastEpisodes),
                 icon = {
                     Icon(
-                        imageVector = Icons.Rounded.Mic,
+                        imageVector = MelodiaIcons.Mic,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(13.dp)
@@ -689,15 +697,15 @@ fun PodcastVipSection(
         }
         if (hasVip) {
             StatCard(
-                label = "会员畅听",
+                label = ld.vipUnlimitedLabel,
                 // 服务端给的是「48首」这类混排文本，拆出数字才能跟着进度递增
                 value = (vipMainText.filter { it.isDigit() }.toIntOrNull() ?: 0)
                     .byProgress(progress).toString(),
-                unit = vipMainText.filter { !it.isDigit() }.ifBlank { "首" },
+                unit = vipMainText.filter { !it.isDigit() }.ifBlank { ld.unitSongsFallback },
                 caption = vipSubText,
                 icon = {
                     Icon(
-                        imageVector = Icons.Rounded.WorkspacePremium,
+                        imageVector = MelodiaIcons.Medal,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(13.dp)
@@ -713,8 +721,9 @@ fun PodcastVipSection(
 @Composable
 fun FriendsSection(friends: List<FriendListening>, keywords: List<String>) {
     if (friends.isEmpty() && keywords.isEmpty()) return
+    val ld = S.social.listenData
 
-    SectionTitle("好友在听")
+    SectionTitle(ld.friendsListeningTitle)
     friends.forEach { friend ->
         Row(
             modifier = Modifier.fillMaxWidth().padding(vertical = MelodiaSpacing.xs),
@@ -738,7 +747,7 @@ fun FriendsSection(friends: List<FriendListening>, keywords: List<String>) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = if (friend.playCount > 0) "${friend.songName} · 听了 ${friend.playCount} 次"
+                    text = if (friend.playCount > 0) ld.friendSongPlayCount(friend.songName, friend.playCount)
                     else friend.songName,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp,
@@ -775,9 +784,10 @@ fun FriendsSection(friends: List<FriendListening>, keywords: List<String>) {
 @Composable
 fun YearStatsSection(stats: List<YearStat>, progress: Float) {
     if (stats.isEmpty()) return
+    val ld = S.social.listenData
     val maxDuration = stats.maxOf { it.durationSeconds }.coerceAtLeast(1)
 
-    SectionTitle("历年收听")
+    SectionTitle(ld.yearlyStatsTitle)
     stats.forEachIndexed { index, stat ->
         val grow = itemProgress(progress, index, stats.size)
         Column(modifier = Modifier.fillMaxWidth().padding(vertical = MelodiaSpacing.xs + 2.dp)) {
@@ -792,7 +802,7 @@ fun YearStatsSection(stats: List<YearStat>, progress: Float) {
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "${stat.playCount} 首 · ${toHoursText(stat.durationSeconds)} 小时",
+                    text = ld.yearStatSummary(stat.playCount, toHoursText(stat.durationSeconds)),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )

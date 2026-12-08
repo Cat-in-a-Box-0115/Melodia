@@ -162,25 +162,33 @@ class MelodiaNavigationStateTest {
         nav.navigateTo(Screen.LocalMusicSettings)
         nav.navigateTo(Screen.LocalArtist("茶太"))
         nav.navigateTo(Screen.LocalAlbum("id:42"))
-        nav.navigateTo(Screen.LocalFolder("/sdcard/Music"))
-        nav.navigateTo(Screen.LocalPlaylists)
         nav.navigateTo(Screen.LocalPlaylist(7L))
 
         val json = Json.encodeToString(NavigationSnapshot.serializer(), nav.toSnapshot())
         val restored = Json.decodeFromString(NavigationSnapshot.serializer(), json)
-        assertEquals(listOf(Screen.Library), restored.libraryStack)
+        assertEquals(listOf(Screen.LocalMusic), restored.localMusicStack)
         assertEquals(
             listOf(
+                Screen.Library,
                 Screen.LocalMusic,
                 Screen.LocalMusicSettings,
                 Screen.LocalArtist("茶太"),
                 Screen.LocalAlbum("id:42"),
-                Screen.LocalFolder("/sdcard/Music"),
-                Screen.LocalPlaylists,
                 Screen.LocalPlaylist(7L)
             ),
-            restored.localMusicStack
+            restored.libraryStack
         )
+    }
+
+    @Test
+    fun `从音乐库进入本地音乐后返回回到音乐库`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.navigateTo(Screen.Library)
+        nav.openLocalMusic()
+        assertEquals(Screen.Library, nav.activeTab)
+        nav.navigateBack()
+        assertEquals(Screen.Library, nav.activeTab)
+        assertEquals(listOf(Screen.Library), nav.toSnapshot().libraryStack)
     }
 
     @Test
@@ -331,7 +339,7 @@ class MelodiaNavigationStateTest {
         nav.openTab(Screen.Home)
 
         val ids = nav.liveEntryIds
-        assertEquals(8, ids.size)
+        assertEquals(9, ids.size)
     }
 
     @Test
@@ -389,7 +397,9 @@ class MelodiaNavigationStateTest {
             initialLocalMusicIds = snapshot.localMusicIds,
             initialDownloadsIds = snapshot.downloadsIds,
             initialCloudIds = snapshot.cloudIds,
-            initialMyProfileIds = snapshot.myProfileIds
+            initialMyProfileIds = snapshot.myProfileIds,
+            initialLocalPlaylistsStack = snapshot.localPlaylistsStack,
+            initialLocalPlaylistsIds = snapshot.localPlaylistsIds
         )
 
         assertEquals(before, restored.liveEntryIds)
@@ -414,7 +424,59 @@ class MelodiaNavigationStateTest {
             initialNextEntryId = legacy.nextEntryId
         )
 
-        assertEquals(7, restored.liveEntryIds.size)
+        assertEquals(8, restored.liveEntryIds.size)
+    }
+
+    @Test
+    fun `LocalPlaylists 作为一级标签拥有独立栈且返回键回到首选根 Tab`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.openTab(Screen.LocalPlaylists)
+        assertEquals(Screen.LocalPlaylists, nav.activeTab)
+        assertEquals(Screen.LocalPlaylists, nav.currentScreen)
+        assertFalse(nav.canNavigateBack)
+
+        nav.navigateTo(Screen.LocalPlaylist(5L))
+        assertEquals(Screen.LocalPlaylist(5L), nav.currentScreen)
+        assertTrue(nav.canNavigateBack)
+
+        // 栈内返回回到 LocalPlaylists 根页
+        nav.navigateBack()
+        assertEquals(Screen.LocalPlaylists, nav.currentScreen)
+        assertFalse(nav.canNavigateBack)
+
+        // 根页再按返回回到首选根 Tab
+        nav.navigateBack()
+        assertEquals(Screen.Home, nav.activeTab)
+        assertEquals(Screen.Home, nav.currentScreen)
+    }
+
+    @Test
+    fun `LocalPlaylists 点击底栏Tab重置自身栈且快照可序列化与兼容旧快照`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.openTab(Screen.LocalPlaylists)
+        nav.navigateTo(Screen.LocalPlaylist(9L))
+
+        val snapshot = nav.toSnapshot()
+        assertEquals(Screen.LocalPlaylists, snapshot.activeTabScreen)
+        assertEquals(listOf(Screen.LocalPlaylists, Screen.LocalPlaylist(9L)), snapshot.localPlaylistsStack)
+
+        val json = Json.encodeToString(NavigationSnapshot.serializer(), snapshot)
+        val decoded = Json.decodeFromString(NavigationSnapshot.serializer(), json)
+        assertEquals(snapshot.localPlaylistsStack, decoded.localPlaylistsStack)
+        assertEquals(snapshot.localPlaylistsIds, decoded.localPlaylistsIds)
+
+        // 再次点击底栏重置回根页
+        nav.openTab(Screen.LocalPlaylists)
+        assertEquals(Screen.LocalPlaylists, nav.currentScreen)
+        assertFalse(nav.canNavigateBack)
+
+        // 旧快照没有 localPlaylistsStack 字段时使用默认值恢复
+        val legacy = Json { ignoreUnknownKeys = true }.decodeFromString(
+            NavigationSnapshot.serializer(),
+            """{"homeStack":[{"type":"com.lin0721.linmusic.Screen.Home"}],"activeTabIndex":0}"""
+        )
+        assertEquals(listOf(Screen.LocalPlaylists), legacy.localPlaylistsStack)
+        assertTrue(legacy.localPlaylistsIds.isEmpty())
     }
 
     @Test
@@ -432,5 +494,126 @@ class MelodiaNavigationStateTest {
         nav.openTab(Screen.Home)
         assertEquals(Screen.Home, nav.currentScreen)
         assertFalse(nav.canNavigateBack)
+    }
+
+    private data class NavStateCheck(
+        val snapshot: NavigationSnapshot,
+        val defaultRootTab: Screen,
+        val showMusicNewWorks: Boolean,
+        val searchAutoFocus: Boolean,
+        val playerNavTargetStackDepth: Int,
+        val playerNavOriginMediaId: String?
+    )
+
+    private fun captureState(nav: MelodiaNavigationState) = NavStateCheck(
+        snapshot = nav.toSnapshot(),
+        defaultRootTab = nav.defaultRootTab,
+        showMusicNewWorks = nav.showMusicNewWorks,
+        searchAutoFocus = nav.searchAutoFocus,
+        playerNavTargetStackDepth = nav.playerNavTargetStackDepth,
+        playerNavOriginMediaId = nav.playerNavOriginMediaId
+    )
+
+    @Test
+    fun `peekBackTarget 在栈内返回时指向栈内上一帧且不改变状态`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.openArtist(1L)
+        val expectedEntry = nav.currentEntry
+        nav.openPlaylist(2L, false)
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.Entry(expectedEntry), target)
+
+        nav.navigateBack()
+        assertEquals((target as BackTarget.Entry).entry, nav.currentEntry)
+    }
+
+    @Test
+    fun `peekBackTarget 在非首选 Tab 根页面跨 Tab 返回时指向首选根 Tab 的根页面`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        val homeRootEntry = nav.currentEntry
+        // 首选根 Tab 栈里原本有多级页面，跨 Tab 返回时应直达根页面
+        nav.openArtist(1L)
+        nav.openPlaylist(2L, true)
+        nav.selectHomeTab(com.lin0721.linmusic.feature.home.ui.TAB_MUSIC)
+        nav.openTab(Screen.Library)
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.Entry(homeRootEntry), target)
+
+        nav.navigateBack()
+        assertEquals((target as BackTarget.Entry).entry, nav.currentEntry)
+    }
+
+    @Test
+    fun `peekBackTarget 在主页展开最新时返回 HomeCollapse`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.selectHomeTab(com.lin0721.linmusic.feature.home.ui.TAB_MUSIC)
+        nav.updateShowMusicNewWorks(true)
+        val entryBefore = nav.currentEntry
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.HomeCollapse, target)
+
+        nav.navigateBack()
+        assertEquals(entryBefore, nav.currentEntry)
+        assertFalse(nav.showMusicNewWorks)
+        assertEquals(com.lin0721.linmusic.feature.home.ui.TAB_MUSIC, nav.homeTab)
+    }
+
+    @Test
+    fun `peekBackTarget 在主页非全部分类时返回 HomeCollapse`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.selectHomeTab(com.lin0721.linmusic.feature.home.ui.TAB_MUSIC)
+        val entryBefore = nav.currentEntry
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.HomeCollapse, target)
+
+        nav.navigateBack()
+        assertEquals(entryBefore, nav.currentEntry)
+        assertEquals(com.lin0721.linmusic.feature.home.ui.TAB_ALL, nav.homeTab)
+    }
+
+    @Test
+    fun `peekBackTarget 已在首选根 Tab 根页面时返回 Exit`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        val entryBefore = nav.currentEntry
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.Exit, target)
+
+        nav.navigateBack()
+        assertEquals(entryBefore, nav.currentEntry)
+        assertEquals(before, captureState(nav))
+    }
+
+    @Test
+    fun `peekBackTarget 首选根 Tab 非主页且在其根页面时返回 Exit`() = inSnapshot {
+        val nav = MelodiaNavigationState()
+        nav.selectHomeTab(com.lin0721.linmusic.feature.home.ui.TAB_MUSIC)
+        nav.updateShowMusicNewWorks(true)
+        nav.updateDefaultRootTab(Screen.Library)
+        nav.openTab(Screen.Library)
+        val entryBefore = nav.currentEntry
+
+        val before = captureState(nav)
+        val target = nav.peekBackTarget()
+        assertEquals(before, captureState(nav))
+        assertEquals(BackTarget.Exit, target)
+
+        nav.navigateBack()
+        assertEquals(entryBefore, nav.currentEntry)
+        assertEquals(before, captureState(nav))
     }
 }

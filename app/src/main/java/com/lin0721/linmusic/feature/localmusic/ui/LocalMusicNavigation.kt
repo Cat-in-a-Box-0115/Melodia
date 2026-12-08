@@ -6,15 +6,14 @@ data class LocalMusicNavigation(
     val openSongs: () -> Unit,
     val openArtists: () -> Unit,
     val openAlbums: () -> Unit,
-    val openFolders: () -> Unit,
     val openArtist: (name: String) -> Unit,
     val openAlbum: (key: String) -> Unit,
-    val openFolder: (path: String) -> Unit,
     val openPlaylists: () -> Unit,
     val openPlaylist: (id: Long) -> Unit,
     val openSettings: () -> Unit,
     val openOnlineArtist: (id: Long) -> Unit,
     val openOnlineAlbum: (id: Long) -> Unit,
     val openTagEditor: (uri: String) -> Unit,
-    val onLoginScreenVisibilityChanged: (Boolean) -> Unit
+    val onLoginScreenVisibilityChanged: (Boolean) -> Unit,
+    val openPrivateChat: (uid: Long) -> Unit = {}
 )

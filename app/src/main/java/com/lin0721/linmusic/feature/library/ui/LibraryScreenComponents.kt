@@ -15,11 +15,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PushPin
-import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,8 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
+import com.lin0721.linmusic.core.ui.components.toSizedCoverUrl
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.interaction.pressScale
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -52,9 +49,16 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.PillRadius
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.ui.components.PlatformBadge
 import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.PushPin
+import com.lin0721.linmusic.core.ui.icons.Lock
+import com.lin0721.linmusic.core.ui.icons.Menu
 
 // ────────────────────────────────────────────────────────────────────────────
 // 分类筛选胶囊行：默认（未筛选）展示全部胶囊；选中某个胶囊后仅保留该胶囊，
@@ -72,21 +76,23 @@ fun LibraryFilterPillsRow(
     onSelectPlaylistOwnerFilter: (LibraryPlaylistOwnerFilter) -> Unit = {},
     showCategoryFilters: Boolean = true,
     onLocalMusicClick: (() -> Unit)? = null,
+    isKugouEnabled: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val lib = S.library
     val filters = if (showCategoryFilters) {
         listOf(
-            LibraryFilter.PLAYLIST to "歌单${if (playlistCount > 0) " $playlistCount" else ""}",
-            LibraryFilter.ALBUM to "专辑${if (albumCount > 0) " $albumCount" else ""}",
-            LibraryFilter.ARTIST to "歌手${if (artistCount > 0) " $artistCount" else ""}"
+            LibraryFilter.PLAYLIST to lib.filterPlaylistLabel(playlistCount),
+            LibraryFilter.ALBUM to lib.filterAlbumLabel(albumCount),
+            LibraryFilter.ARTIST to lib.filterArtistLabel(artistCount)
         )
     } else {
         emptyList()
     }
     val visibleFilters = if (selectedFilter == null) filters else filters.filter { it.first == selectedFilter }
     val ownerFilters = listOf(
-        LibraryPlaylistOwnerFilter.MINE to "我创建的",
-        LibraryPlaylistOwnerFilter.OTHERS to "其他"
+        LibraryPlaylistOwnerFilter.MINE to lib.ownerFilterMine,
+        LibraryPlaylistOwnerFilter.OTHERS to lib.ownerFilterOthers
     )
 
     // 增删胶囊时的位移动画：略带回弹但不过冲
@@ -98,9 +104,9 @@ fun LibraryFilterPillsRow(
     val fadeOutSpec = uiSpring<Float>(stiffness = Spring.StiffnessMedium)
 
     LazyRow(
-        modifier = modifier.padding(top = MelodiaSpacing.sm, bottom = 10.dp),
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.padding(top = 2.dp, bottom = 6.dp),
+        contentPadding = PaddingValues(horizontal = MelodiaSpacing.md),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (selectedFilter != null) {
@@ -111,12 +117,12 @@ fun LibraryFilterPillsRow(
                         .pressable(MelodiaPress.Pill) { onClear() }
                         .clip(CircleShape)
                         .background(MelodiaColors.Overlay.copy(alpha = 0.1f))
-                        .size(36.dp),
+                        .size(32.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "清除筛选",
+                        imageVector = MelodiaIcons.Close,
+                        contentDescription = lib.clearFilterDesc,
                         tint = MelodiaColors.PillContent,
                         modifier = Modifier.size(18.dp)
                     )
@@ -138,18 +144,18 @@ fun LibraryFilterPillsRow(
             Box(
                 modifier = Modifier
                     .animateItem(fadeInSpec, placementSpec, fadeOutSpec)
-                    .height(36.dp)
+                    .height(32.dp)
                     .pressable(MelodiaPress.Pill) { onSelect(filter) }
                     .clip(RoundedCornerShape(PillRadius))
                     .background(bgColor)
                     .animateContentSize(uiSpring(stiffness = Spring.StiffnessMedium))
-                    .padding(horizontal = 18.dp),
+                    .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = label,
                     color = contentColor,
-                    fontSize = 14.sp
+                    fontSize = 13.sp
                 )
             }
         }
@@ -170,17 +176,17 @@ fun LibraryFilterPillsRow(
                 Box(
                     modifier = Modifier
                         .animateItem(fadeInSpec, placementSpec, fadeOutSpec)
-                        .height(36.dp)
+                        .height(32.dp)
                         .pressable(MelodiaPress.Pill) { onSelectPlaylistOwnerFilter(ownerFilter) }
                         .clip(RoundedCornerShape(PillRadius))
                         .background(bgColor)
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
                         color = contentColor,
-                        fontSize = 14.sp
+                        fontSize = 13.sp
                     )
                 }
             }
@@ -191,17 +197,17 @@ fun LibraryFilterPillsRow(
                 Box(
                     modifier = Modifier
                         .animateItem(fadeInSpec, placementSpec, fadeOutSpec)
-                        .height(36.dp)
+                        .height(32.dp)
                         .pressable(MelodiaPress.Pill) { onLocalMusicClick() }
                         .clip(RoundedCornerShape(PillRadius))
                         .background(MelodiaColors.Overlay.copy(alpha = 0.1f))
-                        .padding(horizontal = 18.dp),
+                        .padding(horizontal = 14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "本地音乐",
+                        text = lib.localMusicChip,
                         color = MelodiaColors.PillContent,
-                        fontSize = 14.sp
+                        fontSize = 13.sp
                     )
                 }
             }
@@ -214,6 +220,7 @@ fun LibraryFilterPillsRow(
 // ────────────────────────────────────────────────────────────────────────────
 @Composable
 fun NotLoggedInView(onLoginClick: () -> Unit) {
+    val lib = S.library
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -229,7 +236,7 @@ fun NotLoggedInView(onLoginClick: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = Icons.Rounded.Lock,
+                imageVector = MelodiaIcons.Lock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(48.dp)
@@ -239,7 +246,7 @@ fun NotLoggedInView(onLoginClick: () -> Unit) {
         Spacer(modifier = Modifier.height(MelodiaSpacing.lg))
 
         Text(
-            text = "开启您的专属乐库",
+            text = lib.loginCardTitle,
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -249,7 +256,7 @@ fun NotLoggedInView(onLoginClick: () -> Unit) {
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "登录后即可同步您的歌单、收藏的歌手与专辑。",
+            text = lib.loginCardSubtitle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             fontSize = 13.sp,
             textAlign = TextAlign.Center,
@@ -266,7 +273,7 @@ fun NotLoggedInView(onLoginClick: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 48.dp, vertical = 12.dp)
         ) {
             Text(
-                text = "立即登录",
+                text = lib.loginNowButton,
                 color = MaterialTheme.colorScheme.onPrimary,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold
@@ -283,6 +290,7 @@ fun LibraryItemRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val lib = S.library
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -302,7 +310,7 @@ fun LibraryItemRow(
             val shape = if (item.type == LibraryItemType.ARTIST) CircleShape else RoundedCornerShape(RadiusCompact)
 
             SubcomposeAsyncImage(
-                model = "${item.coverUrl}?param=150y150",
+                model = item.coverUrl.toSizedCoverUrl("150y150"),
                 contentDescription = item.title,
                 modifier = Modifier
                     .size(60.dp)
@@ -332,20 +340,19 @@ fun LibraryItemRow(
                 // 如果是置顶条目，显示绿色的置顶图标
                 if (item.isPinned) {
                     Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = "已置顶",
+                        imageVector = MelodiaIcons.PushPin,
+                        contentDescription = lib.pinnedDesc,
                         tint = MelodiaColors.Success,
                         modifier = Modifier
                             .size(13.dp)
                             .padding(end = MelodiaSpacing.xs)
                     )
                 }
+                PlatformBadge(item.platform.takeIf { it == MusicPlatform.KUGOU }, Modifier.padding(end = 6.dp))
 
                 Text(
                     text = when (item.type) {
-                        LibraryItemType.PLAYLIST -> {
-                            if (item.trackCount > 0) "${item.subtitle} • ${item.trackCount}首" else item.subtitle
-                        }
+                        LibraryItemType.PLAYLIST -> lib.itemSubtitleWithCount(item.subtitle, item.trackCount)
                         else -> item.subtitle
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -386,7 +393,7 @@ fun LibraryGridItem(
             LibrarySpecialCover(SpecialCoverKind.Rank, Modifier.fillMaxWidth().aspectRatio(1f))
         } else {
             SubcomposeAsyncImage(
-                model = "${item.coverUrl}?param=300y300",
+                model = item.coverUrl.toSizedCoverUrl("300y300"),
                 contentDescription = item.title,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -413,14 +420,15 @@ fun LibraryGridItem(
         ) {
             if (item.isPinned) {
                 Icon(
-                    imageVector = Icons.Default.PushPin,
-                    contentDescription = "已置顶",
+                    imageVector = MelodiaIcons.PushPin,
+                    contentDescription = S.library.pinnedDesc,
                     tint = MelodiaColors.Success,
                     modifier = Modifier
                         .size(11.dp)
                         .padding(end = MelodiaSpacing.xxs)
                 )
             }
+            PlatformBadge(item.platform.takeIf { it == MusicPlatform.KUGOU }, Modifier.padding(end = 4.dp))
             Text(
                 text = item.subtitle,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -475,7 +483,7 @@ fun DraggablePlaylistRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         SubcomposeAsyncImage(
-            model = "${item.coverUrl}?param=150y150",
+            model = item.coverUrl.toSizedCoverUrl("150y150"),
             contentDescription = item.title,
             modifier = Modifier
                 .size(60.dp)
@@ -499,11 +507,12 @@ fun DraggablePlaylistRow(
 
             Spacer(modifier = Modifier.height(MelodiaSpacing.xs))
 
+            val lib = S.library
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (item.isPinned) {
                     Icon(
-                        imageVector = Icons.Default.PushPin,
-                        contentDescription = "已置顶",
+                        imageVector = MelodiaIcons.PushPin,
+                        contentDescription = lib.pinnedDesc,
                         tint = MelodiaColors.Success,
                         modifier = Modifier
                             .size(13.dp)
@@ -511,7 +520,7 @@ fun DraggablePlaylistRow(
                     )
                 }
                 Text(
-                    text = if (item.trackCount > 0) "${item.subtitle} • ${item.trackCount}首" else item.subtitle,
+                    text = lib.itemSubtitleWithCount(item.subtitle, item.trackCount),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -521,8 +530,8 @@ fun DraggablePlaylistRow(
         }
 
         Icon(
-            imageVector = Icons.Default.Menu,
-            contentDescription = "拖拽调整顺序",
+            imageVector = MelodiaIcons.Menu,
+            contentDescription = S.library.dragReorderDesc,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier
                 .size(44.dp)

@@ -16,14 +16,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
@@ -48,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.plugin.ActivePluginPage
 import com.lin0721.linmusic.core.plugin.PlayerLayoutNode
 import com.lin0721.linmusic.core.plugin.PluginConfirmations
@@ -61,6 +61,7 @@ import com.lin0721.linmusic.core.plugin.PluginPageView
 import com.lin0721.linmusic.core.plugin.PluginTrack
 import com.lin0721.linmusic.core.plugin.layoutShape
 import com.lin0721.linmusic.core.plugin.snapToStep
+import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaOutlinedButton
 import com.lin0721.linmusic.core.ui.components.MelodiaSwitch
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
@@ -68,12 +69,16 @@ import com.lin0721.linmusic.core.ui.components.SongRow
 import com.lin0721.linmusic.core.ui.components.SongRowData
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
 
 private const val DEFAULT_IMAGE_SIZE = 120f
 
 // 插件页面全屏打开，系统返回键关闭
 @Composable
 fun PluginPageDialog(active: ActivePluginPage, host: PluginPageHost, onDismiss: () -> Unit) {
+    val p = S.settingsDetail.plugins
+    val common = S.common
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -81,8 +86,8 @@ fun PluginPageDialog(active: ActivePluginPage, host: PluginPageHost, onDismiss: 
         Surface(color = MelodiaColors.Background, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = MelodiaColors.TextPrimary)
+                    MelodiaIconButton(onClick = onDismiss) {
+                        Icon(MelodiaIcons.ArrowBack, contentDescription = common.back, tint = MelodiaColors.TextPrimary)
                     }
                     Text(active.page.title, color = MelodiaColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
@@ -93,7 +98,7 @@ fun PluginPageDialog(active: ActivePluginPage, host: PluginPageHost, onDismiss: 
                         .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.sm)
                 ) {
                     if (active.root == null) {
-                        Text("页面描述无效：${active.error.orEmpty()}", color = MelodiaColors.Error, fontSize = 14.sp)
+                        Text(p.pageInvalidDescription(active.error.orEmpty()), color = MelodiaColors.Error, fontSize = 14.sp)
                     } else {
                         PluginPageView(active, host, AndroidPluginPageUi, Modifier.fillMaxWidth())
                     }
@@ -108,23 +113,34 @@ fun PluginPageDialog(active: ActivePluginPage, host: PluginPageHost, onDismiss: 
 fun PluginConfirmDialog(confirmations: PluginConfirmations) {
     val request by confirmations.pending.collectAsState()
     val pending = request ?: return
+    val p = S.settingsDetail.plugins
     AlertDialog(
         onDismissRequest = { confirmations.respond(false) },
         title = { Text(pending.title, fontSize = 18.sp, fontWeight = FontWeight.Bold) },
         text = { Text(pending.message, color = MelodiaColors.TextSecondary) },
         confirmButton = {
-            MelodiaTextButton(onClick = { confirmations.respond(true) }) { Text("允许", color = MelodiaColors.AccentText) }
+            MelodiaTextButton(
+                onClick = { confirmations.respond(true) },
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
+            ) {
+                Text(p.pageAllowButton, fontWeight = FontWeight.Bold)
+            }
         },
         dismissButton = {
-            MelodiaTextButton(onClick = { confirmations.respond(false) }) { Text("拒绝", color = MelodiaColors.TextPrimary) }
+            MelodiaTextButton(onClick = { confirmations.respond(false) }) {
+                Text(p.pageDenyButton, color = MaterialTheme.colorScheme.onSurface)
+            }
         },
-        containerColor = MelodiaColors.Background
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = MaterialTheme.shapes.medium
     )
 }
 
 // 插件设置全屏打开，字段由清单决定
 @Composable
 fun PluginSettingsDialog(manifest: PluginManifest, page: ActivePluginPage?, host: PluginPageHost, onDismiss: () -> Unit) {
+    val p = S.settingsDetail.plugins
+    val common = S.common
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -132,10 +148,10 @@ fun PluginSettingsDialog(manifest: PluginManifest, page: ActivePluginPage?, host
         Surface(color = MelodiaColors.Background, modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回", tint = MelodiaColors.TextPrimary)
+                    MelodiaIconButton(onClick = onDismiss) {
+                        Icon(MelodiaIcons.ArrowBack, contentDescription = common.back, tint = MelodiaColors.TextPrimary)
                     }
-                    Text("${manifest.name} 设置", color = MelodiaColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(p.pluginSettingsTitle(manifest.name), color = MelodiaColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
                 Column(
                     modifier = Modifier

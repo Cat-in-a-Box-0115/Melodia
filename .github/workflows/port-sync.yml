@@ -27,7 +27,7 @@ concurrency:
 
 env:
   UPSTREAM_REPO: https://github.com/rinchao0721/Melodia.git
-  UPSTREAM_BRANCH: dev
+  UPSTREAM_BRANCH: main
 
 jobs:
   sync:

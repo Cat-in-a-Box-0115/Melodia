@@ -19,9 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,11 +43,15 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.SearchStrings
 import com.lin0721.linmusic.core.model.Track
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.components.AdaptiveContentWidth
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.DiscoverySectionSkeleton
 import com.lin0721.linmusic.core.ui.components.ErrorState
+import com.lin0721.linmusic.core.ui.components.FilterChipsRow
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.skin.CoverGroup
@@ -67,6 +68,9 @@ import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.search.domain.HotSearch
 import com.lin0721.linmusic.feature.search.domain.PlaylistTag
 import java.util.Locale
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Fire
 
 private val tagFallbackColors = listOf(
     Color(0xFF1E3264),
@@ -91,65 +95,79 @@ internal fun SearchDiscoveryContent(
     onHotSearchClick: (String) -> Unit,
     onPlayFeatured: () -> Unit,
     onPlaylistTagClick: (String) -> Unit,
-    onRetry: () -> Unit
+    onRetry: () -> Unit,
+    discoveryPlatforms: List<MusicPlatform> = emptyList(),
+    selectedDiscoveryPlatform: MusicPlatform = MusicPlatform.NETEASE,
+    onSelectDiscoveryPlatform: ((MusicPlatform) -> Unit)? = null
 ) {
-    when (state) {
-        DiscoveryUiState.Loading -> {
-            Column(modifier = Modifier.fillMaxSize().padding(top = MelodiaSpacing.md)) {
-                DiscoverySectionSkeleton()
-                Spacer(Modifier.height(MelodiaSpacing.lg))
-                DiscoverySectionSkeleton()
-            }
+    val searchStrings = S.search
+    Column(modifier = Modifier.fillMaxSize()) {
+        if (discoveryPlatforms.size > 1 && onSelectDiscoveryPlatform != null) {
+            FilterChipsRow(
+                items = remember(discoveryPlatforms, searchStrings) { discoveryPlatforms.map { searchStrings.platformShortName(it) } },
+                selectedIndex = discoveryPlatforms.indexOf(selectedDiscoveryPlatform).coerceAtLeast(0),
+                onSelected = { idx -> discoveryPlatforms.getOrNull(idx)?.let(onSelectDiscoveryPlatform) },
+                modifier = Modifier.padding(top = MelodiaSpacing.xs, bottom = MelodiaSpacing.xs)
+            )
         }
-        is DiscoveryUiState.Error -> {
-            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                ErrorState(message = state.message, onRetry = onRetry)
+        when (state) {
+            DiscoveryUiState.Loading -> {
+                Column(modifier = Modifier.fillMaxSize().padding(top = MelodiaSpacing.md)) {
+                    DiscoverySectionSkeleton()
+                    Spacer(Modifier.height(MelodiaSpacing.lg))
+                    DiscoverySectionSkeleton()
+                }
             }
-        }
-        is DiscoveryUiState.Success -> {
-            val hotSearches = state.hotSearches.take(HOT_LIST_SIZE)
-            val tagGroups = state.playlistTags.chunked(3)
-            AdaptiveContentWidth {
-                LazyColumn(
-                    contentPadding = PaddingValues(
-                        start = MelodiaSpacing.md,
-                        end = MelodiaSpacing.md,
-                        top = MelodiaSpacing.sm,
-                        bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md
-                    ),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    hotSearches.firstOrNull()?.let { top ->
-                        item(key = "hot_featured") {
-                            FeaturedHotCard(
-                                hot = top,
-                                track = featuredTrack,
-                                onClick = { onHotSearchClick(top.keyword) },
-                                onPlay = onPlayFeatured
-                            )
+            is DiscoveryUiState.Error -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ErrorState(message = state.message, onRetry = onRetry)
+                }
+            }
+            is DiscoveryUiState.Success -> {
+                val hotSearches = state.hotSearches.take(HOT_LIST_SIZE)
+                val tagGroups = state.playlistTags.chunked(3)
+                AdaptiveContentWidth {
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            start = MelodiaSpacing.md,
+                            end = MelodiaSpacing.md,
+                            top = MelodiaSpacing.sm,
+                            bottom = LocalBottomOverlayInset.current + MelodiaSpacing.md
+                        ),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        hotSearches.firstOrNull()?.let { top ->
+                            item(key = "hot_featured") {
+                                FeaturedHotCard(
+                                    hot = top,
+                                    track = featuredTrack,
+                                    onClick = { onHotSearchClick(top.keyword) },
+                                    onPlay = onPlayFeatured
+                                )
+                            }
                         }
-                    }
 
-                    if (hotSearches.size > 1) {
-                        item(key = "hot_header") { SectionHeader("热搜榜") }
-                        itemsIndexed(hotSearches.drop(1), key = { index, _ -> "hot_${index + 2}" }) { index, hot ->
-                            HotSearchRow(
-                                rank = index + 2,
-                                item = hot,
-                                onClick = { onHotSearchClick(hot.keyword) }
-                            )
+                        if (hotSearches.size > 1) {
+                            item(key = "hot_header") { SectionHeader(searchStrings.hotSearchHeader) }
+                            itemsIndexed(hotSearches.drop(1), key = { index, _ -> "hot_${index + 2}" }) { index, hot ->
+                                HotSearchRow(
+                                    rank = index + 2,
+                                    item = hot,
+                                    onClick = { onHotSearchClick(hot.keyword) }
+                                )
+                            }
                         }
-                    }
 
-                    if (tagGroups.isNotEmpty()) {
-                        item(key = "tags_header") { SectionHeader("精品歌单") }
-                        itemsIndexed(tagGroups, key = { index, _ -> "tag_group_$index" }) { groupIndex, group ->
-                            PlaylistTagGroup(
-                                tags = group,
-                                groupIndex = groupIndex,
-                                onClick = onPlaylistTagClick,
-                                modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
-                            )
+                        if (tagGroups.isNotEmpty()) {
+                            item(key = "tags_header") { SectionHeader(searchStrings.hotTagsHeader) }
+                            itemsIndexed(tagGroups, key = { index, _ -> "tag_group_$index" }) { groupIndex, group ->
+                                PlaylistTagGroup(
+                                    tags = group,
+                                    groupIndex = groupIndex,
+                                    onClick = onPlaylistTagClick,
+                                    modifier = Modifier.padding(bottom = MelodiaSpacing.sm)
+                                )
+                            }
                         }
                     }
                 }
@@ -202,8 +220,15 @@ private fun FeaturedHotCard(
             contentAlignment = Alignment.Center
         ) {
             if (coverUrl != null) {
+                val modelUrl = remember(coverUrl) {
+                    if ('?' !in coverUrl && "param=" !in coverUrl && ("126.net" in coverUrl || "163.com" in coverUrl)) {
+                        "$coverUrl?param=200y200"
+                    } else {
+                        coverUrl
+                    }
+                }
                 SubcomposeAsyncImage(
-                    model = "$coverUrl?param=200y200",
+                    model = modelUrl,
                     contentDescription = hot.keyword,
                     contentScale = ContentScale.Crop,
                     loading = { CoverPlaceholder() },
@@ -216,7 +241,7 @@ private fun FeaturedHotCard(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Rounded.Whatshot,
+                        MelodiaIcons.Fire,
                         contentDescription = null,
                         tint = MelodiaColors.OnCoverCard,
                         modifier = Modifier.size(32.dp)
@@ -225,9 +250,10 @@ private fun FeaturedHotCard(
             }
         }
         Spacer(modifier = Modifier.width(14.dp))
+        val searchStrings = S.search
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = listOfNotNull("热搜 No.1", formatHotScore(hot.score)).joinToString(" · "),
+                text = listOfNotNull(searchStrings.hotSearchNo1Tag, formatHotScore(hot.score, searchStrings)).joinToString(" · "),
                 color = secondaryText,
                 fontSize = 12.sp
             )
@@ -258,8 +284,8 @@ private fun FeaturedHotCard(
                 modifier = Modifier.size(40.dp)
             ) {
                 Icon(
-                    Icons.Rounded.PlayArrow,
-                    contentDescription = "播放 ${track.name}",
+                    MelodiaIcons.Play,
+                    contentDescription = searchStrings.playTrackDesc(track.name),
                     tint = if (isCoverBackdrop(CoverGroup.CARDS)) MelodiaColors.OnCoverCardInverse else coverCardFill(animatedBase, 0.3f),
                     modifier = Modifier.size(24.dp)
                 )
@@ -321,7 +347,7 @@ private fun HotSearchRow(
                 )
             }
         }
-        formatHotScore(item.score)?.let { score ->
+        formatHotScore(item.score, S.search)?.let { score ->
             Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
             Text(
                 text = score,
@@ -441,12 +467,6 @@ private fun PlaylistTagCard(
     }
 }
 
-// 热度按万为单位展示，接口缺省为 0 时不显示
-private fun formatHotScore(score: Int): String? = when {
-    score <= 0 -> null
-    score >= 10_000 -> {
-        val wan = score / 10_000.0
-        if (wan >= 100) "${wan.toInt()}万" else String.format(Locale.ROOT, "%.1f万", wan).replace(".0万", "万")
-    }
-    else -> score.toString()
-}
+// 热度格式化，接口缺省为 0 时不显示
+private fun formatHotScore(score: Int, searchStrings: SearchStrings): String? =
+    if (score <= 0) null else searchStrings.formatCompactCount(score.toLong())

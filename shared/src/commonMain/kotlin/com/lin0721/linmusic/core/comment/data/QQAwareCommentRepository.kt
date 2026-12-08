@@ -1,7 +1,9 @@
 package com.lin0721.linmusic.core.comment.data
 
+import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.model.CommentItem
 import com.lin0721.linmusic.core.model.CommentUser
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.source.QQComment
 import com.lin0721.linmusic.core.source.QQCommentApi
 import kotlinx.coroutines.CancellationException
@@ -45,14 +47,16 @@ class QQAwareCommentRepository(
     ): Flow<Result<CommentsV2Data>> {
         if (!isQQThread(threadId)) return netease.getCommentsV2(threadId, pageNo, pageSize, cursor, sortType)
         val topId = threadId.removePrefix(QQ_THREAD_PREFIX).toLongOrNull() ?: 0L
-        if (topId <= 0L) return flowOf(Result.failure(IllegalStateException("未在 QQ 音乐找到这首歌的评论")))
+        if (topId <= 0L) {
+            return flowOf(Result.failure(IllegalStateException(AppI18n.current.social.comment.qqCommentNotFound)))
+        }
         return flow {
             val result = try {
                 Result.success(fetchQQ(topId, pageNo, pageSize, sortType))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Result.failure(IllegalStateException("QQ 音乐评论加载失败", e))
+                Result.failure(IllegalStateException(AppI18n.current.social.comment.qqCommentLoadFailed, e))
             }
             emit(result)
         }
@@ -87,7 +91,7 @@ class QQAwareCommentRepository(
     private fun QQComment.toCommentItem(today: LocalDate): CommentItem = CommentItem(
         // QQ 评论 id 是字符串，界面只用它做列表 key
         commentId = commentid.hashCode().toLong() and 0xFFFFFFFFL,
-        user = CommentUser(nickname = nick, avatarUrl = avatarurl),
+        user = CommentUser(nickname = nick, avatarUrl = avatarurl, platform = MusicPlatform.QQ),
         content = rootcommentcontent.replace(QQ_EMOJI_CODE, "").trim(),
         time = time * 1000,
         timeStr = formatDate(time, today),
@@ -97,10 +101,11 @@ class QQAwareCommentRepository(
     private fun formatDate(epochSeconds: Long, today: LocalDate): String {
         if (epochSeconds <= 0L) return ""
         val date = Instant.ofEpochSecond(epochSeconds).atZone(zone).toLocalDate()
+        val s = AppI18n.current.social.comment
         return when {
-            date == today -> "今天"
-            date.year == today.year -> "${date.monthValue}月${date.dayOfMonth}日"
-            else -> "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+            date == today -> s.qqDateToday
+            date.year == today.year -> s.formatQqDate(null, date.monthValue, date.dayOfMonth)
+            else -> s.formatQqDate(date.year, date.monthValue, date.dayOfMonth)
         }
     }
 
@@ -122,5 +127,5 @@ class QQAwareCommentRepository(
         if (isQQThread(threadId)) unsupported() else netease.deleteComment(threadId, commentId)
 
     private fun <T> unsupported(): Flow<Result<T>> =
-        flowOf(Result.failure(IllegalStateException("QQ 音乐评论只支持浏览")))
+        flowOf(Result.failure(IllegalStateException(AppI18n.current.social.comment.qqCommentReadOnly)))
 }

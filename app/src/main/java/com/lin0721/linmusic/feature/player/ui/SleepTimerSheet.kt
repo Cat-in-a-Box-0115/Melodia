@@ -7,10 +7,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -22,6 +18,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
@@ -32,6 +29,10 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PillRadius
 import com.lin0721.linmusic.core.ui.theme.TimerWarningRed
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Check
+import com.lin0721.linmusic.core.ui.icons.ChevronLeft
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
 
 // ────────────────────────────────────────────────────────────────────────────
 // "定时关闭"睡眠定时器弹层（预设选项 + 自定义时间滚轮）
@@ -43,6 +44,8 @@ fun SleepTimerSheet(
     onSetTimer: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val queueStrings = S.player.queue
+    val commonStrings = S.common
     val timerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -61,9 +64,9 @@ fun SleepTimerSheet(
             if (!isCustomMode) {
                 Text(
                     text = if (sleepTimerRemaining > 0L) {
-                        "定时关闭 (${formatSleepTimerRemaining(sleepTimerRemaining)})"
+                        queueStrings.sleepTimerActiveTitle(formatSleepTimerRemaining(sleepTimerRemaining))
                     } else {
-                        "定时关闭"
+                        queueStrings.sleepTimerTitle
                     },
                     color = MaterialTheme.colorScheme.onSurface,
                     fontSize = 20.sp,
@@ -72,12 +75,12 @@ fun SleepTimerSheet(
                 )
 
                 val options = listOf(
-                    "关闭" to 0,
-                    "10 分钟" to 10,
-                    "15 分钟" to 15,
-                    "30 分钟" to 30,
-                    "45 分钟" to 45,
-                    "1 小时" to 60
+                    queueStrings.timerOff to 0,
+                    queueStrings.timer10Min to 10,
+                    queueStrings.timer15Min to 15,
+                    queueStrings.timer30Min to 30,
+                    queueStrings.timer45Min to 45,
+                    queueStrings.timer1Hour to 60
                 )
                 options.forEach { (label, minutes) ->
                     Row(
@@ -102,7 +105,7 @@ fun SleepTimerSheet(
                         }
                         if (isSelected) {
                             Icon(
-                                imageVector = Icons.Rounded.Check,
+                                imageVector = MelodiaIcons.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -127,13 +130,13 @@ fun SleepTimerSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "自定义时间...",
+                        text = queueStrings.customTimeOption,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 15.sp,
                         modifier = Modifier.weight(1f)
                     )
                     Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
+                        imageVector = MelodiaIcons.ChevronRight,
                         contentDescription = null,
                         tint = MelodiaColors.TextDisabled,
                         modifier = Modifier.size(20.dp)
@@ -155,14 +158,14 @@ fun SleepTimerSheet(
                         modifier = Modifier.size(36.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ChevronLeft,
-                            contentDescription = "返回",
+                            imageVector = MelodiaIcons.ChevronLeft,
+                            contentDescription = commonStrings.back,
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
                     Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
                     Text(
-                        text = "自定义定时关闭",
+                        text = queueStrings.customTimerTitle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold
@@ -190,7 +193,7 @@ fun SleepTimerSheet(
                         )
                         Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
                         Text(
-                            text = "时",
+                            text = queueStrings.unitHour,
                             color = MelodiaColors.TextPrimary.copy(alpha = 0.5f),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -221,7 +224,7 @@ fun SleepTimerSheet(
                         )
                         Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
                         Text(
-                            text = "分",
+                            text = queueStrings.unitMinute,
                             color = MelodiaColors.TextPrimary.copy(alpha = 0.5f),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
@@ -243,9 +246,9 @@ fun SleepTimerSheet(
                         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
                     ) {
                         val quickMinOptions = listOf(
-                            "-15分" to -15,
-                            "+15分" to 15,
-                            "+30分" to 30
+                            queueStrings.deltaMinus15Min to -15,
+                            queueStrings.deltaPlus15Min to 15,
+                            queueStrings.deltaPlus30Min to 30
                         )
                         quickMinOptions.forEach { (label, delta) ->
                             val enabled = customTime.canAdjustMinutes(delta)
@@ -276,13 +279,14 @@ fun SleepTimerSheet(
                         horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
                     ) {
                         val quickHourOptions = listOf(
-                            "-1时" to -60,
-                            "+1时" to 60,
-                            "重置" to 0
+                            queueStrings.deltaMinus1Hour to -60,
+                            queueStrings.deltaPlus1Hour to 60,
+                            queueStrings.resetButton to 0
                         )
                         quickHourOptions.forEach { (label, delta) ->
+                            val isReset = delta == 0
                             val hourDelta = delta / 60
-                            val enabled = label == "重置" || customTime.canAdjustHours(hourDelta)
+                            val enabled = isReset || customTime.canAdjustHours(hourDelta)
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
@@ -290,13 +294,13 @@ fun SleepTimerSheet(
                                     .clip(RoundedCornerShape(PillRadius))
                                     .background(
                                         when {
-                                            label == "重置" -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
+                                            isReset -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)
                                             enabled -> MelodiaColors.Overlay.copy(alpha = 0.05f)
                                             else -> MelodiaColors.Overlay.copy(alpha = 0.02f)
                                         }
                                     )
                                     .clickable(enabled = enabled) {
-                                        if (label == "重置") {
+                                        if (isReset) {
                                             customTime = SleepTimerSelection(hours = 0, minutes = 0)
                                         } else {
                                             customTime = customTime.adjustHours(hourDelta)
@@ -307,7 +311,7 @@ fun SleepTimerSheet(
                                 Text(
                                     text = label,
                                     color = when {
-                                        label == "重置" -> MaterialTheme.colorScheme.primary
+                                        isReset -> MaterialTheme.colorScheme.primary
                                         enabled -> MelodiaColors.TextPrimary.copy(alpha = 0.8f)
                                         else -> MelodiaColors.TextPrimary.copy(alpha = 0.25f)
                                     },
@@ -359,7 +363,7 @@ fun SleepTimerSheet(
                         )
                 ) {
                     Text(
-                        text = if (totalTargetMinutes > 0) "开启定时关闭 (${customTime.hours}时${customTime.minutes}分)" else "请选择时间",
+                        text = if (totalTargetMinutes > 0) queueStrings.startCustomTimer(customTime.hours, customTime.minutes) else queueStrings.selectTimePrompt,
                         color = if (totalTargetMinutes > 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Bold

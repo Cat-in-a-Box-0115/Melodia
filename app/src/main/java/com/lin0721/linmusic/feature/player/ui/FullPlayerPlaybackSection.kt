@@ -11,11 +11,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.ui.components.CoverPreviewBounds
+import com.lin0721.linmusic.core.ui.components.SwipeQueueTarget
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState
+import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlayMode
+import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.core.player.PodcastSeekPolicy
+import com.lin0721.linmusic.core.player.PodcastSpeedPolicy
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 
@@ -39,6 +46,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
     currentKey: Any,
     previousKey: Any? = null,
     nextKey: Any? = null,
+    queueTarget: SwipeQueueTarget? = null,
     // 封面额外水平内缩，面板模式下由 FullPlayerScreen 按可用高度算出
     coverExtraInset: Dp = 0.dp,
     onToggleSidebarFullscreen: (() -> Unit)? = null,
@@ -48,6 +56,8 @@ fun LazyListScope.fullPlayerPlaybackSection(
     playContext: String?,
     podcast: PodcastPlayerState = PodcastPlayerState(),
     onToggleSubscribe: () -> Unit = {},
+    playbackSpeed: Float = PodcastSpeedPolicy.DEFAULT_SPEED,
+    onSpeedClick: (() -> Unit)? = null,
     currentLyricIndex: Int,
     isPlaying: Boolean,
     // 大播放按钮专用：弱网缓冲期间也要立刻显示"暂停中"，不受歌词区仍用的严格 isPlaying 影响
@@ -70,16 +80,31 @@ fun LazyListScope.fullPlayerPlaybackSection(
     onToggleRepeat: () -> Unit,
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
+    personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    onPersonalFmModeClick: (() -> Unit)? = null,
+    onTrashFm: () -> Unit = {},
     onOutputDeviceClick: () -> Unit,
     onQueueClick: () -> Unit,
     onShareClick: () -> Unit,
     connectedDevice: AudioDeviceInfo? = null,
+    remoteDeviceName: String? = null,
     qualityLabel: String? = null,
+    onQualityClick: (() -> Unit)? = null,
     showMiniLyric: Boolean = true,
     baseCoverPadding: Dp = MelodiaSpacing.lg,
     itemGap: Dp = 0.dp,
     fillGap: Dp? = null,
-    fillTail: Dp = 0.dp
+    fillTail: Dp = 0.dp,
+    onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
+    playerButtonLayout: com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig = com.lin0721.linmusic.core.preferences.PlayerButtonLayout.DEFAULT,
+    isIntelligencePreferred: Boolean = false,
+    isHeartModeAvailable: Boolean = true,
+    onToggleIntelligence: () -> Unit = {},
+    sleepTimerActive: Boolean = false,
+    onSleepTimerClick: () -> Unit = {},
+    onCommentsClick: () -> Unit = {},
+    onLyricsClick: () -> Unit = {},
+    onDislikeNotSupported: () -> Unit = {}
 ) {
     fun fillGapItem(index: Int) {
         val gapHeight = fillGap ?: (if (itemGap > 0.dp) itemGap else null) ?: return
@@ -103,12 +128,14 @@ fun LazyListScope.fullPlayerPlaybackSection(
                 currentKey = currentKey,
                 previousKey = previousKey,
                 nextKey = nextKey,
+                queueTarget = queueTarget,
                 coverExtraInset = coverExtraInset,
                 baseCoverPadding = baseCoverPadding,
                 onToggleSidebarFullscreen = onToggleSidebarFullscreen,
                 isSidebarFullscreen = isSidebarFullscreen,
                 onPlaylistClick = onPlaylistClick,
-                onCancelSwipe = onCancelSwipe
+                onCancelSwipe = onCancelSwipe,
+                onCoverLongClick = onCoverLongClick
             )
         }
     }
@@ -124,7 +151,10 @@ fun LazyListScope.fullPlayerPlaybackSection(
             onArtistClick = onArtistClick,
             onAlbumClick = onAlbumClick,
             podcast = podcast,
-            onToggleSubscribe = onToggleSubscribe
+            onToggleSubscribe = onToggleSubscribe,
+            isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM,
+            personalFmMode = personalFmMode,
+            onPersonalFmModeClick = onPersonalFmModeClick
         )
     }
 
@@ -143,10 +173,12 @@ fun LazyListScope.fullPlayerPlaybackSection(
             )
         ) {
             MiniLyricLine(
-                lyrics = songState.lyrics,
+                lyrics = songState.miniLyricLines,
                 currentLyricIndex = currentLyricIndex,
                 isPlaying = isPlaying,
-                onClick = onMiniLyricClick
+                isLoading = songState.isMiniLyricLoading,
+                onClick = onMiniLyricClick,
+                marquee = true
             )
         }
     }
@@ -167,6 +199,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
     fillGapItem(3)
 
     item(key = "controls") {
+        val displayDuration = if (duration > 0L) duration else (songState.songDetail?.dt ?: 0L)
         PlaybackControls(
             isPlaying = playWhenReady,
             onTogglePlay = onTogglePlay,
@@ -179,7 +212,20 @@ fun LazyListScope.fullPlayerPlaybackSection(
             onDisableRoaming = onDisableRoaming,
             isIntelligence = playContext == "intelligence",
             onDisableIntelligence = onDisableIntelligence,
-            showModeButtons = !podcast.isPodcast
+            isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM,
+            onTrashFm = onTrashFm,
+            showModeButtons = !podcast.isPodcast,
+            playerButtonLayout = playerButtonLayout,
+            isLiked = songState.isLiked,
+            onToggleLike = onToggleLike,
+            isIntelligencePreferred = isIntelligencePreferred,
+            isHeartModeAvailable = isHeartModeAvailable,
+            onToggleIntelligence = onToggleIntelligence,
+            onSeekBack = { onSeek(PodcastSeekPolicy.seekBackTarget(currentPositionProvider())) },
+            onSeekForward = { onSeek(PodcastSeekPolicy.seekForwardTarget(currentPositionProvider(), displayDuration)) },
+            sleepTimerActive = sleepTimerActive,
+            onSleepTimerClick = onSleepTimerClick,
+            onDislikeNotSupported = onDislikeNotSupported
         )
     }
 
@@ -191,7 +237,18 @@ fun LazyListScope.fullPlayerPlaybackSection(
             onQueueClick = onQueueClick,
             onShareClick = onShareClick,
             connectedDevice = connectedDevice,
-            qualityLabel = qualityLabel
+            remoteDeviceName = remoteDeviceName,
+            qualityLabel = qualityLabel,
+            onQualityClick = onQualityClick,
+            playerButtonLayout = playerButtonLayout,
+            onMoreClick = onMoreClick,
+            onSleepTimerClick = onSleepTimerClick,
+            sleepTimerActive = sleepTimerActive,
+            onCommentsClick = onCommentsClick,
+            onLyricsClick = onLyricsClick,
+            isPodcast = podcast.isPodcast,
+            playbackSpeed = playbackSpeed,
+            onSpeedClick = onSpeedClick
         )
     }
 

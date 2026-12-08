@@ -35,9 +35,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Checklist
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
@@ -73,16 +70,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.format.formatCompactCount
 import com.lin0721.linmusic.core.model.ArtistAlbum
 import com.lin0721.linmusic.core.model.ArtistInfo
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.DesktopTooltip
 import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
 import com.lin0721.linmusic.desktop.ui.components.uiSpring
+import com.lin0721.linmusic.desktop.ui.share.artistShareInfo
 import com.lin0721.linmusic.desktop.ui.components.uiTween
 import com.lin0721.linmusic.desktop.ui.palette.FallbackCoverPalette
 import com.lin0721.linmusic.desktop.ui.palette.extractCoverPaletteFromUrl
@@ -93,6 +94,7 @@ import com.lin0721.linmusic.desktop.ui.library.CreatePlaylistDialog
 import com.lin0721.linmusic.desktop.ui.library.EMPTY_NAME_MESSAGE
 import com.lin0721.linmusic.desktop.ui.library.LibrarySearchInput
 import com.lin0721.linmusic.feature.playlist.presentation.TrackSelection
+import com.lin0721.linmusic.desktop.ui.track.PlatformBadge
 import com.lin0721.linmusic.desktop.ui.track.TrackActions
 import com.lin0721.linmusic.desktop.ui.track.TrackRowSelection
 import com.lin0721.linmusic.desktop.ui.track.TrackSelectionBar
@@ -102,6 +104,9 @@ import com.lin0721.linmusic.feature.artist.ui.ArtistUiState
 import com.lin0721.linmusic.feature.artist.ui.ArtistViewModel
 import java.time.Instant
 import java.time.ZoneId
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Checklist
 
 // 距离列表底部还剩几项时加载下一页
 private const val LOAD_MORE_THRESHOLD = 6
@@ -118,17 +123,25 @@ private val PlayButtonSize = 56.dp
 private val StickyBarHeight = 64.dp
 private val StickyPlayButtonSize = 48.dp
 
-private enum class ArtistTab(val label: String) { SONGS("歌曲"), ALBUMS("专辑"), ABOUT("简介") }
+private enum class ArtistTab(private val labelProvider: () -> String) {
+    SONGS({ AppI18n.current.explore.music.songsTitle }),
+    ALBUMS({ AppI18n.current.artist.tabAlbums }),
+    ABOUT({ AppI18n.current.desktop.artistTabAbout });
+
+    val label: String get() = labelProvider()
+}
 
 @Composable
 fun ArtistPage(
     artistId: Long,
     viewModel: ArtistViewModel,
     controller: PlaybackController,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    entityId: String? = null
 ) {
-    LaunchedEffect(artistId) {
-        viewModel.loadArtistDataIfNeeded(artistId)
+    LaunchedEffect(artistId, entityId) {
+        if (entityId != null) viewModel.loadArtistDataIfNeeded(entityId)
+        else viewModel.loadArtistDataIfNeeded(artistId)
     }
     val uiState by viewModel.uiState.collectAsState()
 
@@ -137,14 +150,22 @@ fun ArtistPage(
         is ArtistUiState.Error -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(state.message, color = DesktopColors.TextGray)
-                TextButton(onClick = { viewModel.loadArtistData(artistId) }) {
-                    Text("重试", color = DesktopColors.TextPrimary)
+                TextButton(onClick = {
+                    if (entityId != null) viewModel.loadArtistData(entityId)
+                    else viewModel.loadArtistData(artistId)
+                }) {
+                    Text(S.common.retry, color = DesktopColors.TextPrimary)
                 }
             }
         }
         is ArtistUiState.Success -> {
             // 单例 ViewModel 在切换歌手的瞬间仍持有上一位歌手，避免闪现旧内容
-            if (state.artist.id != artistId) {
+            val stale = if (entityId != null) {
+                state.artistEntityId != entityId
+            } else {
+                state.artist.id != artistId
+            }
+            if (stale) {
                 Loading(modifier)
                 return
             }
@@ -170,19 +191,38 @@ private fun ArtistContent(
 ) {
     val navigator = LocalDesktopNavigator.current
     val nowPlaying by controller.nowPlaying.collectAsState()
+    val profile by viewModel.userProfile.collectAsState()
+    val kugouAccount by viewModel.kugouAccount.collectAsState()
+    val isKugouEnabled by viewModel.isKugouEnabled.collectAsState()
     val blockedIds by viewModel.blockedArtistIds.collectAsState()
     val likedSongIds by viewModel.likedSongIds.collectAsState()
     val collectState by viewModel.collectState.collectAsState()
     val songSearch by viewModel.songSearch.collectAsState()
     val selection by viewModel.selection.collectAsState()
     val importState by viewModel.importState.collectAsState()
-    var showBatchCreate by remember(state.artist.id) { mutableStateOf(false) }
-    var tab by rememberSaveable(state.artist.id) { mutableStateOf(ArtistTab.SONGS) }
+
+    val isKugou = state.platform == MusicPlatform.KUGOU
+    val activeKugou = kugouAccount?.takeIf { isKugouEnabled }
+    val availableCreatePlatforms = remember(profile, activeKugou) {
+        buildList {
+            if (profile != null) add(MusicPlatform.NETEASE)
+            if (activeKugou != null) add(MusicPlatform.KUGOU)
+        }
+    }
+    val pageKey = state.artistEntityId.ifBlank { state.artist.id.toString() }
+
+    var showBatchCreate by remember(pageKey) { mutableStateOf(false) }
+    var tab by rememberSaveable(pageKey) { mutableStateOf(ArtistTab.SONGS) }
     val songsShown = if (songSearch.active) songSearch.results else state.topSongs
 
     val onToggleFollow = {
-        if (navigator.isLoggedIn) viewModel.toggleFollow(state.artist.id) else navigator.showMessage("请先登录账号")
+        if (isKugou) {
+            if (activeKugou != null) viewModel.toggleFollow(state.artist.id) else navigator.showMessage(AppI18n.current.artist.toastLoginKugouFirst)
+        } else {
+            if (navigator.isLoggedIn) viewModel.toggleFollow(state.artist.id) else navigator.showMessage(AppI18n.current.artist.toastLoginRequired)
+        }
     }
+    val shareInfo = remember(state) { artistShareInfo(state) }
     val onPlayHot = {
         state.topSongs.firstOrNull()?.let { viewModel.playSongInList(it, state.topSongs) } ?: Unit
     }
@@ -190,6 +230,7 @@ private fun ArtistContent(
     val actions = rememberTrackActions(
         likedSongIds = likedSongIds,
         collectState = collectState,
+        onQuickLike = viewModel::quickLike,
         onToggleLike = viewModel::toggleLikeSong,
         onPlayNext = viewModel::addTrackToPlayNext,
         onPrepareCollect = viewModel::prepareCollectDialog,
@@ -198,7 +239,7 @@ private fun ArtistContent(
     )
 
     val backdropUrl = remember(state.artist) { state.artist.cover.ifBlank { state.artist.avatar } }
-    var heroBase by remember(state.artist.id) { mutableStateOf(FallbackCoverPalette.base) }
+    var heroBase by remember(pageKey) { mutableStateOf(FallbackCoverPalette.base) }
     LaunchedEffect(backdropUrl) {
         if (backdropUrl.isNotBlank()) heroBase = extractCoverPaletteFromUrl(backdropUrl).base
     }
@@ -209,8 +250,8 @@ private fun ArtistContent(
     val barHeightPx = with(density) { StickyBarHeight.roundToPx() }
     val playButtonBottomPx = with(density) { (ActionBarVerticalPadding + PlayButtonSize).roundToPx() }
     // 恢复页面现场时列表直接停在中间，大标题不会再测一次，高度要随现场保存
-    var backdropHeightPx by rememberSaveable(state.artist.id) { mutableIntStateOf(0) }
-    var headerHeightPx by rememberSaveable(state.artist.id) { mutableIntStateOf(0) }
+    var backdropHeightPx by rememberSaveable(pageKey) { mutableIntStateOf(0) }
+    var headerHeightPx by rememberSaveable(pageKey) { mutableIntStateOf(0) }
 
     val showTitleBar by remember(barHeightPx) {
         derivedStateOf { backdropHeightPx > 0 && listState.scrolledPast(backdropHeightPx - barHeightPx) }
@@ -249,6 +290,7 @@ private fun ArtistContent(
                         onPlayHot = onPlayHot,
                         onToggleFollow = onToggleFollow,
                         onToggleBlock = { viewModel.toggleBlockArtist(state.artist.id) },
+                        onShare = shareInfo?.let { info -> { navigator.openCollectionShareCard(info) } },
                         onHeaderHeightChanged = { headerHeightPx = it },
                         onBackdropHeightChanged = { backdropHeightPx = it }
                     )
@@ -284,10 +326,14 @@ private fun ArtistContent(
                                     onImportTo = { target -> viewModel.batchAddToPlaylist(target.id) },
                                     onCreateImport = { showBatchCreate = true },
                                     onLike = viewModel::batchLike,
-                                    onDownload = { viewModel.batchDownload(navigator.downloadLevel) },
+                                    onDownload = { level ->
+                                        if (isKugou) navigator.showMessage(AppI18n.current.desktop.artistKugouDownloadUnsupportedToast)
+                                        else viewModel.batchDownload(level)
+                                    },
                                     onRemove = {},
                                     onExit = viewModel::exitSelection,
-                                    modifier = Modifier.padding(horizontal = ContentPadding - 16.dp)
+                                    modifier = Modifier.padding(horizontal = ContentPadding - 16.dp),
+                                    onImportToUnified = { target -> viewModel.batchAddToUnifiedPlaylist(target.id) }
                                 )
                             } else {
                                 SongsToolbar(
@@ -301,8 +347,15 @@ private fun ArtistContent(
                             songSearch.active && songSearch.isLoading -> loadingItem("songs_search_loading")
                             songSearch.active && songSearch.errorMessage != null ->
                                 emptyItem("songs_search_error", songSearch.errorMessage.orEmpty())
-                            songsShown.isEmpty() -> emptyItem("songs_empty", if (songSearch.active) "没有找到相关歌曲" else "暂无歌曲")
-                            else -> trackItems(songsShown, nowPlaying?.songId, actions, selection, viewModel::toggleSelected) {
+                            songsShown.isEmpty() -> emptyItem("songs_empty", if (songSearch.active) AppI18n.current.artist.emptySearchResult else AppI18n.current.artist.emptySongs)
+                            else -> trackItems(
+                                tracks = songsShown,
+                                currentSongId = nowPlaying?.songId,
+                                actions = actions,
+                                selection = selection,
+                                albumEntityIds = state.albumEntityIds,
+                                onToggleSelected = viewModel::toggleSelected
+                            ) {
                                 viewModel.playSongInList(it, songsShown)
                             }
                         }
@@ -316,16 +369,30 @@ private fun ArtistContent(
                                 horizontalArrangement = Arrangement.spacedBy(16.dp)
                             ) {
                                 rows[rowIndex].forEach { album ->
-                                    AlbumCard(album) { navigator.openAlbum(album.id, album.name) }
+                                    val albumEntityId = state.albumEntityIds[album.id]
+                                    AlbumCard(album) {
+                                        if (albumEntityId != null) {
+                                            navigator.openPlaylistEntity(albumEntityId, album.name, true)
+                                        } else {
+                                            navigator.openAlbum(album.id, album.name)
+                                        }
+                                    }
                                 }
                             }
                         }
                         if (state.albumsLoadingMore) loadingItem("albums_loading")
-                        if (state.albums.isEmpty()) emptyItem("albums_empty", "暂无专辑")
+                        if (state.albums.isEmpty()) emptyItem("albums_empty", AppI18n.current.artist.emptyAlbums)
                     }
                     ArtistTab.ABOUT -> {
                         item(key = "about") {
-                            AboutSection(state.artist.briefDesc, state.similarArtists) { navigator.openArtist(it.id, it.name) }
+                            AboutSection(state.artist.briefDesc, state.similarArtists) { similar ->
+                                val eid = state.similarArtistEntityIds[similar.id]
+                                if (eid != null) {
+                                    navigator.openArtistEntity(eid, similar.name)
+                                } else {
+                                    navigator.openArtist(similar.id, similar.name)
+                                }
+                            }
                         }
                     }
                 }
@@ -335,9 +402,15 @@ private fun ArtistContent(
                     onDismiss = { showBatchCreate = false },
                     onCreate = { name, isPrivate ->
                         showBatchCreate = false
-                        viewModel.batchCreatePlaylistAndAdd(name, isPrivate)
+                        val target = availableCreatePlatforms.firstOrNull() ?: MusicPlatform.NETEASE
+                        viewModel.batchCreatePlaylistAndAdd(name, isPrivate, target)
                     },
-                    onEmptyName = { navigator.showMessage(EMPTY_NAME_MESSAGE) }
+                    onEmptyName = { navigator.showMessage(EMPTY_NAME_MESSAGE) },
+                    availablePlatforms = availableCreatePlatforms,
+                    onCreateForPlatform = { name, isPrivate, targetPlatform ->
+                        showBatchCreate = false
+                        viewModel.batchCreatePlaylistAndAdd(name, isPrivate, targetPlatform)
+                    }
                 )
             }
             Box(Modifier.fillMaxWidth().clipToBounds()) {
@@ -366,6 +439,7 @@ private fun LazyListScope.trackItems(
     currentSongId: Long?,
     actions: TrackActions,
     selection: TrackSelection,
+    albumEntityIds: Map<Long, String>,
     onToggleSelected: (Long) -> Unit,
     onPlay: (Track) -> Unit
 ) {
@@ -373,6 +447,7 @@ private fun LazyListScope.trackItems(
         TrackRow(
             index = index,
             track = track,
+            qualitySongId = track.id.takeIf { it > 0L },
             isCurrent = currentSongId == track.id,
             onPlay = { onPlay(track) },
             actions = actions,
@@ -384,7 +459,8 @@ private fun LazyListScope.trackItems(
                 )
             } else {
                 null
-            }
+            },
+            albumEntityIds = albumEntityIds
         )
     }
 }
@@ -406,13 +482,13 @@ private fun SongsToolbar(query: String, onQueryChange: (String) -> Unit, onEnter
                 showClear = query.isNotEmpty(),
                 onQueryChange = onQueryChange,
                 onClear = { onQueryChange("") },
-                placeholder = "搜索歌手的歌曲"
+                placeholder = S.artist.searchSongsPlaceholder
             )
         }
         Spacer(Modifier.weight(1f))
-        DesktopTooltip("多选") {
+        DesktopTooltip(S.podcast.multiSelect) {
             IconButton(onClick = onEnterSelection) {
-                Icon(Icons.Rounded.Checklist, "多选", tint = DesktopColors.TextGray, modifier = Modifier.size(24.dp))
+                Icon(MelodiaIcons.Checklist, S.podcast.multiSelect, tint = DesktopColors.TextGray, modifier = Modifier.size(24.dp))
             }
         }
     }
@@ -459,7 +535,7 @@ private fun ArtistStickyBar(
             enter = fadeIn(uiTween(STICKY_BAR_ANIMATION_MS)) + expandHorizontally(uiTween(STICKY_BAR_ANIMATION_MS)),
             exit = fadeOut(uiTween(STICKY_BAR_ANIMATION_MS)) + shrinkHorizontally(uiTween(STICKY_BAR_ANIMATION_MS))
         ) {
-            PlayCircleButton(StickyPlayButtonSize, 28.dp, onPlay, Modifier.padding(end = 12.dp))
+            PlayCircleButton(StickyPlayButtonSize, 21.dp, onPlay, Modifier.padding(end = 12.dp))
         }
         Text(
             name,
@@ -471,19 +547,19 @@ private fun ArtistStickyBar(
             modifier = Modifier.weight(1f, fill = false)
         )
         Spacer(Modifier.width(16.dp))
-        HeaderButton(if (isFollowed) "已关注" else "关注", onToggleFollow)
+        HeaderButton(if (isFollowed) S.artist.followedButton else S.artist.followButton, onToggleFollow)
     }
 }
 
 @Composable
 private fun PlayCircleButton(size: Dp, iconSize: Dp, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    DesktopTooltip("播放热门歌曲") {
+    DesktopTooltip(S.desktop.artistPlayHotSongsDesc) {
         Box(
             modifier.size(size).clip(CircleShape).background(DesktopColors.Accent)
                 .pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.PlayArrow, "播放热门歌曲", tint = DesktopColors.TextPrimary, modifier = Modifier.size(iconSize))
+            Icon(MelodiaIcons.Play, S.desktop.artistPlayHotSongsDesc, tint = DesktopColors.OnAccent, modifier = Modifier.size(iconSize))
         }
     }
 }
@@ -495,6 +571,7 @@ private fun ArtistHeader(
     onPlayHot: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleBlock: () -> Unit,
+    onShare: (() -> Unit)?,
     onHeaderHeightChanged: (Int) -> Unit,
     onBackdropHeightChanged: (Int) -> Unit
 ) {
@@ -505,9 +582,10 @@ private fun ArtistHeader(
                 .onSizeChanged { onBackdropHeightChanged(it.height) }
         ) {
             val backdrop = artist.cover.ifBlank { artist.avatar }
+            val isKugou = state.platform == MusicPlatform.KUGOU
             if (backdrop.isNotBlank()) {
                 AsyncImage(
-                    model = if (backdrop.startsWith("http") && !backdrop.contains("?")) "$backdrop?param=1200y600" else backdrop,
+                    model = if (!isKugou && backdrop.startsWith("http") && !backdrop.contains("?")) "$backdrop?param=1200y600" else backdrop,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -519,18 +597,24 @@ private fun ArtistHeader(
                 )
             )
             Column(Modifier.align(Alignment.BottomStart).padding(ContentPadding)) {
-                Text(
-                    artist.name,
-                    color = DesktopColors.TextPrimary,
-                    fontSize = 48.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        artist.name,
+                        color = DesktopColors.TextPrimary,
+                        fontSize = 48.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (isKugou) {
+                        PlatformBadge(MusicPlatform.KUGOU, Modifier.padding(start = 12.dp))
+                    }
+                }
                 val subtitle = listOfNotNull(
                     artist.trans?.takeIf { it.isNotBlank() },
                     artist.alias?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }?.joinToString(" / "),
-                    state.fansCount.takeIf { it > 0 }?.let { "${formatCompactCount(it)} 粉丝" }
+                    state.fansCount.takeIf { it > 0 }?.let { S.desktop.artistFansCount(formatCompactCount(it)) }
                 ).joinToString(" · ")
                 if (subtitle.isNotBlank()) {
                     Text(subtitle, color = DesktopColors.TextGray, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -548,10 +632,11 @@ private fun ArtistHeader(
                     .clickable(enabled = state.topSongs.isNotEmpty(), onClick = onPlayHot),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.PlayArrow, "播放热门歌曲", tint = DesktopColors.TextPrimary, modifier = Modifier.size(32.dp))
+                Icon(MelodiaIcons.Play, S.desktop.artistPlayHotSongsDesc, tint = DesktopColors.OnAccent, modifier = Modifier.size(32.dp))
             }
-            HeaderButton(if (state.isFollowed) "已关注" else "关注", onToggleFollow)
-            HeaderButton(if (isBlocked) "取消屏蔽" else "屏蔽", onToggleBlock)
+            HeaderButton(if (state.isFollowed) S.artist.followedButton else S.artist.followButton, onToggleFollow)
+            HeaderButton(if (isBlocked) S.artist.unblockDesc else S.desktop.artistBlockAction, onToggleBlock)
+            if (onShare != null) HeaderButton(S.playlist.shareAction, onShare)
         }
     }
 }
@@ -612,7 +697,7 @@ private fun AlbumCard(album: ArtistAlbum, onClick: () -> Unit) {
             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).year.toString()
         }
         Text(
-            listOfNotNull(year, album.size.takeIf { it > 0 }?.let { "$it 首" }).joinToString(" · "),
+            listOfNotNull(year, album.size.takeIf { it > 0 }?.let { S.common.linkSongCount(it) }).joinToString(" · "),
             color = DesktopColors.TextGray,
             fontSize = 12.sp,
             maxLines = 1
@@ -626,9 +711,9 @@ private fun AboutSection(briefDesc: String, similar: List<ArtistInfo>, onArtistC
         Column(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(DesktopColors.CardSurface).padding(20.dp)
         ) {
-            Text("简介", color = DesktopColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(S.desktop.artistTabAbout, color = DesktopColors.TextPrimary, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(
-                briefDesc.trim().ifBlank { "暂无艺人简介信息" },
+                briefDesc.trim().ifBlank { S.artist.noBioFallback },
                 color = DesktopColors.TextGray,
                 fontSize = 14.sp,
                 lineHeight = 22.sp,
@@ -637,7 +722,7 @@ private fun AboutSection(briefDesc: String, similar: List<ArtistInfo>, onArtistC
         }
         if (similar.isNotEmpty()) {
             Text(
-                "相似歌手",
+                S.desktop.artistSimilarArtistsTitle,
                 color = DesktopColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,

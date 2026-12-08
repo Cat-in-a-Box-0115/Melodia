@@ -1,5 +1,7 @@
 package com.lin0721.linmusic.core.ui.components
 
+import com.lin0721.linmusic.core.ui.theme.melodiaNumberStyle
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.expandHorizontally
@@ -12,13 +14,16 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -27,15 +32,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.rounded.DownloadDone
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +70,11 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import com.lin0721.linmusic.core.download.DownloadPreferences
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.download.DownloadRecord
+import com.lin0721.linmusic.core.songquality.SongQualityCache
+import com.lin0721.linmusic.core.songquality.rememberSongQualityBadge
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.interaction.copyOnLongClick
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
@@ -85,6 +89,11 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Downloaded
+import com.lin0721.linmusic.core.ui.icons.DownloadedFuzzy
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Menu
 
 // 歌曲行的轻量 UI 数据模型，各调用方把自己的领域模型（Track/QueueItem 等）映射到这里
 data class SongRowData(
@@ -94,21 +103,32 @@ data class SongRowData(
     val coverUrl: String?,
     val isVip: Boolean = false,
     val durationText: String? = null,
-    // 外部平台来源：品牌色圆点加灰字
-    val platformTag: String? = null,
-    val platformTagColorArgb: Long? = null,
+    // 外部平台来源：品牌色圆点加灰字，与当前账号同平台时不显示
+    val platform: MusicPlatform? = null,
     // 长按复制的歌手文本，为空时复制展示的 artist（artist 掺了专辑等附加信息时单独指定）
-    val copyArtist: String? = null
+    val copyArtist: String? = null,
+    // 网易云歌曲 id，非空时按开关显示最高音质徽标；外部平台、播客留空
+    val qualitySongId: Long? = null,
+    // 接口自带的最高音质等级，有值时不再补查
+    val maxBrLevel: String? = null,
+    // 本地未匹配歌曲的推断音质等级
+    val localQualityLevel: String? = null,
+    // 副标题行歌手名后的附加信息（如播客时长与播放进度）
+    val subtitleSuffix: String? = null
 )
 
 // 离线不可播放的歌曲行置灰程度
 private const val DISABLED_ROW_ALPHA = 0.38f
+
+// 模糊匹配的已下载标记色
+private val FuzzyMatchedTint = Color(0xFF3B82F6)
 
 // 多选复选框展开/收起时长，与多选浮层的进出动画一致
 private const val SELECTION_ANIM_MS = 250
 
 // 通用歌曲行：Playlist/Artist/Home/Search 共用，compact 控制紧凑尺寸，index 控制是否显示序号列，enabled 为假时置灰且不响应点击，
 // copyable 为真时长按歌名/歌手文字分别复制
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
     data: SongRowData,
@@ -117,6 +137,7 @@ fun SongRow(
     compact: Boolean = false,
     index: Int? = null,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
     onArtistClick: (() -> Unit)? = null,
     showDownloadBadge: Boolean = true,
     enabled: Boolean = true,
@@ -125,6 +146,9 @@ fun SongRow(
     selectionChecked: Boolean? = null,
     // 列表最大序号的位数，序号列按它留宽，整列才对齐
     indexDigits: Int = 2,
+    bottomSlot: (@Composable ColumnScope.() -> Unit)? = null,
+    // 歌手行尾部内联附加内容，保持歌曲行严格两行高度
+    subtitleTrailingSlot: (@Composable RowScope.() -> Unit)? = null,
     trailingSlot: @Composable RowScope.() -> Unit = {}
 ) {
     // 平板 Expanded 断点下行高/封面/字号统一加码，结构不变
@@ -161,11 +185,17 @@ fun SongRow(
         else -> 10.dp
     }
 
+    val clickModifier = if (onLongClick != null) {
+        Modifier.combinedClickable(enabled = enabled, onClick = onClick, onLongClick = onLongClick)
+    } else {
+        Modifier.clickable(enabled = enabled, onClick = onClick)
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else DISABLED_ROW_ALPHA)
-            .clickable(enabled = enabled, onClick = onClick)
+            .then(clickModifier)
             .padding(horizontal = MelodiaSpacing.md, vertical = densityScaled(verticalPadding)),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -205,6 +235,15 @@ fun SongRow(
         )
         Spacer(Modifier.width(coverSpacing))
 
+        val downloadPreferences: DownloadPreferences = koinInject()
+        val qualitySongId = data.qualitySongId?.takeIf { it > 0 && data.platform == null }
+        val downloadBadgeRecord = if (showDownloadBadge) rememberVerifiedDownloadRecord(downloadPreferences, data.id) else null
+        val qualityDownloadRecord = when {
+            qualitySongId == null -> null
+            showDownloadBadge && qualitySongId == data.id -> downloadBadgeRecord
+            else -> rememberVerifiedDownloadRecord(downloadPreferences, qualitySongId)
+        }
+
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (isActive) {
@@ -220,20 +259,11 @@ fun SongRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f, fill = false)
-                        .then(if (copyable && enabled) Modifier.copyOnLongClick(data.title, "歌名", onClick) else Modifier)
+                        .then(if (copyable && enabled) Modifier.copyOnLongClick(data.title, S.coreUi.copyLabelTitle, onClick) else Modifier)
                 )
-                if (!data.platformTag.isNullOrBlank()) {
+                if (showsPlatformBadge(data.platform)) {
                     Spacer(Modifier.width(6.dp))
-                    data.platformTagColorArgb?.let { argb ->
-                        Spacer(Modifier.size(6.dp).background(Color(argb), CircleShape))
-                        Spacer(Modifier.width(4.dp))
-                    }
-                    Text(
-                        text = data.platformTag,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        maxLines = 1
-                    )
+                    PlatformSourceTag(data.platform)
                 } else if (data.isVip) {
                     Spacer(Modifier.width(6.dp))
                     Box(
@@ -253,18 +283,35 @@ fun SongRow(
                 }
             }
             Spacer(Modifier.height(MelodiaSpacing.xxs))
-            Text(
-                text = data.artist,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = artistFontSize,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = when {
-                    copyable && enabled -> Modifier.copyOnLongClick(data.copyArtist ?: data.artist, "歌手", onArtistClick ?: onClick)
-                    onArtistClick != null && enabled -> Modifier.clickable { onArtistClick() }
-                    else -> Modifier
-                }
+            val effectiveLocalLevel = if (data.platform == null) data.localQualityLevel else null
+            val qualityBadge = rememberSongQualityBadge(
+                cache = koinInject<SongQualityCache>(),
+                songId = qualitySongId,
+                exactLevel = data.maxBrLevel,
+                downloadedLevel = qualityDownloadRecord?.quality,
+                localLevel = effectiveLocalLevel
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedSongQualityBadge(qualityBadge)
+                Text(
+                    text = data.artist,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = artistFontSize,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(
+                            when {
+                                copyable && enabled -> Modifier.copyOnLongClick(data.copyArtist ?: data.artist, S.coreUi.copyLabelArtist, onArtistClick ?: onClick)
+                                onArtistClick != null && enabled -> Modifier.clickable { onArtistClick() }
+                                else -> Modifier
+                            }
+                        )
+                )
+                subtitleTrailingSlot?.invoke(this)
+            }
+            bottomSlot?.invoke(this)
         }
 
         if (data.durationText != null) {
@@ -272,37 +319,45 @@ fun SongRow(
                 text = data.durationText,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
+                style = melodiaNumberStyle(),
                 modifier = Modifier.padding(start = MelodiaSpacing.sm)
             )
         }
 
-        if (showDownloadBadge) {
-            val downloadPreferences: DownloadPreferences = koinInject()
-            val record by remember(downloadPreferences, data.id) {
-                derivedStateOf { downloadPreferences.recordsByIdSnapshot[data.id] }
-            }
-            var isDownloaded by remember(data.id, record?.mediaStoreUri) {
-                mutableStateOf(record != null && downloadPreferences.isUriVerifiedCached(record!!.mediaStoreUri))
-            }
-            if (record != null && !isDownloaded) {
-                LaunchedEffect(data.id, record?.mediaStoreUri) {
-                    isDownloaded = downloadPreferences.findVerifiedRecord(data.id) != null
-                }
-            }
-            if (isDownloaded) {
-                Icon(
-                    Icons.Rounded.DownloadDone,
-                    contentDescription = "已下载",
-                    tint = MelodiaColors.Success,
-                    modifier = Modifier
-                        .padding(start = MelodiaSpacing.xs)
-                        .size(16.dp)
-                )
-            }
+        if (downloadBadgeRecord != null) {
+            val fuzzy = downloadBadgeRecord.fuzzyMatched
+            Icon(
+                if (fuzzy) MelodiaIcons.DownloadedFuzzy else MelodiaIcons.Downloaded,
+                contentDescription = if (fuzzy) S.coreUi.downloadedFuzzyDesc else S.coreUi.downloadedDesc,
+                tint = if (fuzzy) FuzzyMatchedTint else MelodiaColors.Success,
+                modifier = Modifier
+                    .padding(start = MelodiaSpacing.xs)
+                    .size(16.dp)
+            )
         }
 
         trailingSlot()
     }
+}
+
+@Composable
+private fun rememberVerifiedDownloadRecord(
+    downloadPreferences: DownloadPreferences,
+    songId: Long?
+): DownloadRecord? {
+    val id = songId ?: return null
+    val record by remember(downloadPreferences, id) {
+        derivedStateOf { downloadPreferences.recordsByIdSnapshot[id] }
+    }
+    var verified by remember(id, record?.mediaStoreUri) {
+        mutableStateOf(record != null && downloadPreferences.isUriVerifiedCached(record!!.mediaStoreUri))
+    }
+    if (record != null && !verified) {
+        LaunchedEffect(id, record?.mediaStoreUri) {
+            verified = downloadPreferences.findVerifiedRecord(id) != null
+        }
+    }
+    return if (verified) record else null
 }
 
 private fun normalizeRowCoverUrl(url: String?): String? {
@@ -464,7 +519,7 @@ fun DraggableSongRow(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        if (isPlaying) Icons.Rounded.GraphicEq else Icons.Rounded.PlayArrow,
+                        if (isPlaying) MelodiaIcons.Recognition else MelodiaIcons.Play,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
@@ -476,28 +531,60 @@ fun DraggableSongRow(
         Spacer(Modifier.width(12.dp))
 
         Column(modifier = Modifier.weight(1f)) {
-            Text(
-                data.title,
-                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                fontSize = 14.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    data.title,
+                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    fontSize = 14.sp,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (showsPlatformBadge(data.platform)) {
+                    Spacer(Modifier.width(6.dp))
+                    PlatformSourceTag(data.platform)
+                }
+            }
             Spacer(Modifier.height(2.dp))
-            Text(
-                data.artist,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            val downloadPreferences: DownloadPreferences = koinInject()
+            val qualitySongId = data.qualitySongId?.takeIf { it > 0 && data.platform == null }
+            val qualityDownloadRecord = rememberVerifiedDownloadRecord(downloadPreferences, qualitySongId)
+            val effectiveLocalLevel = if (data.platform == null) data.localQualityLevel else null
+            val qualityBadge = rememberSongQualityBadge(
+                cache = koinInject<SongQualityCache>(),
+                songId = qualitySongId,
+                exactLevel = data.maxBrLevel,
+                downloadedLevel = qualityDownloadRecord?.quality,
+                localLevel = effectiveLocalLevel
             )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AnimatedSongQualityBadge(qualityBadge)
+                Text(
+                    data.artist,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (!data.subtitleSuffix.isNullOrBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        data.subtitleSuffix,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
         }
 
         // 拖拽手柄
 
         Icon(
-            Icons.Default.Menu,
+            MelodiaIcons.Menu,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier

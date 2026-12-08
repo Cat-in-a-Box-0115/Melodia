@@ -20,8 +20,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.LocalStrings
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.core.player.PodcastSeekPolicy
+import com.lin0721.linmusic.core.ui.font.ResolvedFonts
 import com.lin0721.linmusic.core.ui.skin.Skin
 import com.lin0721.linmusic.core.ui.theme.MelodiaPalette
 import com.lin0721.linmusic.desktop.app.WindowBounds
@@ -35,6 +39,7 @@ import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.components.LocalWindowEffects
 import com.lin0721.linmusic.desktop.ui.components.UiMotion
 import com.lin0721.linmusic.desktop.ui.theme.MelodiaDesktopTheme
+import com.lin0721.linmusic.desktop.ui.track.CollectToPlaylistPopup
 import com.lin0721.linmusic.feature.player.ui.PlayerViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -68,6 +73,7 @@ fun MiniPlayerWindow(
     uiScale: Float,
     palette: MelodiaPalette,
     skin: Skin?,
+    fonts: ResolvedFonts = ResolvedFonts(),
     uiMotion: UiMotion,
     windowEffects: WindowEffects,
     icon: Painter,
@@ -81,6 +87,7 @@ fun MiniPlayerWindow(
     onRequireLogin: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val strings by AppI18n.stringsFlow.collectAsState()
     val style by desktopPreferences.miniPlayerStyle.collectAsState(init.style)
     val alwaysOnTop by desktopPreferences.miniPlayerAlwaysOnTop.collectAsState(init.alwaysOnTop)
     val lyricSettings by desktopPreferences.miniLyricSettings.collectAsState(init.lyricSettings)
@@ -111,7 +118,7 @@ fun MiniPlayerWindow(
     Window(
         onCloseRequest = onRestore,
         state = windowState,
-        title = "Melodia 迷你播放器",
+        title = strings.desktop.miniPlayerWindowTitle,
         icon = icon,
         undecorated = true,
         transparent = true,
@@ -142,8 +149,41 @@ fun MiniPlayerWindow(
                 onTogglePlay = controller::togglePlayPause,
                 onNext = controller::playNext,
                 onToggleRepeat = controller::toggleRepeat,
-                onToggleLike = { if (isLoggedIn) playerViewModel.toggleLike() else onRequireLogin() },
+                onQuickLike = { songId, liked ->
+                    when {
+                        !isLoggedIn -> { onRequireLogin(); false }
+                        liked -> { playerViewModel.prepareCollectDialog(songId); true }
+                        else -> { playerViewModel.quickLike(songId); false }
+                    }
+                },
+                collectPopup = { songId, onDismiss ->
+                    val collectState by playerViewModel.collectState.collectAsState()
+                    CollectToPlaylistPopup(
+                        songId = songId,
+                        state = collectState,
+                        onSave = { items ->
+                            playerViewModel.savePlaylistCollection(songId, items)
+                            onDismiss()
+                        },
+                        onCreate = { name ->
+                            playerViewModel.createPlaylistAndAddSong(name, songId)
+                            onDismiss()
+                        },
+                        onDismiss = onDismiss
+                    )
+                },
                 onSeek = controller::seekTo,
+                onSeekBack = {
+                    controller.seekTo(PodcastSeekPolicy.seekBackTarget(controller.currentPositionNow()))
+                },
+                onSeekForward = {
+                    controller.seekTo(
+                        PodcastSeekPolicy.seekForwardTarget(
+                            controller.currentPositionNow(),
+                            controller.duration.value
+                        )
+                    )
+                },
                 onSwitchStyle = {
                     scope.launch {
                         try {
@@ -156,7 +196,8 @@ fun MiniPlayerWindow(
                     }
                 },
                 onOpenLyricSettings = onOpenLyricSettings,
-                onRestore = onRestore
+                onRestore = onRestore,
+                onTrash = playerViewModel::trashCurrentFmSong
             )
         }
         val currentLayoutSize by rememberUpdatedState(layoutSize)
@@ -202,8 +243,12 @@ fun MiniPlayerWindow(
         }
         val baseDensity = LocalDensity.current
         val resizeDensity = remember(baseDensity, uiScale) { Density(baseDensity.density * uiScale, baseDensity.fontScale) }
-        CompositionLocalProvider(LocalUiMotion provides uiMotion, LocalWindowEffects provides windowEffects) {
-            MelodiaDesktopTheme(uiScale = uiScale * layoutSize.scale, palette = palette, skin = skin) {
+        CompositionLocalProvider(
+            LocalStrings provides strings,
+            LocalUiMotion provides uiMotion,
+            LocalWindowEffects provides windowEffects
+        ) {
+            MelodiaDesktopTheme(uiScale = uiScale * layoutSize.scale, palette = palette, fonts = fonts, skin = skin) {
                 MiniPlayerContent(style, lyricSettings, controller, playerViewModel, actions, resize, resizeDensity)
             }
         }

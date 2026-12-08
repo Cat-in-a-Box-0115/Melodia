@@ -13,10 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -37,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.desktop.ui.components.DesktopDialog
 import com.lin0721.linmusic.desktop.ui.components.DialogButton
@@ -48,6 +45,8 @@ import com.lin0721.linmusic.feature.player.domain.SongWikiData
 import com.lin0721.linmusic.feature.player.presentation.DetailAction
 import com.lin0721.linmusic.feature.player.presentation.DetailRow
 import com.lin0721.linmusic.feature.player.presentation.songDetailRows
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
 
 private val LabelWidth = 70.dp
 private val LabelColor: Color @Composable @ReadOnlyComposable get() = DesktopColors.TextTertiary
@@ -59,7 +58,7 @@ fun SongDetailCard(wiki: SongWikiData, track: Track?, modifier: Modifier = Modif
     var showCreators by remember { mutableStateOf(false) }
     val rows = remember(wiki, track) { songDetailRows(wiki, track) }
 
-    InfoCard("歌曲详情", modifier) {
+    InfoCard(S.player.core.songDetailTitle, modifier) {
         Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             rows.forEach { row ->
                 val onClick: (() -> Unit)? = when (val action = row.action) {
@@ -105,7 +104,7 @@ private fun DetailRowView(row: DetailRow, onClick: (() -> Unit)?) {
         }
         if (row.action == DetailAction.ShowCreators) {
             Icon(
-                Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                MelodiaIcons.ChevronRight,
                 null,
                 tint = DesktopColors.TextGray.copy(alpha = 0.5f),
                 modifier = Modifier.padding(start = 4.dp).size(20.dp)
@@ -118,10 +117,10 @@ private fun DetailRowView(row: DetailRow, onClick: (() -> Unit)?) {
 @Composable
 private fun CreatorsDialog(roles: List<SongWikiCreatorRole>, onDismiss: () -> Unit) {
     DesktopDialog(
-        title = "制作信息",
+        title = S.player.core.creditsSheetTitle,
         onDismiss = onDismiss,
         width = 360.dp,
-        actions = { DialogButton("关闭", onDismiss, primary = true) }
+        actions = { DialogButton(S.common.close, onDismiss, primary = true) }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             roles.forEach { role ->
@@ -146,7 +145,7 @@ fun MusicMemoryCard(memory: SongMusicMemory, modifier: Modifier = Modifier) {
     val emphasisColor = DesktopColors.TextPrimary
     val emphasis = remember(emphasisColor) { SpanStyle(color = emphasisColor, fontWeight = FontWeight.Medium) }
     val text = remember(memory, emphasis) { buildMusicMemoryText(memory, emphasis) }
-    InfoCard("回忆坐标", modifier) {
+    InfoCard(S.player.core.cardMusicMemory, modifier) {
         Text(
             text,
             color = DesktopColors.TextPrimary.copy(alpha = 0.8f),

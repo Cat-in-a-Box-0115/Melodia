@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -21,12 +19,17 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Check
 
 // ────────────────────────────────────────────────────────────────────────────
 // "新建歌单" 弹层
@@ -35,9 +38,16 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 @Composable
 fun LibraryCreatePlaylistSheet(
     onDismiss: () -> Unit,
-    onCreate: (String) -> Unit
+    onCreate: (String) -> Unit,
+    availablePlatforms: List<MusicPlatform> = emptyList(),
+    onCreateForPlatform: ((String, MusicPlatform) -> Unit)? = null
 ) {
+    val lib = S.library
+    val common = S.common
     var playlistNameInput by remember { mutableStateOf("") }
+    var selectedPlatform by remember(availablePlatforms) {
+        mutableStateOf(availablePlatforms.firstOrNull() ?: MusicPlatform.NETEASE)
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -54,14 +64,47 @@ fun LibraryCreatePlaylistSheet(
                 .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.md)
         ) {
             Text(
-                text = "新建歌单",
+                text = lib.newPlaylistTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = MelodiaSpacing.md)
             )
+            if (availablePlatforms.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    availablePlatforms.forEach { platform ->
+                        val selected = platform == selectedPlatform
+                        val label = if (platform == MusicPlatform.KUGOU) common.platformKugouFull else common.platformNeteaseFull
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.background
+                                )
+                                .clickable { selectedPlatform = platform },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
             Text(
-                text = "请输入新歌单的名称：",
+                text = lib.newPlaylistPrompt,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(bottom = 12.dp)
@@ -76,7 +119,7 @@ fun LibraryCreatePlaylistSheet(
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (playlistNameInput.isEmpty()) {
-                    Text("歌单名称", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+                    Text(lib.playlistNameLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 }
                 BasicTextField(
                     value = playlistNameInput,
@@ -94,21 +137,25 @@ fun LibraryCreatePlaylistSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 MelodiaTextButton(onClick = onDismiss) {
-                    Text("取消", color = MaterialTheme.colorScheme.onSurface)
+                    Text(common.cancel, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Spacer(modifier = Modifier.width(MelodiaSpacing.md))
                 MelodiaButton(
                     onClick = {
                         if (playlistNameInput.isNotBlank()) {
-                            onCreate(playlistNameInput)
+                            if (onCreateForPlatform != null) {
+                                onCreateForPlatform(playlistNameInput, selectedPlatform)
+                            } else {
+                                onCreate(playlistNameInput)
+                            }
                         } else {
-                            ToastManager.showToast("名字不能为空哦！")
+                            ToastManager.showToast(AppI18n.current.library.playlistNameEmptyToast)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("创建", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
+                    Text(lib.createAction, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -125,6 +172,7 @@ fun LibrarySortMenuSheet(
     onSelect: (LibrarySortOrder) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val lib = S.library
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -140,7 +188,7 @@ fun LibrarySortMenuSheet(
                 .padding(horizontal = MelodiaSpacing.lg, vertical = MelodiaSpacing.md)
         ) {
             Text(
-                text = "选择排序方式",
+                text = lib.sortOrderTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 18.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -148,9 +196,9 @@ fun LibrarySortMenuSheet(
             )
 
             val sortOptions = listOf(
-                LibrarySortOrder.RECENTLY_PLAYED to "最近播放",
-                LibrarySortOrder.NAME to "字母排序",
-                LibrarySortOrder.CUSTOM to "自定义"
+                LibrarySortOrder.RECENTLY_PLAYED to lib.sortRecentlyPlayed,
+                LibrarySortOrder.NAME to lib.sortName,
+                LibrarySortOrder.CUSTOM to lib.sortCustom
             )
 
             sortOptions.forEach { (order, label) ->
@@ -173,8 +221,8 @@ fun LibrarySortMenuSheet(
                     )
                     if (isSelected) {
                         Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "已选择",
+                            imageVector = MelodiaIcons.Check,
+                            contentDescription = lib.selectedDesc,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )

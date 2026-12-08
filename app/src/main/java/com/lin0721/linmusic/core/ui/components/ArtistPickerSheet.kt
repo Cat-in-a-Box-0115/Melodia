@@ -15,6 +15,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
@@ -23,7 +24,8 @@ import kotlinx.coroutines.launch
 data class ArtistPickerEntry(
     val id: Long,
     val name: String,
-    val avatarUrl: String? = null
+    val avatarUrl: String? = null,
+    val entityId: String? = null
 )
 
 // 多歌手合唱时的歌手选择面板：点名字/“歌手”入口不再只能进第一位歌手主页
@@ -32,7 +34,8 @@ data class ArtistPickerEntry(
 fun ArtistPickerSheet(
     artists: List<ArtistPickerEntry>,
     onArtistClick: (Long) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onArtistEntityClick: ((String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -52,7 +55,7 @@ fun ArtistPickerSheet(
                 .padding(bottom = MelodiaSpacing.md)
         ) {
             Text(
-                text = "选择歌手",
+                text = S.coreUi.chooseArtistTitle,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,
@@ -69,7 +72,12 @@ fun ArtistPickerSheet(
                     onClick = {
                         scope.launch { sheetState.hide() }.invokeOnCompletion {
                             onDismiss()
-                            onArtistClick(artist.id)
+                            val eid = artist.entityId
+                            if (eid != null && onArtistEntityClick != null) {
+                                onArtistEntityClick(eid)
+                            } else {
+                                onArtistClick(artist.id)
+                            }
                         }
                     }
                 )

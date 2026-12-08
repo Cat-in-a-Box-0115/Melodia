@@ -6,11 +6,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.PauseCircleOutline
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,6 +20,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.core.download.DownloadTask
 import com.lin0721.linmusic.core.download.DownloadTaskStatus
 import com.lin0721.linmusic.core.download.SongDownloadManager
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.i18n.strings.DownloadStrings
 import com.lin0721.linmusic.core.ui.components.MiniStatusBanner
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.uiEnter
@@ -32,6 +29,11 @@ import com.lin0721.linmusic.core.ui.theme.uiExit
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import kotlinx.coroutines.delay
 import org.koin.compose.koinInject
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.CheckCircle
+import com.lin0721.linmusic.core.ui.icons.Download
+import com.lin0721.linmusic.core.ui.icons.Error as ErrorIcon
+import com.lin0721.linmusic.core.ui.icons.PauseCircle
 
 private const val SUMMARY_DISPLAY_MS = 2500L
 
@@ -71,7 +73,10 @@ fun DownloadProgressBanner(modifier: Modifier = Modifier) {
         }
     }
 
-    val content = sessionTasks.takeIf { it.isNotEmpty() }?.let { buildBannerContent(it, counts, MelodiaColors.Accent, MelodiaColors.TextSecondary, MelodiaColors.Success, MelodiaColors.Error) }
+    val downloadStrings = S.download
+    val content = sessionTasks.takeIf { it.isNotEmpty() }?.let {
+        buildBannerContent(it, counts, downloadStrings, MelodiaColors.Accent, MelodiaColors.TextSecondary, MelodiaColors.Success, MelodiaColors.Error)
+    }
     var lastContent by remember { mutableStateOf<DownloadBannerContent?>(null) }
     if (content != null) lastContent = content
 
@@ -112,6 +117,7 @@ fun DownloadProgressBanner(modifier: Modifier = Modifier) {
 private fun buildBannerContent(
     tasks: List<DownloadTask>,
     counts: DownloadCounts,
+    strings: DownloadStrings,
     accent: Color,
     secondary: Color,
     success: Color,
@@ -119,14 +125,10 @@ private fun buildBannerContent(
 ): DownloadBannerContent {
     if (counts.active == 0 && counts.paused > 0) {
         return DownloadBannerContent(
-            icon = Icons.Rounded.PauseCircleOutline,
+            icon = MelodiaIcons.PauseCircle,
             iconTint = secondary,
-            title = "下载已暂停",
-            subtitle = buildString {
-                append("剩余 ${counts.paused} 首")
-                if (counts.failed > 0) append("，失败 ${counts.failed} 首")
-                append("，点击管理")
-            },
+            title = strings.bannerPausedTitle,
+            subtitle = strings.bannerPausedSubtitle(counts.paused, counts.failed),
             counts = counts,
             trailingText = "${counts.settled}/${counts.total}",
             closable = true,
@@ -136,13 +138,13 @@ private fun buildBannerContent(
     if (counts.active == 0) {
         val hasFailure = counts.failed > 0
         return DownloadBannerContent(
-            icon = if (hasFailure) Icons.Rounded.ErrorOutline else Icons.Rounded.CheckCircle,
+            icon = if (hasFailure) MelodiaIcons.ErrorIcon else MelodiaIcons.CheckCircle,
             iconTint = if (hasFailure) error else success,
-            title = if (hasFailure) "下载结束" else "下载完成",
+            title = if (hasFailure) strings.bannerEndedTitle else strings.bannerCompletedTitle,
             subtitle = when {
-                hasFailure -> "成功 ${counts.succeeded} 首，失败 ${counts.failed} 首，点击查看"
-                counts.total == 1 -> "已保存到 Music/Melodia"
-                else -> "共 ${counts.total} 首已保存"
+                hasFailure -> strings.bannerFinishedWithFailuresSubtitle(counts.succeeded, counts.failed)
+                counts.total == 1 -> strings.bannerSavedSingleSubtitle
+                else -> strings.bannerSavedBatchSubtitle(counts.total)
             },
             counts = null,
             trailingText = null,
@@ -155,9 +157,13 @@ private fun buildBannerContent(
     if (counts.total == 1) {
         val task = tasks.first()
         return DownloadBannerContent(
-            icon = Icons.Rounded.Download,
+            icon = MelodiaIcons.Download,
             iconTint = accent,
-            title = if (running == null) "等待下载 ${task.meta.songName}" else "正在下载 ${task.meta.songName}",
+            title = if (running == null) {
+                strings.bannerWaitingSingleTitle(task.meta.songName)
+            } else {
+                strings.bannerDownloadingSingleTitle(task.meta.songName)
+            },
             subtitle = task.meta.artistName.ifBlank { null },
             counts = counts,
             trailingText = "${task.progress.coerceIn(0, 100)}%",
@@ -166,15 +172,17 @@ private fun buildBannerContent(
         )
     }
 
-    val activeLabels = tasks.filter { it.isActive }.map { it.meta.batchLabel ?: "单曲" }.distinct()
-    val subtitle = buildString {
-        append(if (activeLabels.size == 1) activeLabels.first() else "${activeLabels.size} 个下载任务")
-        if (counts.failed > 0) append(" · 失败 ${counts.failed}")
-    }
+    val activeLabels = tasks.filter { it.isActive }.map { it.meta.batchLabel ?: strings.groupSingleLabel }.distinct()
+    val subtitle = strings.bannerMultiTaskSubtitle(
+        singleLabelOrNull = activeLabels.singleOrNull(),
+        taskCount = activeLabels.size,
+        failedCount = counts.failed
+    )
     return DownloadBannerContent(
-        icon = Icons.Rounded.Download,
+        icon = MelodiaIcons.Download,
         iconTint = accent,
-        title = running?.let { "正在下载 ${it.meta.songName}" } ?: "等待下载 ${counts.active} 首歌曲",
+        title = running?.let { strings.bannerDownloadingSingleTitle(it.meta.songName) }
+            ?: strings.bannerWaitingMultiTitle(counts.active),
         subtitle = subtitle,
         counts = counts,
         trailingText = "${counts.settled}/${counts.total}",

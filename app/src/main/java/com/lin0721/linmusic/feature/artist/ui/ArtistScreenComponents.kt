@@ -5,8 +5,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -29,8 +28,8 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.model.ArtistAlbum
 import com.lin0721.linmusic.core.model.ArtistInfo
-import java.text.NumberFormat
-import java.util.Locale
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
 
 @Composable
 fun SimilarArtistCard(
@@ -43,8 +42,13 @@ fun SimilarArtistCard(
             .pressable(MelodiaPress.Card, onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        val avatarModel = if (artist.id > 0L && artist.avatarUrl.isNotEmpty() && !artist.avatarUrl.contains("?")) {
+            "${artist.avatarUrl}?param=150y150"
+        } else {
+            artist.avatarUrl
+        }
         AsyncImage(
-            model = "${artist.avatarUrl}?param=150y150",
+            model = avatarModel,
             contentDescription = artist.name,
             contentScale = ContentScale.Crop,
             modifier = Modifier
@@ -72,6 +76,7 @@ fun ArtistAlbumRow(
     album: ArtistAlbum,
     onClick: () -> Unit
 ) {
+    val a = S.artist
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -80,8 +85,13 @@ fun ArtistAlbumRow(
             .padding(horizontal = MelodiaSpacing.md, vertical = MelodiaSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        val picModel = if (album.id > 0L && album.picUrl.isNotEmpty() && !album.picUrl.contains("?")) {
+            "${album.picUrl}?param=150y150"
+        } else {
+            album.picUrl
+        }
         SubcomposeAsyncImage(
-            model = "${album.picUrl}?param=150y150",
+            model = picModel,
             contentDescription = album.name,
             contentScale = ContentScale.Crop,
             loading = { CoverPlaceholder() },
@@ -111,7 +121,7 @@ fun ArtistAlbumRow(
                 if (publishTimeStr.isNotEmpty()) append(publishTimeStr)
                 if (album.size > 0) {
                     if (isNotEmpty()) append(" • ")
-                    append("${album.size}首歌曲")
+                    append(a.albumSongCount(album.size))
                 }
             }
             Text(
@@ -121,19 +131,10 @@ fun ArtistAlbumRow(
             )
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "详情",
+            imageVector = MelodiaIcons.ChevronRight,
+            contentDescription = a.detailDesc,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
         )
-    }
-}
-
-fun formatFansCount(count: Long): String {
-    return if (count >= 10000) {
-        val num = count / 10000.0
-        String.format(Locale.getDefault(), "%.1f万", num)
-    } else {
-        NumberFormat.getNumberInstance(Locale.US).format(count)
     }
 }

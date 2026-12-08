@@ -13,11 +13,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
@@ -40,6 +36,11 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.feature.cloud.upload.UploadStatus
 import com.lin0721.linmusic.feature.cloud.upload.UploadTask
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.CheckCircle
+import com.lin0721.linmusic.core.ui.icons.Refresh
+import com.lin0721.linmusic.core.ui.icons.Clock
+import com.lin0721.linmusic.core.ui.icons.Error as ErrorIcon
 
 
 // 上传进度弹窗：只读展示 CloudUploadManager 的队列状态，不持有状态。
@@ -72,13 +73,13 @@ fun CloudUploadProgressSheet(
                 .padding(bottom = MelodiaSpacing.md)
         ) {
             Text(
-                text = "正在上传",
+                text = S.cloud.uploadingTitle,
                 color = MelodiaColors.TextPrimary,
                 fontSize = 16.sp,
                 modifier = Modifier.padding(bottom = 2.dp)
             )
             Text(
-                text = "$doneCount / $total 完成",
+                text = S.cloud.uploadProgressCount(doneCount, total),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp
             )
@@ -122,21 +123,21 @@ private fun UploadTaskRow(task: UploadTask, onRetry: () -> Unit) {
     ) {
         when (task.status) {
             UploadStatus.SUCCESS -> Icon(
-                Icons.Rounded.CheckCircle,
+                MelodiaIcons.CheckCircle,
                 contentDescription = null,
                 tint = MelodiaColors.Success,
                 modifier = Modifier.size(18.dp)
             )
 
             UploadStatus.FAILED -> Icon(
-                Icons.Rounded.ErrorOutline,
+                MelodiaIcons.ErrorIcon,
                 contentDescription = null,
                 tint = MelodiaColors.Accent,
                 modifier = Modifier.size(18.dp)
             )
 
             UploadStatus.QUEUED -> Icon(
-                Icons.Rounded.Schedule,
+                MelodiaIcons.Clock,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
@@ -184,8 +185,8 @@ private fun UploadTaskRow(task: UploadTask, onRetry: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    Icons.Rounded.Refresh,
-                    contentDescription = "重试",
+                    MelodiaIcons.Refresh,
+                    contentDescription = S.cloud.retryDesc,
                     tint = MelodiaColors.TextPrimary,
                     modifier = Modifier.size(18.dp)
                 )

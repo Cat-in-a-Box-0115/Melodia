@@ -18,15 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.rounded.Album
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.RadioButtonUnchecked
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,6 +43,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
@@ -72,6 +64,15 @@ import com.lin0721.linmusic.feature.localmusic.domain.LocalTrack
 import com.lin0721.linmusic.feature.localmusic.domain.queueSongId
 import com.lin0721.linmusic.feature.player.ui.formatTime
 import org.koin.compose.koinInject
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import com.lin0721.linmusic.core.ui.icons.CheckCircle
+import com.lin0721.linmusic.core.ui.icons.MoreVert
+import com.lin0721.linmusic.core.ui.icons.Unchecked
+import com.lin0721.linmusic.core.ui.icons.Album
+import com.lin0721.linmusic.core.ui.icons.MusicNote
 
 @Composable
 fun rememberLocalCoverUrl(sourceUri: Uri?): String? {
@@ -88,7 +89,7 @@ fun LocalCover(
     size: Dp,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(RadiusCompact),
-    fallbackIcon: ImageVector = Icons.Rounded.MusicNote
+    fallbackIcon: ImageVector = MelodiaIcons.MusicNote
 ) {
     val coverUrl = rememberLocalCoverUrl(sourceUri)
     val placeholder = @Composable {
@@ -139,7 +140,10 @@ fun LocalTrackRow(
             title = track.title,
             artist = subtitle,
             coverUrl = coverUrl,
-            durationText = track.durationMs.takeIf { it > 0 }?.let(::formatTime)
+            durationText = track.durationMs.takeIf { it > 0 }?.let(::formatTime),
+            // 已匹配网易云歌曲走下载/线上音质，未匹配本地歌曲显示文件推断音质
+            qualitySongId = track.songId,
+            localQualityLevel = track.qualityLevel
         ),
         isActive = playingMediaId == track.queueSongId.toString(),
         isPlaying = isPlaying,
@@ -149,16 +153,16 @@ fun LocalTrackRow(
         trailingSlot = {
             if (selectionMode) {
                 Icon(
-                    imageVector = if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                    contentDescription = if (selected) "已选中" else "未选中",
+                    imageVector = if (selected) MelodiaIcons.CheckCircle else MelodiaIcons.Unchecked,
+                    contentDescription = if (selected) S.localMusic.selectedDesc else S.localMusic.unselectedDesc,
                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = MelodiaSpacing.sm, end = MelodiaSpacing.md).size(20.dp)
                 )
             } else {
                 MelodiaIconButton(onClick = { onMoreClick(coverUrl) }) {
                     Icon(
-                        Icons.Rounded.MoreVert,
-                        contentDescription = "更多",
+                        MelodiaIcons.MoreVert,
+                        contentDescription = S.localMusic.moreDesc,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -179,9 +183,9 @@ fun LocalPlayShuffleButtons(
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+            Icon(MelodiaIcons.Play, contentDescription = null, modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(MelodiaSpacing.xs))
-            Text("播放", fontWeight = FontWeight.Bold)
+            Text(S.localMusic.play, fontWeight = FontWeight.Bold)
         }
         MelodiaButton(
             onClick = onShuffle,
@@ -191,9 +195,9 @@ fun LocalPlayShuffleButtons(
             ),
             modifier = Modifier.weight(1f)
         ) {
-            Icon(Icons.Rounded.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(MelodiaIcons.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(MelodiaSpacing.xs))
-            Text("随机", fontWeight = FontWeight.Bold)
+            Text(S.localMusic.shuffle, fontWeight = FontWeight.Bold)
         }
     }
 }
@@ -226,7 +230,7 @@ fun LocalHeroHeader(
             verticalAlignment = Alignment.CenterVertically
         ) {
             MelodiaIconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = MelodiaColors.TextPrimary)
+                Icon(MelodiaIcons.ArrowBack, contentDescription = S.localMusic.backDesc, tint = MelodiaColors.TextPrimary)
             }
             Spacer(Modifier.weight(1f))
             actions()
@@ -254,7 +258,7 @@ fun LocalSectionHeader(title: String, onMoreClick: (() -> Unit)? = null) {
         )
         if (onMoreClick != null) {
             MelodiaTextButton(onClick = onMoreClick) {
-                Text("全部", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(S.localMusic.allAction, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         }
     }
@@ -273,7 +277,7 @@ fun LocalAlbumCard(
             .width(width)
             .pressable(MelodiaPress.Card, onClick = onClick)
     ) {
-        LocalCover(sourceUri = coverSourceUri, size = width, shape = RoundedCornerShape(8.dp), fallbackIcon = Icons.Rounded.Album)
+        LocalCover(sourceUri = coverSourceUri, size = width, shape = RoundedCornerShape(8.dp), fallbackIcon = MelodiaIcons.Album)
         Spacer(Modifier.height(6.dp))
         Text(
             text = title,

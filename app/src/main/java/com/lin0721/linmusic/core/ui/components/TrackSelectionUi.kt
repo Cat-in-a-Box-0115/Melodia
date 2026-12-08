@@ -17,8 +17,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -43,12 +41,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.LocalBottomOverlayInset
 import com.lin0721.linmusic.SuppressMiniPlayer
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.melodiaStatusBarTopPadding
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Close
 
 // 歌曲多选在列表行上的状态与回调，歌单页与歌手页共用
 @Immutable
@@ -63,6 +64,7 @@ data class TrackSelectionUi(
 data class SelectionAction(
     val label: String,
     val icon: ImageVector,
+    val enabledWhenEmpty: Boolean = false,
     val onClick: () -> Unit
 )
 
@@ -82,8 +84,10 @@ fun SelectionHeader(
     containerColor: Color,
     onToggleAll: () -> Unit,
     onExit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    unit: String = S.coreUi.trackUnit
 ) {
+    val coreUi = S.coreUi
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -95,10 +99,10 @@ fun SelectionHeader(
             onClick = onExit,
             modifier = Modifier.align(Alignment.CenterStart).padding(start = MelodiaSpacing.xs)
         ) {
-            Icon(Icons.Rounded.Close, contentDescription = "退出多选", tint = MaterialTheme.colorScheme.onSurface)
+            Icon(MelodiaIcons.Close, contentDescription = coreUi.exitSelectionDesc, tint = MaterialTheme.colorScheme.onSurface)
         }
         Text(
-            text = "已选 $count 首",
+            text = coreUi.selectedCount(count, unit),
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 17.sp,
             fontWeight = FontWeight.Bold,
@@ -108,7 +112,7 @@ fun SelectionHeader(
             onClick = onToggleAll,
             modifier = Modifier.align(Alignment.CenterEnd).padding(end = MelodiaSpacing.xs)
         ) {
-            Text(if (allSelected) "取消全选" else "全选", color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
+            Text(if (allSelected) coreUi.deselectAll else coreUi.selectAll, color = MaterialTheme.colorScheme.primary, fontSize = 15.sp)
         }
     }
 }
@@ -137,12 +141,13 @@ fun SelectionActionBar(
             .border(0.5.dp, MelodiaColors.Divider, shape)
     ) {
         actions.forEach { action ->
+            val actionEnabled = enabled || action.enabledWhenEmpty
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .weight(1f)
-                    .pressable(style = MelodiaPress.Row, enabled = enabled, role = Role.Button, onClick = action.onClick)
-                    .alpha(if (enabled) 1f else DISABLED_ACTION_ALPHA)
+                    .pressable(style = MelodiaPress.Row, enabled = actionEnabled, role = Role.Button, onClick = action.onClick)
+                    .alpha(if (actionEnabled) 1f else DISABLED_ACTION_ALPHA)
                     .padding(vertical = 10.dp)
             ) {
                 Icon(
@@ -190,7 +195,8 @@ fun BoxScope.TrackSelectionOverlay(
     visibleIds: List<Long>,
     headerColor: Color,
     onToggleSelectAll: (List<Long>) -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    unit: String = S.coreUi.trackUnit
 ) {
     SuppressMiniPlayer(selectionUi.active)
     val count = rememberHeldWhile(selectionUi.active, selectionUi.selectedIds.size)
@@ -211,7 +217,8 @@ fun BoxScope.TrackSelectionOverlay(
             allSelected = allSelected,
             containerColor = headerColor,
             onToggleAll = { onToggleSelectAll(visibleIds) },
-            onExit = onExit
+            onExit = onExit,
+            unit = unit
         )
     }
     AnimatedVisibility(

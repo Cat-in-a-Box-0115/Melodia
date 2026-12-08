@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
+
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
@@ -19,7 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.platform.LocalDensity
+import android.os.Build
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -36,6 +43,7 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.feature.player.presentation.secondaryText
 
 // 歌词单行：按距当前行的远近做缩放与透明度递减，当前行走逐字流光，可附带译文/罗马音与背景和声
 // 缩放/透明度动画值只在 graphicsLayer 块内读取，变化时仅刷新绘制阶段
@@ -50,16 +58,20 @@ fun FullScreenLyricsRow(
     currentPositionProvider: () -> Long,
     fontSize: Int = 22,
     alignment: String = "left",
+    // 当前行放大比例；为空用默认值
+    activeScale: Float? = null,
+    // 非当前行最大模糊半径（dp），随与当前行的距离递增；Android 12 以下忽略
+    inactiveBlur: Float = 0f,
     secondaryMode: String = "translation",
     secondarySpacing: Int = 6,
     advancedKaraokeEffect: Boolean = true,
-    karaokeGlowEffect: Boolean = false,
     sungColor: Color? = null,
     harmonySungColor: Color? = null,
     harmonyUnsungColor: Color? = null,
     translationColor: Color? = null,
     romanizationColor: Color? = null,
     isPlaying: Boolean = true,
+    springOffsetProvider: () -> Float = { 0f },
     // 宽屏按下点命中判定用：上报本行文字实际占据的范围（根坐标），离开组合时上报 Rect.Zero
     onTextBoundsInRoot: ((Rect) -> Unit)? = null,
     onClick: () -> Unit
@@ -119,12 +131,14 @@ fun FullScreenLyricsRow(
     val spacingBetween = secondarySpacing.coerceAtLeast(0).dp
     val backgroundFontSize = (fontSize - 5).coerceAtLeast(12).sp
     val backgroundLineHeight = (backgroundFontSize.value * 1.4f).sp
+    val showRoma = secondaryMode == "roma"
+    val secondaryColor = if (showRoma) romanizationColor else translationColor
 
     val targetScale = when {
-        isCurrent -> 1.12f
+        isCurrent -> activeScale ?: 1.12f
         isCenterTarget -> 1.04f
         else -> when (distance) {
-            1 -> 0.98f
+            0, 1 -> 0.98f
             2 -> 0.94f
             else -> 0.90f
         }
@@ -139,7 +153,7 @@ fun FullScreenLyricsRow(
         isCurrent -> 1f
         isCenterTarget -> 0.95f
         else -> when (distance) {
-            1 -> 0.65f
+            0, 1 -> 0.65f
             2 -> 0.45f
             else -> 0.28f
         }
@@ -149,6 +163,19 @@ fun FullScreenLyricsRow(
         animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
         label = "fs_lyric_alpha_$index"
     )
+
+    val blurSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val targetBlurDp = if (blurSupported && !isCurrent && !isCenterTarget && inactiveBlur > 0f) {
+        inactiveBlur * (distance.coerceIn(0, BLUR_FULL_DISTANCE) / BLUR_FULL_DISTANCE.toFloat())
+    } else {
+        0f
+    }
+    val animatedBlurDp by animateFloatAsState(
+        targetValue = targetBlurDp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
+        label = "fs_lyric_blur_$index"
+    )
+    val blurDensity = LocalDensity.current.density
 
     val widthFraction = if (effectiveAlignment == "center") 0.9f else 0.85f
     val paddingStart = when (effectiveAlignment) {
@@ -171,12 +198,15 @@ fun FullScreenLyricsRow(
                 .fillMaxWidth(widthFraction)
                 .padding(start = paddingStart, end = paddingEnd)
                 .graphicsLayer {
+                    translationY = springOffsetProvider()
                     scaleX = animatedScale
                     scaleY = animatedScale
                     alpha = animatedAlpha
                     transformOrigin = targetTransformOrigin
+                    val blurPx = animatedBlurDp * blurDensity
+                    renderEffect = if (blurPx > 0.5f && blurSupported) BlurEffect(blurPx, blurPx, TileMode.Decal) else null
                     // 非当前行各子项纵向堆叠不重叠，直接调制画笔透明度避免触发 saveLayer
-                    compositingStrategy = if (!isCurrent && animatedAlpha < 0.999f) {
+                    compositingStrategy = if (!isCurrent && animatedAlpha < 0.999f && renderEffect == null) {
                         CompositingStrategy.ModulateAlpha
                     } else {
                         CompositingStrategy.Auto
@@ -191,17 +221,27 @@ fun FullScreenLyricsRow(
                 // 保留逐字组件和排版缓存，换句只切换高亮层，避免重建时闪烁。
                 // 逐字高亮行拿不到排版结果，命中范围退化为整行
                 textBounds?.mainLayout = null
+                // 当前行压低未唱底字透明度拉开对比，且不二次压暗插件传入的半透明色
+                val targetKaraokeInactiveColor = if (isCurrent) {
+                    highlightColor.copy(alpha = minOf(highlightColor.alpha, 0.45f))
+                } else {
+                    highlightColor
+                }
+                val karaokeInactiveColor by animateColorAsState(
+                    targetValue = targetKaraokeInactiveColor,
+                    animationSpec = spring(dampingRatio = 0.85f, stiffness = 300f),
+                    label = "fs_lyric_karaoke_inactive_$index"
+                )
                 Box(modifier = reportMainBounds) {
                     KaraokeLyricRow(
                         line = line,
                         currentPositionProvider = currentPositionProvider,
-                        inactiveColor = highlightColor,
+                        inactiveColor = karaokeInactiveColor,
                         activeColor = sungColor ?: MelodiaColors.TextPrimary,
                         fontSize = mainFontSize,
                         lineHeight = mainLineHeight,
                         textAlign = textAlign,
                         advancedEffect = advancedKaraokeEffect,
-                        glowEffect = karaokeGlowEffect,
                         isPlaying = isPlaying,
                         isActive = isCurrent
                     )
@@ -213,6 +253,7 @@ fun FullScreenLyricsRow(
                     lineHeight = mainLineHeight,
                     color = if (isCurrent) sungColor ?: MelodiaColors.TextPrimary else highlightColor,
                     fontWeight = FontWeight.ExtraBold,
+                    fontFamily = LocalMelodiaFonts.current.lyrics,
                     textAlign = textAlign,
                     onTextLayout = { textBounds?.mainLayout = it },
                     modifier = Modifier
@@ -221,18 +262,14 @@ fun FullScreenLyricsRow(
                 )
             }
 
-            val secondaryText = when (secondaryMode) {
-                "translation" -> line.translation
-                "roma" -> line.roma
-                else -> null
-            }
-            if (secondaryText != null) {
-                val secondaryColor = if (secondaryMode == "roma") romanizationColor else translationColor
+            val secondary = secondaryText(line, secondaryMode)
+            if (secondary != null) {
                 Spacer(modifier = Modifier.height(spacingBetween))
                 Text(
-                    text = secondaryText,
+                    text = secondary,
                     fontSize = translationFontSize,
                     lineHeight = translationLineHeight,
+                    fontFamily = LocalMelodiaFonts.current.lyrics,
                     color = secondaryColor ?: if (isCurrent) MelodiaColors.TextPrimary else highlightColor,
                     textAlign = textAlign,
                     onTextLayout = { textBounds?.secondaryLayout = it },
@@ -271,7 +308,6 @@ fun FullScreenLyricsRow(
                             lineHeight = backgroundLineHeight,
                             textAlign = backgroundTextAlign,
                             advancedEffect = advancedKaraokeEffect,
-                            glowEffect = karaokeGlowEffect,
                             isPlaying = isPlaying,
                             fontWeight = FontWeight.Bold,
                             isActive = isCurrent
@@ -283,26 +319,18 @@ fun FullScreenLyricsRow(
                             lineHeight = backgroundLineHeight,
                             color = backgroundColor,
                             fontWeight = FontWeight.Bold,
+                            fontFamily = LocalMelodiaFonts.current.lyrics,
                             textAlign = backgroundTextAlign,
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    background.translation?.let {
-                        Spacer(modifier = Modifier.height(3.dp))
+                    secondaryText(background, secondaryMode)?.let {
+                        Spacer(modifier = Modifier.height(if (showRoma) 2.dp else 3.dp))
                         Text(
                             text = it,
-                            fontSize = (fontSize - 8).coerceAtLeast(11).sp,
-                            color = translationColor ?: backgroundColor,
-                            textAlign = backgroundTextAlign,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    background.roma?.let {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = it,
-                            fontSize = (fontSize - 9).coerceAtLeast(11).sp,
-                            color = romanizationColor ?: backgroundColor,
+                            fontSize = (fontSize - if (showRoma) 9 else 8).coerceAtLeast(11).sp,
+                            fontFamily = LocalMelodiaFonts.current.lyrics,
+                            color = secondaryColor ?: backgroundColor,
                             textAlign = backgroundTextAlign,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -312,6 +340,9 @@ fun FullScreenLyricsRow(
         }
     }
 }
+
+// 距当前行达到这个行数时模糊取满
+private const val BLUR_FULL_DISTANCE = 3
 
 // 同一行的正文与翻译各自的排版结果和实际文字范围，上报时取并集
 private class LyricTextBounds {

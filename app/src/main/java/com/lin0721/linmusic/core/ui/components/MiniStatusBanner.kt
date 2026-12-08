@@ -6,8 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -21,9 +19,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Close
 
 // mini 播放栏上方的通用状态横幅
 @Composable
@@ -101,8 +102,8 @@ fun MiniStatusBanner(
             if (onClose != null) {
                 Spacer(modifier = Modifier.width(MelodiaSpacing.xs))
                 Icon(
-                    imageVector = Icons.Rounded.Close,
-                    contentDescription = "关闭",
+                    imageVector = MelodiaIcons.Close,
+                    contentDescription = S.common.close,
                     tint = MelodiaColors.TextSecondary,
                     modifier = Modifier
                         .size(28.dp)

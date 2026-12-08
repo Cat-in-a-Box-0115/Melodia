@@ -14,14 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.ThumbUp
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -52,15 +44,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.comment.presentation.formatLikedCount
 import com.lin0721.linmusic.core.comment.presentation.quotedReplyText
 import com.lin0721.linmusic.core.model.CommentItem
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.components.SimpleMenuItem
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Copy
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.MoreHoriz
+import com.lin0721.linmusic.core.ui.icons.Reply
+import com.lin0721.linmusic.core.ui.icons.ThumbUp
 
 private val AvatarSize = 36.dp
 private val MoreButtonSize = 28.dp
@@ -91,7 +91,7 @@ fun CommentRow(
     val revealed = interactive && (hovered || menuOpen || contextMenuOffset != null)
     val navigator = if (interactive) LocalDesktopNavigator.current else null
     val userId = comment.user.userId
-    val userClick = if (navigator != null && userId > 0) {
+    val userClick = if (navigator != null && comment.user.platform == MusicPlatform.NETEASE && userId > 0) {
         Modifier.pointerHoverIcon(PointerIcon.Hand).clickable { navigator.openProfile(userId) }
     } else {
         Modifier
@@ -137,7 +137,7 @@ fun CommentRow(
                     Box {
                         HoverReveal(revealed = revealed) {
                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(MoreButtonSize)) {
-                                Icon(Icons.Rounded.MoreHoriz, "更多评论操作", tint = DesktopColors.TextGray)
+                                Icon(MelodiaIcons.MoreHoriz, S.desktop.moreCommentActions, tint = DesktopColors.TextGray)
                             }
                         }
                         CommentMenu(
@@ -163,7 +163,7 @@ fun CommentRow(
                         )
                     }
                 }
-                LikeButton(comment, interactive && canLike, onLike)
+                LikeButton(comment, interactive && canLike, showIcon = canLike, onLike = onLike)
             }
 
             Text(
@@ -188,7 +188,7 @@ fun CommentRow(
             }
             if (interactive && onExpandFloor != null && comment.replyCount > 0) {
                 Text(
-                    "展开 ${comment.replyCount} 条回复 ›",
+                    S.social.comment.expandReplies(comment.replyCount),
                     color = DesktopColors.AccentText,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(top = 6.dp).clip(RoundedCornerShape(4.dp))
@@ -200,7 +200,7 @@ fun CommentRow(
 }
 
 @Composable
-private fun LikeButton(comment: CommentItem, interactive: Boolean, onLike: () -> Unit) {
+private fun LikeButton(comment: CommentItem, interactive: Boolean, showIcon: Boolean, onLike: () -> Unit) {
     val tint = if (comment.liked) DesktopColors.Accent else DesktopColors.TextGray
     Row(
         Modifier.clip(CircleShape)
@@ -210,7 +210,9 @@ private fun LikeButton(comment: CommentItem, interactive: Boolean, onLike: () ->
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Text(formatLikedCount(comment.likedCount), color = tint.copy(alpha = if (comment.liked) 1f else 0.8f), fontSize = 12.sp)
-        Icon(Icons.Rounded.ThumbUp, if (comment.liked) "取消点赞" else "点赞", tint = tint, modifier = Modifier.size(14.dp))
+        if (showIcon) {
+            Icon(MelodiaIcons.ThumbUp, if (comment.liked) S.desktop.unlikeLabel else S.desktop.likeLabel, tint = tint, modifier = Modifier.size(14.dp))
+        }
     }
 }
 
@@ -226,8 +228,8 @@ private fun CommentMenu(
     onDelete: () -> Unit
 ) {
     DesktopMenu(expanded = expanded, onDismiss = onDismiss, offset = offset, width = 160.dp) {
-        SimpleMenuItem("复制", icon = Icons.Rounded.ContentCopy, onClick = { onDismiss(); onCopy() })
-        if (canReply) SimpleMenuItem("回复", icon = Icons.AutoMirrored.Rounded.Reply, onClick = { onDismiss(); onReply() })
-        if (canDelete) SimpleMenuItem("删除", icon = Icons.Rounded.Delete, danger = true, onClick = { onDismiss(); onDelete() })
+        SimpleMenuItem(S.social.comment.actionCopy, icon = MelodiaIcons.Copy, onClick = { onDismiss(); onCopy() })
+        if (canReply) SimpleMenuItem(S.social.comment.actionReply, icon = MelodiaIcons.Reply, onClick = { onDismiss(); onReply() })
+        if (canDelete) SimpleMenuItem(S.common.delete, icon = MelodiaIcons.Delete, danger = true, onClick = { onDismiss(); onDelete() })
     }
 }

@@ -9,16 +9,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AddBox
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.outlined.CloudQueue
-import androidx.compose.material.icons.outlined.FileDownload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,17 +26,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.preferences.BottomBarItem
 import com.lin0721.linmusic.core.preferences.BottomBarItemSetting
 import com.lin0721.linmusic.core.preferences.BottomBarLayout
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.components.MelodiaSwitch
+import com.lin0721.linmusic.core.ui.components.localizedTitle
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.core.ui.theme.uiSpring
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Download
+import com.lin0721.linmusic.core.ui.icons.Menu
 
 // 底部导航栏自定义弹层：支持拖拽排序、显隐切换、数量限制拦截及仅图标模式
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,6 +105,8 @@ fun BottomBarCustomizationSheet(
         if (items != layout) currentOnLayoutChange(items)
     }
 
+    val settingsStrings = S.settings
+    val commonStrings = S.common
     val visibleCount = items.count { it.visible }
 
     ModalBottomSheet(
@@ -128,7 +125,7 @@ fun BottomBarCustomizationSheet(
                 .padding(bottom = MelodiaSpacing.lg)
         ) {
             Text(
-                text = "底栏自定义",
+                text = settingsStrings.bottomBarSheetTitle,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.ExtraBold
@@ -143,13 +140,13 @@ fun BottomBarCustomizationSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "仅显示图标",
+                        text = settingsStrings.bottomBarIconOnlyTitle,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium
                     )
                     Text(
-                        text = "隐藏底栏各个选项的文字标签",
+                        text = settingsStrings.bottomBarIconOnlySubtitle,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )
@@ -166,7 +163,7 @@ fun BottomBarCustomizationSheet(
             )
 
             Text(
-                text = "长按拖动调整顺序，可配置 2~5 个底栏项目",
+                text = settingsStrings.bottomBarDragHint,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 13.sp,
                 modifier = Modifier.padding(top = 4.dp, bottom = MelodiaSpacing.sm)
@@ -213,7 +210,7 @@ fun BottomBarCustomizationSheet(
                     },
                     enabled = draggedItem == null && (items != BottomBarLayout.DEFAULT || iconOnly)
                 ) {
-                    Text("恢复默认")
+                    Text(commonStrings.resetToDefault)
                 }
             }
         }
@@ -276,7 +273,7 @@ private fun BottomBarItemEditorRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Menu,
+            imageVector = MelodiaIcons.Menu,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(20.dp)
@@ -291,7 +288,7 @@ private fun BottomBarItemEditorRow(
         )
         Spacer(modifier = Modifier.width(MelodiaSpacing.sm))
         Text(
-            text = setting.item.title,
+            text = setting.item.localizedTitle(S.nav),
             color = if (setting.visible) MaterialTheme.colorScheme.onSurface
             else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
             fontSize = 15.sp,
@@ -307,12 +304,11 @@ private fun BottomBarItemEditorRow(
 
 // 候选项目对应图标映射
 fun bottomBarItemIcon(item: BottomBarItem): ImageVector = when (item) {
-    BottomBarItem.HOME -> Icons.Default.Home
-    BottomBarItem.SEARCH -> Icons.Default.Search
-    BottomBarItem.LIBRARY -> Icons.Default.LibraryMusic
-    BottomBarItem.CREATE -> Icons.Default.AddBox
-    BottomBarItem.LOCAL_MUSIC -> Icons.Default.Folder
-    BottomBarItem.DOWNLOADS -> Icons.Outlined.FileDownload
-    BottomBarItem.CLOUD -> Icons.Outlined.CloudQueue
-    BottomBarItem.PROFILE -> Icons.Default.Person
+    BottomBarItem.HOME -> MelodiaIcons.Home
+    BottomBarItem.SEARCH -> MelodiaIcons.Search
+    BottomBarItem.LIBRARY -> MelodiaIcons.Library
+    BottomBarItem.LOCAL_MUSIC -> MelodiaIcons.LocalMusic
+    BottomBarItem.DOWNLOADS -> MelodiaIcons.Download
+    BottomBarItem.CLOUD -> MelodiaIcons.Cloud
+    BottomBarItem.PROFILE -> MelodiaIcons.Person
 }

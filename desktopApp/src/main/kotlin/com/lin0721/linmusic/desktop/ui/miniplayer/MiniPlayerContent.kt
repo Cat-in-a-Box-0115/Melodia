@@ -30,17 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Repeat
-import androidx.compose.material.icons.rounded.RepeatOne
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -90,6 +79,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.WindowScope
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.format.formatDuration
 import com.lin0721.linmusic.core.player.NowPlaying
 import com.lin0721.linmusic.core.player.PlayMode
@@ -119,11 +109,26 @@ import com.lin0721.linmusic.desktop.ui.palette.themedCoverBackground
 import com.lin0721.linmusic.desktop.ui.player.PlayerSlider
 import com.lin0721.linmusic.desktop.ui.shell.WindowDragArea
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
+import com.lin0721.linmusic.desktop.ui.theme.numericTextStyle
 import com.lin0721.linmusic.feature.player.ui.PlayerViewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.awt.Cursor
 import kotlin.math.roundToInt
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.AddCircle
+import com.lin0721.linmusic.core.ui.icons.CheckCircleFilled
+import com.lin0721.linmusic.core.ui.icons.OpenInFull
+import com.lin0721.linmusic.core.ui.icons.Repeat
+import com.lin0721.linmusic.core.ui.icons.RepeatOne
+import com.lin0721.linmusic.core.ui.icons.SkipNext
+import com.lin0721.linmusic.core.ui.icons.SkipPrevious
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Forward15
+import com.lin0721.linmusic.core.ui.icons.Replay15
+import com.lin0721.linmusic.core.ui.icons.Swap
+import com.lin0721.linmusic.core.ui.icons.Tune
 
 // mpv 每秒上报几十次播放位置，迷你窗无需这么密
 private const val POSITION_STEP_MS = 250L
@@ -177,11 +182,16 @@ class MiniPlayerActions(
     val onTogglePlay: () -> Unit,
     val onNext: () -> Unit,
     val onToggleRepeat: () -> Unit,
-    val onToggleLike: () -> Unit,
+    // 未喜欢一键收藏，已喜欢返回 true 表示需打开收藏弹窗
+    val onQuickLike: (songId: Long, liked: Boolean) -> Boolean,
+    val collectPopup: @Composable (songId: Long, onDismiss: () -> Unit) -> Unit = { _, _ -> },
     val onSeek: (Long) -> Unit,
     val onSwitchStyle: () -> Unit,
     val onOpenLyricSettings: () -> Unit,
-    val onRestore: () -> Unit
+    val onRestore: () -> Unit,
+    val onTrash: () -> Unit = {},
+    val onSeekBack: () -> Unit = {},
+    val onSeekForward: () -> Unit = {}
 )
 
 private class MiniTrackInfo(
@@ -191,11 +201,13 @@ private class MiniTrackInfo(
     val position: Long,
     val duration: Long,
     val liked: Boolean,
-    val isPodcast: Boolean
+    val isPodcast: Boolean,
+    val isPersonalFm: Boolean
 ) {
     val hasTrack: Boolean get() = track != null
     val showLike: Boolean get() = hasTrack && !isPodcast
     val showRepeat: Boolean get() = hasTrack && !isPodcast
+    val showPodcastSeek: Boolean get() = hasTrack && isPodcast
     val fraction: Float get() = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
 }
 
@@ -213,6 +225,7 @@ fun WindowScope.MiniPlayerContent(
     val nowPlaying by controller.nowPlaying.collectAsState()
     val isPlaying by controller.playWhenReady.collectAsState()
     val playMode by controller.playMode.collectAsState()
+    val playContext by controller.playContext.collectAsState()
     val quantizedPosition = remember(controller) {
         controller.currentPosition.map { it / POSITION_STEP_MS * POSITION_STEP_MS }.distinctUntilChanged()
     }
@@ -220,7 +233,16 @@ fun WindowScope.MiniPlayerContent(
     val duration by controller.duration.collectAsState()
     val detail by playerViewModel.songDetailState.collectAsState()
     val podcast by playerViewModel.podcastState.collectAsState()
-    val info = MiniTrackInfo(nowPlaying, isPlaying, playMode, position, duration, detail.isLiked, podcast.isPodcast)
+    val info = MiniTrackInfo(
+        nowPlaying,
+        isPlaying,
+        playMode,
+        position,
+        duration,
+        detail.isLiked,
+        podcast.isPodcast,
+        playContext == PlaybackController.CONTEXT_PERSONAL_FM
+    )
 
     // 鼠标在窗口内即视为悬停，能点到按钮时按钮必然已显示
     var hovered by remember { mutableStateOf(false) }
@@ -255,10 +277,10 @@ fun WindowScope.MiniPlayerContent(
                         MiniPlayerStyle.LYRIC -> {
                             val lyricIndex by playerViewModel.currentLyricIndex.collectAsState()
                             val fallback = when {
-                                !info.hasTrack -> "未在播放"
-                                podcast.isPodcast -> podcast.radioName.ifBlank { "播客" }
-                                detail.isLyricsLoading -> "歌词加载中"
-                                else -> "暂无歌词"
+                                !info.hasTrack -> S.system.widgetNotPlaying
+                                podcast.isPodcast -> podcast.radioName.ifBlank { S.home.filterPodcast }
+                                detail.isLyricsLoading -> S.desktop.miniPlayerLyricsLoading
+                                else -> S.player.lyrics.noLyrics
                             }
                             LyricLayout(info, hovered, actions) {
                                 LyricLines(
@@ -354,11 +376,12 @@ private fun BarLayout(info: MiniTrackInfo, hovered: Boolean, actions: MiniPlayer
                     MiniProgress(info, actions, Modifier.fillMaxWidth().padding(top = 2.dp))
                 }
             }
-            HoverReveal(revealed = (hovered || wide) && info.showLike, reserveSpace = false) {
-                LikeButton(info, actions)
+            HoverReveal(revealed = ((hovered || wide) && info.showLike) || (wide && info.showPodcastSeek), reserveSpace = false) {
+                if (info.showPodcastSeek) SeekBackButton(info, actions) else LikeButton(info, actions)
             }
             TransportControls(info, actions, playSize = 32.dp, spacing = 2.dp)
-            if (wide && info.showRepeat) RepeatButton(info, actions)
+            if (wide && info.showPodcastSeek) SeekForwardButton(info, actions)
+            else if (wide && info.showRepeat) RepeatButton(info, actions)
             HoverReveal(revealed = hovered, reserveSpace = false) {
                 WindowButtons(actions, vertical = true, modifier = Modifier.padding(start = 6.dp))
             }
@@ -368,7 +391,7 @@ private fun BarLayout(info: MiniTrackInfo, hovered: Boolean, actions: MiniPlayer
 
 @Composable
 private fun TimeText(ms: Long) {
-    Text(formatDuration(ms), color = SubtleText, fontSize = 11.sp, maxLines = 1)
+    Text(formatDuration(ms), color = SubtleText, fontSize = 11.sp, maxLines = 1, style = numericTextStyle())
 }
 
 @Composable
@@ -392,15 +415,14 @@ private fun CardLayout(info: MiniTrackInfo, hovered: Boolean, actions: MiniPlaye
         ) {
             TrackTitle(info, 15.sp)
             TrackArtist(info)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+            MiniTransportRow(
+                info = info,
+                actions = actions,
+                playSize = 40.dp,
+                spacing = 6.dp,
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (info.showLike) LikeButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-                TransportControls(info, actions, playSize = 40.dp, spacing = 6.dp)
-                if (info.showRepeat) RepeatButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-            }
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp)
+            )
             MiniProgress(info, actions, Modifier.fillMaxWidth())
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 TimeText(info.position)
@@ -441,15 +463,14 @@ private fun LyricLayout(
                     TimeText(info.position)
                     TimeText(info.duration)
                 }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                MiniTransportRow(
+                    info = info,
+                    actions = actions,
+                    playSize = 40.dp,
+                    spacing = 8.dp,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (info.showLike) LikeButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-                    TransportControls(info, actions, playSize = 40.dp, spacing = 8.dp)
-                    if (info.showRepeat) RepeatButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-                }
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                )
             }
         } else {
             Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 12.dp)) {
@@ -465,15 +486,14 @@ private fun LyricLayout(
                 }
                 lyrics()
                 MiniProgress(info, actions, Modifier.fillMaxWidth())
-                Row(
-                    Modifier.fillMaxWidth(),
+                MiniTransportRow(
+                    info = info,
+                    actions = actions,
+                    playSize = 32.dp,
+                    spacing = 8.dp,
                     horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (info.showLike) LikeButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-                    TransportControls(info, actions, playSize = 32.dp, spacing = 8.dp)
-                    if (info.showRepeat) RepeatButton(info, actions) else Spacer(Modifier.size(ButtonSize))
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -640,7 +660,7 @@ private fun Modifier.fadeVerticalEdges(): Modifier =
 @Composable
 private fun TrackTitle(info: MiniTrackInfo, fontSize: TextUnit) {
     Text(
-        info.track?.title ?: "未在播放",
+        info.track?.title ?: S.system.widgetNotPlaying,
         color = ContentColor,
         fontSize = fontSize,
         fontWeight = FontWeight.Medium,
@@ -676,9 +696,9 @@ private fun MiniProgress(info: MiniTrackInfo, actions: MiniPlayerActions, modifi
 @Composable
 private fun TransportControls(info: MiniTrackInfo, actions: MiniPlayerActions, playSize: Dp, spacing: Dp) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing)) {
-        MiniIconButton(Icons.Rounded.SkipPrevious, "上一首", actions.onPrevious, enabled = info.hasTrack)
+        MiniIconButton(MelodiaIcons.SkipPrevious, S.desktop.hotkeyPrevious, actions.onPrevious, enabled = info.hasTrack && !info.isPersonalFm)
         PlayButton(info, playSize, actions.onTogglePlay)
-        MiniIconButton(Icons.Rounded.SkipNext, "下一首", actions.onNext, enabled = info.hasTrack)
+        MiniIconButton(MelodiaIcons.SkipNext, S.desktop.hotkeyNext, actions.onNext, enabled = info.hasTrack)
     }
 }
 
@@ -692,26 +712,90 @@ private fun PlayButton(info: MiniTrackInfo, size: Dp, onClick: () -> Unit) {
             .clickable(enabled = info.hasTrack, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        PlayPauseIcon(info.isPlaying, DesktopColors.Pane, size = size * 0.6f, contentDescription = if (info.isPlaying) "暂停" else "播放")
+        PlayPauseIcon(info.isPlaying, DesktopColors.Pane, size = size * 0.6f, contentDescription = if (info.isPlaying) S.playlist.pauseDesc else S.playlist.playDesc)
     }
 }
 
 @Composable
 private fun LikeButton(info: MiniTrackInfo, actions: MiniPlayerActions) {
+    val songId = info.track?.songId
+    var showCollectPopup by remember(songId) { mutableStateOf(false) }
+    Box {
+        MiniIconButton(
+            if (info.liked) MelodiaIcons.CheckCircleFilled else MelodiaIcons.AddCircle,
+            if (info.liked) S.playlist.collectToPlaylist else S.desktop.addToLikedSongsAction,
+            { if (songId != null && actions.onQuickLike(songId, info.liked)) showCollectPopup = true },
+            tint = if (info.liked) DesktopColors.Accent else null
+        )
+        if (showCollectPopup && songId != null) actions.collectPopup(songId) { showCollectPopup = false }
+    }
+}
+
+@Composable
+private fun MiniTransportRow(
+    info: MiniTrackInfo,
+    actions: MiniPlayerActions,
+    playSize: Dp,
+    spacing: Dp,
+    horizontalArrangement: Arrangement.Horizontal,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = horizontalArrangement,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        when {
+            info.showPodcastSeek -> SeekBackButton(info, actions)
+            info.showLike -> LikeButton(info, actions)
+            else -> Spacer(Modifier.size(ButtonSize))
+        }
+        TransportControls(info, actions, playSize = playSize, spacing = spacing)
+        when {
+            info.showPodcastSeek -> SeekForwardButton(info, actions)
+            info.showRepeat -> RepeatButton(info, actions)
+            else -> Spacer(Modifier.size(ButtonSize))
+        }
+    }
+}
+
+@Composable
+private fun SeekBackButton(info: MiniTrackInfo, actions: MiniPlayerActions) {
     MiniIconButton(
-        if (info.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-        if (info.liked) "取消喜欢" else "喜欢",
-        actions.onToggleLike,
-        tint = if (info.liked) DesktopColors.Accent else null
+        MelodiaIcons.Replay15,
+        S.player.core.seekBack15Desc,
+        actions.onSeekBack,
+        enabled = info.hasTrack && info.duration > 0,
+        iconSize = 18.dp
+    )
+}
+
+@Composable
+private fun SeekForwardButton(info: MiniTrackInfo, actions: MiniPlayerActions) {
+    MiniIconButton(
+        MelodiaIcons.Forward15,
+        S.player.core.seekForward15Desc,
+        actions.onSeekForward,
+        enabled = info.hasTrack && info.duration > 0,
+        iconSize = 18.dp
     )
 }
 
 @Composable
 private fun RepeatButton(info: MiniTrackInfo, actions: MiniPlayerActions) {
+    if (info.isPersonalFm) {
+        MiniIconButton(
+            MelodiaIcons.Delete,
+            S.player.core.dislikeActionDesc,
+            actions.onTrash,
+            iconSize = 18.dp
+        )
+        return
+    }
     val singleLoop = info.playMode == PlayMode.SINGLE_LOOP
     MiniIconButton(
-        if (singleLoop) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-        "循环模式",
+        if (singleLoop) MelodiaIcons.RepeatOne else MelodiaIcons.Repeat,
+        S.desktop.miniPlayerPlayModeDesc,
         actions.onToggleRepeat,
         iconSize = 18.dp,
         tint = if (singleLoop) DesktopColors.Accent else null
@@ -729,11 +813,11 @@ private fun WindowButtons(
     Box(modifier.clip(ChromeShape).background(ChromeBackground).padding(2.dp)) {
         val buttons = @Composable {
             if (onOpenLyricSettings != null) {
-                MiniIconButton(Icons.Rounded.Tune, "歌词设置", onOpenLyricSettings, size = 20.dp, iconSize = 14.dp)
+                MiniIconButton(MelodiaIcons.Tune, S.player.lyrics.lyricSettingsDesc, onOpenLyricSettings, size = 20.dp, iconSize = 14.dp)
             }
-            MiniIconButton(Icons.Rounded.SwapHoriz, "切换样式", actions.onSwitchStyle, size = 20.dp, iconSize = 14.dp)
-            MiniIconButton(Icons.Rounded.OpenInFull, "还原主窗口", actions.onRestore, size = 20.dp, iconSize = 12.dp)
-            MiniIconButton(Icons.Rounded.Close, "关闭迷你播放器", actions.onRestore, size = 20.dp, iconSize = 14.dp)
+            MiniIconButton(MelodiaIcons.Swap, S.desktop.miniPlayerSwitchStyleDesc, actions.onSwitchStyle, size = 20.dp, iconSize = 14.dp)
+            MiniIconButton(MelodiaIcons.OpenInFull, S.desktop.miniPlayerRestoreDesc, actions.onRestore, size = 20.dp, iconSize = 12.dp)
+            MiniIconButton(MelodiaIcons.Close, S.desktop.miniPlayerCloseDesc, actions.onRestore, size = 20.dp, iconSize = 14.dp)
         }
         if (vertical) Column { buttons() } else Row { buttons() }
     }

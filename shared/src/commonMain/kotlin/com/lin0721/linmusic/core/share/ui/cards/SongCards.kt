@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import com.lin0721.linmusic.core.i18n.AppI18n
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -34,6 +35,7 @@ import com.lin0721.linmusic.core.share.ui.CardScope
 import com.lin0721.linmusic.core.share.ui.CardText
 import com.lin0721.linmusic.core.share.ui.CoverArt
 import com.lin0721.linmusic.core.share.ui.NeteaseRed
+import com.lin0721.linmusic.core.share.ui.ShareCardQrCode
 import com.lin0721.linmusic.core.share.ui.Watermark
 
 // 大封面 + 歌名歌手
@@ -47,11 +49,19 @@ internal fun CoverCard(s: CardScope) {
                 CoverArt(s.art, Modifier.aspectRatio(1f), RoundedCornerShape(18.dp))
             }
             Spacer(Modifier.height(20.dp))
-            CardText(s.content.title, on, 26.sp, weight = FontWeight.ExtraBold, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            CardText(s.content.artist, on.copy(alpha = 0.7f), 16.sp)
-            Spacer(Modifier.height(20.dp))
-            Watermark(s.art, on.copy(alpha = 0.9f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    CardText(s.content.title, on, 26.sp, weight = FontWeight.ExtraBold, maxLines = 2)
+                    Spacer(Modifier.height(4.dp))
+                    CardText(s.content.artist, on.copy(alpha = 0.7f), 16.sp)
+                    Spacer(Modifier.height(20.dp))
+                    Watermark(s.art, on.copy(alpha = 0.9f))
+                }
+                s.qrUrl?.let { url ->
+                    Spacer(Modifier.width(14.dp))
+                    ShareCardQrCode(url, on, Modifier.size(56.dp))
+                }
+            }
         }
     }
 }
@@ -66,28 +76,42 @@ internal fun VinylCard(s: CardScope) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(NeteaseRed))
                 Spacer(Modifier.width(8.dp))
-                CardText("正在播放", on.copy(alpha = 0.7f), 12.sp, letterSpacing = 0.3.em)
+                CardText(AppI18n.current.player.share.vinylNowPlayingHeader, on.copy(alpha = 0.7f), 12.sp, letterSpacing = 0.3.em)
             }
             Spacer(Modifier.height(18.dp))
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                // 唱片露出部分 + 封套总宽不超过可用宽度
-                val sleeve = minOf(maxWidth * 0.68f, maxHeight)
-                Box(
-                    Modifier.align(Alignment.CenterStart)
-                        .offset(x = sleeve * 0.42f)
-                        .size(sleeve * 0.96f)
-                ) {
-                    VinylDisc(s, fill)
-                }
-                CoverArt(s.art, Modifier.align(Alignment.CenterStart).size(sleeve), RoundedCornerShape(4.dp))
-            }
+            VinylSleeve(s, fill, Modifier.weight(1f).fillMaxWidth())
             Spacer(Modifier.height(22.dp))
-            CardText(s.content.title, on, 30.sp, weight = FontWeight.Black, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            CardText(s.content.artist, on.copy(alpha = 0.65f), 16.sp)
-            Spacer(Modifier.height(20.dp))
-            Watermark(s.art, on.copy(alpha = 0.9f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(Modifier.weight(1f)) {
+                    CardText(s.content.title, on, 30.sp, weight = FontWeight.Black, maxLines = 2)
+                    Spacer(Modifier.height(4.dp))
+                    CardText(s.content.artist, on.copy(alpha = 0.65f), 16.sp)
+                    Spacer(Modifier.height(20.dp))
+                    Watermark(s.art, on.copy(alpha = 0.9f))
+                }
+                s.qrUrl?.let { url ->
+                    Spacer(Modifier.width(14.dp))
+                    ShareCardQrCode(url, on, Modifier.size(56.dp))
+                }
+            }
         }
+    }
+}
+
+// 封套 + 抽出的半张唱片，专辑黑胶卡共用
+@Composable
+internal fun VinylSleeve(s: CardScope, fill: CardFill, modifier: Modifier) {
+    BoxWithConstraints(modifier) {
+        // 唱片露出部分 + 封套总宽不超过可用宽度
+        val sleeve = minOf(maxWidth * 0.68f, maxHeight)
+        Box(
+            Modifier.align(Alignment.CenterStart)
+                .offset(x = sleeve * 0.42f)
+                .size(sleeve * 0.96f)
+        ) {
+            VinylDisc(s, fill)
+        }
+        CoverArt(s.art, Modifier.align(Alignment.CenterStart).size(sleeve), RoundedCornerShape(4.dp))
     }
 }
 

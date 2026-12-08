@@ -21,8 +21,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -49,6 +47,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.format.formatCompactCount
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
@@ -68,6 +68,8 @@ import com.lin0721.linmusic.feature.profile.domain.ProfilePlaylistInfo
 import com.lin0721.linmusic.feature.profile.ui.FollowListMode
 import com.lin0721.linmusic.feature.profile.ui.ProfileUiState
 import com.lin0721.linmusic.feature.profile.ui.ProfileViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
 
 private const val HERO_DARKEN_FRACTION = 0.35f
 
@@ -96,7 +98,7 @@ fun ProfilePage(
         is ProfileUiState.Error -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(state.message, color = DesktopColors.TextGray)
-                TextButton(onClick = viewModel::retry) { Text("重试", color = DesktopColors.TextPrimary) }
+                TextButton(onClick = viewModel::retry) { Text(S.common.retry, color = DesktopColors.TextPrimary) }
             }
         }
         is ProfileUiState.Success -> ProfileContent(state, viewModel, controller, modifier)
@@ -124,7 +126,7 @@ private fun ProfileContent(
 
     val playRank: (Int) -> Unit = { index ->
         val items = state.rankItems.map { QueueItem(it.songId, it.songName, it.artistName, it.albumCoverUrl) }
-        controller.playQueue(items, index, "${info.nickname}的听歌排行")
+        controller.playQueue(items, index, AppI18n.current.desktop.userListeningChartTitle(info.nickname))
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -143,11 +145,17 @@ private fun ProfileContent(
                             onFollowedsClick = { navigator.openFollowList(info.uid, FollowListMode.FOLLOWEDS) }
                         )
                         if (!state.isSelf) {
-                            FollowButton(
-                                followed = info.isFollowedByMe,
-                                modifier = Modifier.padding(start = ContentPadding, end = ContentPadding, bottom = 20.dp)
+                            Row(
+                                modifier = Modifier.padding(start = ContentPadding, end = ContentPadding, bottom = 20.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (navigator.isLoggedIn) viewModel.toggleFollow() else navigator.showMessage("请先登录账号")
+                                FollowButton(followed = info.isFollowedByMe) {
+                                    if (navigator.isLoggedIn) viewModel.toggleFollow() else navigator.showMessage(AppI18n.current.playlist.toastLoginRequired)
+                                }
+                                SendMessageButton {
+                                    navigator.openMessages(info.uid, info.nickname, info.avatarUrl)
+                                }
                             }
                         } else {
                             Box(Modifier.height(20.dp))
@@ -160,7 +168,7 @@ private fun ProfileContent(
                     TabBar(
                         tabs = listOf(TAB_PLAYLISTS, TAB_RANK),
                         selected = state.selectedTab,
-                        label = { if (it == TAB_PLAYLISTS) "歌单" else "听歌排行" },
+                        label = { if (it == TAB_PLAYLISTS) AppI18n.current.common.linkTypePlaylist else AppI18n.current.social.profile.tabListenRank },
                         onSelect = viewModel::selectTab,
                         modifier = Modifier.fillMaxWidth().paneBackdrop(DesktopColors.Pane)
                             .padding(horizontal = ContentPadding, vertical = 12.dp)
@@ -184,14 +192,14 @@ private fun ProfileContent(
                     }
                     if (state.playlistsLoadingMore) item(key = "playlists_loading") { LoadingRow() }
                     if (state.playlistsLoaded && state.playlists.isEmpty()) {
-                        item(key = "playlists_empty") { EmptyRow("暂无歌单") }
+                        item(key = "playlists_empty") { EmptyRow(S.social.profile.emptyPlaylistsTitle) }
                     }
                 } else {
                     item(key = "rank_range") {
                         TabBar(
                             tabs = listOf(0, 1),
                             selected = state.rankSubTab,
-                            label = { if (it == 0) "所有时间" else "最近一周" },
+                            label = { if (it == 0) AppI18n.current.playlist.recordAllTime else AppI18n.current.playlist.recordRecentWeek },
                             onSelect = viewModel::selectRankSubTab,
                             modifier = Modifier.padding(horizontal = ContentPadding, vertical = 8.dp),
                             small = true
@@ -200,7 +208,7 @@ private fun ProfileContent(
                     if (state.rankLoading) {
                         item(key = "rank_loading") { LoadingRow() }
                     } else if (state.rankLoaded && state.rankItems.isEmpty()) {
-                        item(key = "rank_empty") { EmptyRow("暂无听歌排行，对方可能没有公开") }
+                        item(key = "rank_empty") { EmptyRow(S.desktop.noListeningChartYetTheyMay) }
                     } else {
                         items(state.rankItems.size, key = { "rank_${state.rankItems[it].songId}_$it" }) { index ->
                             val item = state.rankItems[index]
@@ -225,7 +233,7 @@ private fun ProfileHero(state: ProfileUiState.Success, onFollowsClick: () -> Uni
     Row(Modifier.fillMaxWidth().padding(ContentPadding), verticalAlignment = Alignment.Bottom) {
         Cover(info.avatarUrl, AvatarSize, shape = CircleShape)
         Column(Modifier.padding(start = ContentPadding).weight(1f)) {
-            Text("用户", color = DesktopColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(S.player.share.friendFallback, color = DesktopColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text(
                 info.nickname,
                 color = DesktopColors.TextPrimary,
@@ -246,9 +254,9 @@ private fun ProfileHero(state: ProfileUiState.Success, onFollowsClick: () -> Uni
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                StatText(info.followsCount.toLong(), "关注", onFollowsClick)
-                StatText(info.followedsCount.toLong(), "粉丝", onFollowedsClick)
-                StatText(info.playlistCount.toLong(), "歌单", null)
+                StatText(info.followsCount.toLong(), S.artist.followButton, onFollowsClick)
+                StatText(info.followedsCount.toLong(), S.social.profile.followersTitle, onFollowedsClick)
+                StatText(info.playlistCount.toLong(), S.common.linkTypePlaylist, null)
             }
         }
     }
@@ -276,8 +284,26 @@ internal fun FollowButton(followed: Boolean, modifier: Modifier = Modifier, onCl
         contentAlignment = Alignment.Center
     ) {
         Text(
-            if (followed) "已关注" else "关注",
+            if (followed) S.search.toastFollowed else S.artist.followButton,
             color = DesktopColors.TextPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun SendMessageButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.clip(RoundedCornerShape(16.dp))
+            .background(DesktopColors.Accent)
+            .pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            S.social.profile.sendMessageAction,
+            color = DesktopColors.OnAccent,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold
         )
@@ -300,7 +326,7 @@ private fun PlaylistCard(playlist: ProfilePlaylistInfo, onClick: () -> Unit) {
             modifier = Modifier.padding(top = 8.dp)
         )
         Text(
-            "${playlist.trackCount} 首 · ${formatCompactCount(playlist.playCount)} 次播放",
+            S.desktop.songsPlays(playlist.trackCount, formatCompactCount(playlist.playCount)),
             color = DesktopColors.TextGray,
             fontSize = 12.sp,
             maxLines = 1,
@@ -328,7 +354,7 @@ private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean,
                     Modifier.fillMaxSize().pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onPlay),
                     contentAlignment = Alignment.CenterEnd
                 ) {
-                    Icon(Icons.Rounded.PlayArrow, "播放${item.songName}", tint = DesktopColors.TextPrimary, modifier = Modifier.size(22.dp))
+                    Icon(MelodiaIcons.Play, S.desktop.homePlayTitleDesc(item.songName), tint = DesktopColors.TextPrimary, modifier = Modifier.size(22.dp))
                 }
             } else {
                 Text(
@@ -351,7 +377,7 @@ private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean,
             Text(item.artistName, color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            "${item.playCount} 次",
+            S.player.core.musicMemoryPlayCountUnit(item.playCount),
             color = DesktopColors.TextGray,
             fontSize = 13.sp,
             textAlign = TextAlign.End,

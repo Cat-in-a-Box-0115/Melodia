@@ -20,13 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -61,6 +54,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.WindowScope
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricAlign
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricFrame
@@ -68,6 +62,7 @@ import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricPalette
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricShadow
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricStyle
 import com.lin0721.linmusic.core.player.floatinglyric.LyricResizeHandle
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.components.LocalWindowEffects
 import com.lin0721.linmusic.desktop.ui.components.PlayPauseIcon
@@ -77,6 +72,12 @@ import com.lin0721.linmusic.desktop.ui.lyricsview.KaraokeText
 import com.lin0721.linmusic.desktop.ui.shell.WindowDragArea
 import kotlinx.coroutines.delay
 import java.awt.Cursor
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.OpenInFull
+import com.lin0721.linmusic.core.ui.icons.SkipNext
+import com.lin0721.linmusic.core.ui.icons.SkipPrevious
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Lock
 
 private const val TAG = "DesktopLyricContent"
 
@@ -160,6 +161,7 @@ fun WindowScope.DesktopLyricContent(
         Box(Modifier.fillMaxWidth().clip(PillShape).background(Color.Black.copy(alpha = backgroundAlpha))) {
             WindowDragArea(Modifier.fillMaxWidth().onDoubleClick(actions.onToggleLock)) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+                    val lyricFont = LocalMelodiaFonts.current.lyrics
                     val primary = frame.primary
                     if (primary != null && primary.words.isNotEmpty()) {
                         KaraokeText(
@@ -181,6 +183,7 @@ fun WindowScope.DesktopLyricContent(
                             fontSize = fontSize,
                             lineHeight = (style.fontSizeSp * LINE_HEIGHT_SCALE).sp,
                             fontWeight = fontWeight,
+                            fontFamily = lyricFont,
                             textAlign = textAlign,
                             style = LocalTextStyle.current.copy(shadow = shadow),
                             modifier = Modifier.fillMaxWidth()
@@ -194,6 +197,7 @@ fun WindowScope.DesktopLyricContent(
                             fontSize = secondarySize.sp,
                             lineHeight = (secondarySize * LINE_HEIGHT_SCALE).sp,
                             fontWeight = FontWeight.Medium,
+                            fontFamily = lyricFont,
                             textAlign = textAlign,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -240,8 +244,8 @@ private fun CornerHandle(resize: DesktopLyricResizeCallbacks, modifier: Modifier
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            Icons.Rounded.OpenInFull,
-            contentDescription = "缩放歌词",
+            MelodiaIcons.OpenInFull,
+            contentDescription = S.desktop.desktopLyricScaleDesc,
             tint = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.size(12.dp).rotate(90f)
         )
@@ -277,15 +281,15 @@ private fun ControlBar(isPlaying: Boolean, actions: DesktopLyricActions) {
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BarButton(Icons.Rounded.SkipPrevious, "上一首", actions.onPrevious)
-        BarButton("播放/暂停", actions.onTogglePlay) { tint ->
+        BarButton(MelodiaIcons.SkipPrevious, S.desktop.hotkeyPrevious, actions.onPrevious)
+        BarButton(S.desktop.hotkeyPlayPause, actions.onTogglePlay) { tint ->
             PlayPauseIcon(isPlaying, tint, size = 20.dp)
         }
-        BarButton(Icons.Rounded.SkipNext, "下一首", actions.onNext)
+        BarButton(MelodiaIcons.SkipNext, S.desktop.hotkeyNext, actions.onNext)
         Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(16.dp).background(Color.White.copy(alpha = 0.25f)))
-        BarButton(Icons.Rounded.Lock, "锁定歌词", actions.onToggleLock)
-        BarButton(Icons.Rounded.Settings, "歌词设置", actions.onOpenSettings)
-        BarButton(Icons.Rounded.Close, "关闭桌面歌词", actions.onClose)
+        BarButton(MelodiaIcons.Lock, S.desktop.desktopLyricLockActionDesc, actions.onToggleLock)
+        BarButton(MelodiaIcons.Settings, S.player.lyrics.lyricSettingsDesc, actions.onOpenSettings)
+        BarButton(MelodiaIcons.Close, S.desktop.desktopLyricCloseDesc, actions.onClose)
     }
 }
 

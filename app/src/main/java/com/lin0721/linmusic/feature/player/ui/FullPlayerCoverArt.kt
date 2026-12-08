@@ -10,12 +10,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.ViewSidebar
-import androidx.compose.material.icons.outlined.ViewSidebar
-import androidx.compose.material.icons.rounded.Fullscreen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -29,14 +23,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.playSourceText
+import com.lin0721.linmusic.core.ui.components.CoverPreviewBounds
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
+import com.lin0721.linmusic.core.ui.components.SwipeQueueTarget
 import com.lin0721.linmusic.core.ui.components.SwipeToSkipCover
 import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaPlayerPanelAtStart
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
+import com.lin0721.linmusic.feature.listentogether.ui.ListenTogetherTitleLabel
+import com.lin0721.linmusic.feature.listentogether.ui.ListenTogetherViewModel
+import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Fullscreen
+import com.lin0721.linmusic.core.ui.icons.ChevronDown
+import com.lin0721.linmusic.core.ui.icons.MoreVert
+import com.lin0721.linmusic.core.ui.icons.Sidebar
 
 private val SidebarToggleGap = 4.dp
 
@@ -55,6 +60,7 @@ fun FullPlayerCoverArt(
     currentKey: Any,
     previousKey: Any? = null,
     nextKey: Any? = null,
+    queueTarget: SwipeQueueTarget? = null,
     // 在默认左右留白之外再内缩的距离，封面随之居中缩小
     coverExtraInset: Dp = 0.dp,
     // 封面默认基础水平边距，默认 MelodiaSpacing.lg (24dp)，关闭小歌词时可自适应缩窄以放大封面
@@ -64,7 +70,8 @@ fun FullPlayerCoverArt(
     isSidebarFullscreen: Boolean = false,
     onPlaylistClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    onCancelSwipe: () -> Boolean = { false }
+    onCancelSwipe: () -> Boolean = { false },
+    onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -100,7 +107,9 @@ fun FullPlayerCoverArt(
             shape = RoundedCornerShape(RadiusCompact),
             elevation = 6.dp,
             modifier = Modifier.fillMaxWidth(),
-            onCancelPending = onCancelSwipe
+            onCancelPending = onCancelSwipe,
+            queueTarget = queueTarget,
+            onLongClick = onCoverLongClick
         )
     }
 }
@@ -124,7 +133,12 @@ fun FullPlayerSourceBar(
         verticalAlignment = Alignment.CenterVertically
     ) {
         FullPlayerCollapseButtons(onClose, onToggleSidebarFullscreen, isSidebarFullscreen)
-        FullPlayerSourceLabel(playContext, podcastRadioName, onPlaylistClick, Modifier.weight(1f))
+        FullPlayerSourceLabel(
+            playContext = playContext,
+            podcastRadioName = podcastRadioName,
+            onPlaylistClick = onPlaylistClick,
+            modifier = Modifier.weight(1f)
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (onFullscreenLyricsClick != null) {
                 MelodiaIconButton(
@@ -132,8 +146,8 @@ fun FullPlayerSourceBar(
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        Icons.Rounded.Fullscreen,
-                        contentDescription = "全屏歌词",
+                        MelodiaIcons.Fullscreen,
+                        contentDescription = S.player.core.fullscreenLyricsDesc,
                         tint = MelodiaColors.TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
@@ -157,6 +171,7 @@ fun FullPlayerCollapseButtons(
     modifier: Modifier = Modifier
 ) {
     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
+    val coreStrings = S.player.core
     Row(modifier, verticalAlignment = Alignment.CenterVertically) {
         if (onToggleSidebarFullscreen != null) {
             MelodiaIconButton(
@@ -167,8 +182,8 @@ fun FullPlayerCollapseButtons(
             ) {
                 // 图标里的侧栏画在右侧，面板停靠左侧时水平翻转
                 Icon(
-                    if (isSidebarFullscreen) Icons.Filled.ViewSidebar else Icons.Outlined.ViewSidebar,
-                    contentDescription = if (isSidebarFullscreen) "收回侧栏" else "展开全屏",
+                    if (isSidebarFullscreen) MelodiaIcons.Sidebar else MelodiaIcons.Sidebar,
+                    contentDescription = if (isSidebarFullscreen) coreStrings.collapseSidebarDesc else coreStrings.expandFullscreenDesc,
                     tint = MelodiaColors.TextPrimary,
                     modifier = Modifier
                         .size(24.dp)
@@ -184,7 +199,7 @@ fun FullPlayerCollapseButtons(
                 .offset(x = (-4).dp)
         ) {
             Icon(
-                Icons.Rounded.KeyboardArrowDown,
+                MelodiaIcons.ChevronDown,
                 contentDescription = null,
                 tint = MelodiaColors.TextPrimary,
                 modifier = Modifier.size(32.dp)
@@ -202,6 +217,12 @@ fun FullPlayerSourceLabel(
     modifier: Modifier = Modifier
 ) {
     val motion = LocalUiMotion.current
+    val listenTogether: ListenTogetherViewModel = koinViewModel()
+    val roomState by listenTogether.state.collectAsState()
+    if (roomState.active) {
+        ListenTogetherTitleLabel(roomState, onClick = listenTogether::openRoom, modifier = modifier)
+        return
+    }
     AnimatedContent(
         targetState = playContext,
         transitionSpec = {
@@ -221,6 +242,8 @@ fun FullPlayerSourceLabel(
         contentAlignment = Alignment.Center,
         modifier = modifier
     ) { context ->
+        // 订阅语言变化，保证切换语言后来源文案即时刷新
+        S.player.core
         val (sourceText, detailText) = playSourceText(context, podcastRadioName)
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -264,7 +287,7 @@ fun FullPlayerMoreButton(onMoreClick: () -> Unit, modifier: Modifier = Modifier)
             .offset(x = 4.dp)
     ) {
         Icon(
-            Icons.Default.MoreVert,
+            MelodiaIcons.MoreVert,
             contentDescription = null,
             tint = MelodiaColors.TextPrimary,
             modifier = Modifier.size(24.dp)

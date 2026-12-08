@@ -10,13 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Comment
-import androidx.compose.material.icons.automirrored.rounded.Reply
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,6 +20,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import com.lin0721.linmusic.core.comment.data.CommentSortType
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.shimmerBackground
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.PillRadius
@@ -43,12 +37,20 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.lin0721.linmusic.core.ui.components.MelodiaTextButton
 import com.lin0721.linmusic.core.model.CommentItem
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
 import com.lin0721.linmusic.core.ui.theme.InfoCardRadius
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.uiSpring
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Copy
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Share
+import com.lin0721.linmusic.core.ui.icons.Comment
+import com.lin0721.linmusic.core.ui.icons.Reply
+import com.lin0721.linmusic.core.ui.icons.ThumbUp
 
 @Composable
 fun CommentsPreviewCard(
@@ -57,6 +59,7 @@ fun CommentsPreviewCard(
     onClick: () -> Unit,
     onRetry: () -> Unit
 ) {
+    val c = S.social.comment
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -76,13 +79,13 @@ fun CommentsPreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Comment,
+                        imageVector = MelodiaIcons.Comment,
                         contentDescription = null,
                         tint = MelodiaColors.TextPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "评论",
+                        text = c.sectionTitle,
                         color = MelodiaColors.TextPrimary,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold
@@ -124,7 +127,7 @@ fun CommentsPreviewCard(
                         verticalArrangement = Arrangement.spacedBy(MelodiaSpacing.sm)
                     ) {
                         Text(
-                            text = "加载评论失败: ${commentsState.message}",
+                            text = c.previewLoadFailedMessage(commentsState.message),
                             color = MelodiaColors.TextSecondary,
                             fontSize = 14.sp,
                             textAlign = TextAlign.Center
@@ -133,7 +136,7 @@ fun CommentsPreviewCard(
                             onClick = onRetry,
                             colors = ButtonDefaults.textButtonColors(contentColor = MelodiaColors.Accent)
                         ) {
-                            Text("重试", fontWeight = FontWeight.Bold)
+                            Text(S.common.retry, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -144,7 +147,7 @@ fun CommentsPreviewCard(
 
                     if (allComments.isEmpty()) {
                         Text(
-                            text = "暂无评论",
+                            text = c.emptyComments,
                             color = MelodiaColors.TextSecondary,
                             fontSize = 14.sp,
                             modifier = Modifier.padding(vertical = MelodiaSpacing.md)
@@ -171,7 +174,7 @@ fun CommentsPreviewCard(
                             Spacer(modifier = Modifier.height(2.dp))
 
                             Text(
-                                text = "查看全部 ${commentsState.total} 条评论",
+                                text = c.viewAllComments(commentsState.total),
                                 color = MelodiaColors.AccentText,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
@@ -194,11 +197,14 @@ fun CommentSortTabs(
     onSelect: (CommentSortType) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val tabs = listOf(
-        CommentSortType.RECOMMEND to "推荐",
-        CommentSortType.HOT to "最热",
-        CommentSortType.LATEST to "最新"
-    )
+    val c = S.social.comment
+    val tabs = remember(c) {
+        listOf(
+            CommentSortType.RECOMMEND to c.sortRecommend,
+            CommentSortType.HOT to c.sortHot,
+            CommentSortType.LATEST to c.sortLatest
+        )
+    }
 
     Row(
         modifier = modifier,
@@ -246,13 +252,14 @@ fun CommentRowItem(
     isLikeClickable: Boolean = true,
     // 只读评论（QQ 音乐）不能回复，也没有楼层
     allowReply: Boolean = true,
+    supportsFloor: Boolean = allowReply,
     onLikeClick: () -> Unit = {},
     onUserClick: (Long) -> Unit = {},
     onReplyClick: () -> Unit = {},
     onExpandFloorClick: () -> Unit = {},
     onDeleteClick: (() -> Unit)? = null
 ) {
-    val userClickModifier = if (comment.user.userId > 0L) {
+    val userClickModifier = if (comment.user.platform == MusicPlatform.NETEASE && comment.user.userId > 0L) {
         Modifier.clickable { onUserClick(comment.user.userId) }
     } else {
         Modifier
@@ -263,6 +270,7 @@ fun CommentRowItem(
     var showActionMenu by remember { mutableStateOf(false) }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
+    val c = S.social.comment
 
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -320,16 +328,18 @@ fun CommentRowItem(
                     modifier = likeModifier
                 ) {
                     Text(
-                        text = formatLikedCount(comment.likedCount),
+                        text = c.formatLikedCount(comment.likedCount),
                         color = if (comment.liked) MelodiaColors.AccentText else MelodiaColors.TextSecondary.copy(alpha = 0.8f),
                         fontSize = 12.sp
                     )
-                    Icon(
-                        imageVector = Icons.Rounded.ThumbUp,
-                        contentDescription = null,
-                        tint = if (comment.liked) MelodiaColors.Accent else MelodiaColors.TextTertiary,
-                        modifier = Modifier.size(14.dp)
-                    )
+                    if (isLikeClickable) {
+                        Icon(
+                            imageVector = MelodiaIcons.ThumbUp,
+                            contentDescription = null,
+                            tint = if (comment.liked) MelodiaColors.Accent else MelodiaColors.TextTertiary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
                 }
             }
 
@@ -369,7 +379,7 @@ fun CommentRowItem(
                                 .padding(horizontal = MelodiaSpacing.sm, vertical = 6.dp)
                         ) {
                             Text(
-                                text = "回复 ${quoted.user?.nickname.orEmpty()}：${quoted.content.orEmpty()}",
+                                text = c.quotedReply(quoted.user?.nickname.orEmpty(), quoted.content.orEmpty()),
                                 color = MelodiaColors.TextSecondary.copy(alpha = 0.85f),
                                 fontSize = 12.sp,
                                 maxLines = 2,
@@ -391,8 +401,8 @@ fun CommentRowItem(
                             horizontalArrangement = Arrangement.spacedBy(MelodiaSpacing.lg)
                         ) {
                             CommentActionMenuItem(
-                                icon = Icons.Rounded.ContentCopy,
-                                label = "复制",
+                                icon = MelodiaIcons.Copy,
+                                label = c.actionCopy,
                                 onClick = {
                                     showActionMenu = false
                                     clipboardManager.setText(AnnotatedString(comment.content))
@@ -400,8 +410,8 @@ fun CommentRowItem(
                             )
                             if (allowReply) {
                                 CommentActionMenuItem(
-                                    icon = Icons.AutoMirrored.Rounded.Reply,
-                                    label = "回复",
+                                    icon = MelodiaIcons.Reply,
+                                    label = c.actionReply,
                                     onClick = {
                                         showActionMenu = false
                                         onReplyClick()
@@ -409,21 +419,21 @@ fun CommentRowItem(
                                 )
                             }
                             CommentActionMenuItem(
-                                icon = Icons.Rounded.Share,
-                                label = "分享",
+                                icon = MelodiaIcons.Share,
+                                label = c.actionShare,
                                 onClick = {
                                     showActionMenu = false
                                     val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                         type = "text/plain"
                                         putExtra(android.content.Intent.EXTRA_TEXT, comment.content)
                                     }
-                                    context.startActivity(android.content.Intent.createChooser(intent, "分享评论"))
+                                    context.startActivity(android.content.Intent.createChooser(intent, c.shareCommentChooserTitle))
                                 }
                             )
                             if (onDeleteClick != null) {
                                 CommentActionMenuItem(
-                                    icon = Icons.Rounded.Delete,
-                                    label = "删除",
+                                    icon = MelodiaIcons.Delete,
+                                    label = S.common.delete,
                                     tint = MelodiaColors.Accent,
                                     onClick = {
                                         showActionMenu = false
@@ -436,10 +446,10 @@ fun CommentRowItem(
                 }
             }
 
-            if (isInteractive && allowReply && comment.replyCount > 0) {
+            if (isInteractive && supportsFloor && comment.replyCount > 0) {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "展开 ${comment.replyCount} 条回复 ›",
+                    text = c.expandReplies(comment.replyCount),
                     color = MelodiaColors.AccentText,
                     fontSize = 12.sp,
                     modifier = Modifier.pressable(MelodiaPress.Pill, onClick = onExpandFloorClick)
@@ -476,15 +486,6 @@ private fun CommentActionMenuItem(
             color = tint,
             fontSize = 11.sp
         )
-    }
-}
-
-fun formatLikedCount(count: Int): String {
-    return when {
-        count >= 100_000 -> "${count / 10_000}w+"
-        count >= 10_000 -> String.format(java.util.Locale.getDefault(), "%.1fw", count / 10000f)
-        count >= 1000 -> "${count / 1000}k+"
-        else -> count.toString()
     }
 }
 

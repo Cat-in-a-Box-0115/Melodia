@@ -23,10 +23,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +46,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.LocalMelodiaWindowSizeClass
@@ -69,6 +66,10 @@ import com.lin0721.linmusic.feature.podcast.domain.formatRemaining
 import com.lin0721.linmusic.feature.podcast.domain.formatSubCount
 import com.lin0721.linmusic.feature.podcast.domain.podcastSubtitle
 import kotlinx.coroutines.flow.distinctUntilChanged
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Check
+import com.lin0721.linmusic.core.ui.icons.ChevronRight
 
 internal val PodcastEdgePadding = 20.dp
 
@@ -132,7 +133,7 @@ fun PodcastSectionTitle(
                 Text(text = it, color = MelodiaColors.TextSecondary, fontSize = 11.5.sp)
                 if (onTrailingClick != null) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                        imageVector = MelodiaIcons.ChevronRight,
                         contentDescription = null,
                         tint = MelodiaColors.TextSecondary,
                         modifier = Modifier.size(16.dp)
@@ -172,6 +173,7 @@ fun PodcastFilterBar(
     filter: PodcastFilter,
     onSelect: (PodcastFilter) -> Unit
 ) {
+    val p = S.podcast
     LazyRow(
         modifier = Modifier
             .fillMaxWidth()
@@ -181,10 +183,10 @@ fun PodcastFilterBar(
         horizontalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         item(key = "all") {
-            PodcastFilterChip("全部", filter == PodcastFilter.All) { onSelect(PodcastFilter.All) }
+            PodcastFilterChip(p.filterAll, filter == PodcastFilter.All) { onSelect(PodcastFilter.All) }
         }
         item(key = "subscribed") {
-            PodcastFilterChip("已订阅", filter == PodcastFilter.Subscribed) { onSelect(PodcastFilter.Subscribed) }
+            PodcastFilterChip(p.subscribedLabel, filter == PodcastFilter.Subscribed) { onSelect(PodcastFilter.Subscribed) }
         }
         items(categories, key = { it.id }) { category ->
             PodcastFilterChip(
@@ -227,7 +229,7 @@ fun ContinueListeningTile(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                val remaining = formatRemaining(entry.remainingMs)
+                val remaining = formatRemaining(entry.remainingMs, S.podcast)
                 if (remaining.isNotBlank()) {
                     Text(text = remaining, color = MelodiaColors.TextSecondary, fontSize = 10.5.sp, maxLines = 1)
                 }
@@ -252,6 +254,7 @@ fun PodcastRadioCard(
     rank: Int? = null,
     hasUpdate: Boolean = false
 ) {
+    val p = S.podcast
     Column(modifier = modifier.pressable(MelodiaPress.Card) { onClick() }) {
         Box {
             PodcastCover(
@@ -275,8 +278,8 @@ fun PodcastRadioCard(
             }
             if (hasUpdate) {
                 Text(
-                    text = "新",
-                    color = Color.White,
+                    text = p.newBadge,
+                    color = MelodiaColors.OnAccent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier
@@ -298,8 +301,8 @@ fun PodcastRadioCard(
             modifier = Modifier.padding(top = 7.dp)
         )
         val meta = listOfNotNull(
-            radio.programCount.takeIf { it > 0 }?.let { "$it 期" },
-            formatSubCount(radio.subCount).takeIf { it.isNotBlank() }
+            radio.programCount.takeIf { it > 0 }?.let { p.episodeCount(it) },
+            formatSubCount(radio.subCount, p).takeIf { it.isNotBlank() }
         ).joinToString(" · ")
         if (meta.isNotBlank()) {
             Text(
@@ -468,11 +471,12 @@ fun PodcastEpisodeCard(
 // 日期 · 时长，其后是已听进度条或已听完标记
 @Composable
 private fun EpisodeMetaRow(program: PodcastProgram, progress: PodcastProgressEntry?, finished: Boolean) {
+    val p = S.podcast
     Row(modifier = Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         val meta = listOfNotNull(
             formatProgramDate(program.createTimeMs).takeIf { it.isNotBlank() },
             formatProgramDuration(program.durationMs).takeIf { it.isNotBlank() },
-            formatListenerCount(program.listenerCount).takeIf { it.isNotBlank() && progress == null }
+            formatListenerCount(program.listenerCount, p).takeIf { it.isNotBlank() && progress == null }
         ).joinToString(" · ")
         if (meta.isNotBlank()) {
             Text(text = meta, color = MelodiaColors.TextSecondary.copy(alpha = 0.75f), fontSize = 10.5.sp, maxLines = 1)
@@ -480,13 +484,13 @@ private fun EpisodeMetaRow(program: PodcastProgram, progress: PodcastProgressEnt
         when {
             finished -> {
                 Icon(
-                    imageVector = Icons.Rounded.Check,
+                    imageVector = MelodiaIcons.Check,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(start = 8.dp).size(13.dp)
                 )
                 Text(
-                    text = "已听完",
+                    text = p.finishedLabel,
                     color = MaterialTheme.colorScheme.primary,
                     fontSize = 10.5.sp,
                     modifier = Modifier.padding(start = 2.dp)
@@ -514,8 +518,8 @@ fun PlayCircle(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center
     ) {
         Icon(
-            imageVector = Icons.Rounded.PlayArrow,
-            contentDescription = "播放",
+            imageVector = MelodiaIcons.Play,
+            contentDescription = S.podcast.playDesc,
             tint = MelodiaColors.OnAccent,
             modifier = Modifier.size(16.dp)
         )

@@ -23,25 +23,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.CloudSync
-import androidx.compose.material.icons.rounded.CloudUpload
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.CreateNewFolder
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.DriveFileRenameOutline
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FolderOff
-import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.PushPin
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,9 +47,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lin0721.linmusic.core.model.Album
-import com.lin0721.linmusic.core.model.Artist
-import com.lin0721.linmusic.core.model.Track
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.desktop.data.local.LOCAL_ALL_TRACKS_ID
@@ -76,7 +56,6 @@ import com.lin0721.linmusic.desktop.data.local.LOCAL_DOWNLOADS_ID
 import com.lin0721.linmusic.desktop.data.local.LocalPlaylistSummary
 import com.lin0721.linmusic.desktop.data.local.LocalScanState
 import com.lin0721.linmusic.desktop.data.local.LocalTrack
-import com.lin0721.linmusic.desktop.platform.revealInFileManager
 import com.lin0721.linmusic.desktop.ui.cloud.CloudMusicActions
 import com.lin0721.linmusic.desktop.ui.cloud.uploadFiles
 import com.lin0721.linmusic.desktop.ui.components.Cover
@@ -85,11 +64,8 @@ import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
-import com.lin0721.linmusic.desktop.ui.components.MenuScope
 import com.lin0721.linmusic.desktop.ui.components.SimpleMenuItem
 import com.lin0721.linmusic.desktop.ui.components.SubMenuItem
-import com.lin0721.linmusic.desktop.ui.components.copyTextToClipboard
-import com.lin0721.linmusic.desktop.ui.components.songInfoText
 import com.lin0721.linmusic.desktop.ui.components.uiSpring
 import com.lin0721.linmusic.desktop.ui.components.uiTween
 import com.lin0721.linmusic.desktop.ui.palette.FallbackCoverPalette
@@ -106,14 +82,25 @@ import com.lin0721.linmusic.desktop.ui.playlist.scrolledPast
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 import com.lin0721.linmusic.desktop.ui.shell.SongActionSources
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
+import com.lin0721.linmusic.desktop.ui.track.LocalLikeControl
 import com.lin0721.linmusic.desktop.ui.track.TrackRow
 import com.lin0721.linmusic.feature.playlist.presentation.PlaylistSortKey
 import com.lin0721.linmusic.feature.playlist.presentation.PlaylistSortOrder
-import com.lin0721.linmusic.feature.playlist.presentation.filterTracks
 import com.lin0721.linmusic.feature.playlist.presentation.formatTotalDuration
-import com.lin0721.linmusic.feature.playlist.presentation.sortTracks
 import kotlinx.coroutines.launch
 import java.io.File
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.MusicNote
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Shuffle
+import com.lin0721.linmusic.core.ui.icons.Delete
+import com.lin0721.linmusic.core.ui.icons.Edit
+import com.lin0721.linmusic.core.ui.icons.MoreHoriz
+import com.lin0721.linmusic.core.ui.icons.PushPin
+import com.lin0721.linmusic.core.ui.icons.Refresh
+import com.lin0721.linmusic.core.ui.icons.Upload
+import com.lin0721.linmusic.core.ui.icons.FolderOff
+import com.lin0721.linmusic.core.ui.icons.NewFolder
 
 private const val HERO_DARKEN_FRACTION = 0.35f
 private const val STICKY_BAR_ANIMATION_MS = 200
@@ -121,17 +108,6 @@ private val HeaderPadding = 24.dp
 private val ActionBarVerticalPadding = 16.dp
 private val PlayButtonSize = 56.dp
 private val StickyBarHeight = 64.dp
-
-// 列表展示用的歌曲行：id 恒为路径占位 id，保证同一首歌匹配到同一网易歌曲时也不重复
-private class LocalRow(val display: Track, val track: LocalTrack)
-
-private fun LocalTrack.toDisplayTrack(coverUri: String?): Track = Track(
-    id = placeholderId,
-    name = title,
-    ar = listOf(Artist(name = artist)),
-    al = Album(name = album, picUrl = coverUri.orEmpty()),
-    dt = durationMs
-)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -150,7 +126,7 @@ fun LocalPlaylistPage(
     val summary = summaries.firstOrNull { it.id == playlistId }
     if (summary == null) {
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("歌单不存在或已被移除", color = DesktopColors.TextGray, fontSize = 14.sp)
+            Text(S.desktop.thisPlaylistDoesntExistOrHas, color = DesktopColors.TextGray, fontSize = 14.sp)
         }
         return
     }
@@ -159,11 +135,12 @@ fun LocalPlaylistPage(
     val tracks by remember(playlistId) { repository.tracksOf(playlistId) }
         .collectAsState(initial = remember(playlistId) { repository.currentTracks(playlistId) })
     val scanState by repository.scanState.collectAsState()
+    val loadFailed by repository.loadFailed.collectAsState()
     val nowPlaying by controller.nowPlaying.collectAsState()
     val playMode by controller.playMode.collectAsState()
     val playWhenReady by controller.playWhenReady.collectAsState()
     val playContext by controller.playContext.collectAsState()
-    val likedSongIds by songActions.likes.likedSongIds.collectAsState()
+    val likedLocations by repository.likedLocations.collectAsState()
 
     var query by remember(playlistId) { mutableStateOf("") }
     var order by remember(playlistId) { mutableStateOf(PlaylistSortOrder()) }
@@ -172,16 +149,13 @@ fun LocalPlaylistPage(
     var editingTrack by remember(playlistId) { mutableStateOf<LocalTrack?>(null) }
     var matchingTrack by remember(playlistId) { mutableStateOf<LocalTrack?>(null) }
 
-    val rows = remember(tracks) { tracks.map { LocalRow(it.toDisplayTrack(repository.coverUri(it)), it) } }
-    val shown = remember(rows, query, order) {
-        val byId = rows.associateBy { it.display.id }
-        sortTracks(filterTracks(rows.map { it.display }, query), order, emptyMap()).mapNotNull { byId[it.id] }
-    }
-    val isUserPlaylist = playlistId > 0L
+    val rows = remember(tracks) { tracks.map { LocalTrackRowModel(it.toDisplayTrack(repository.coverUri(it)), it) } }
+    val shown = remember(rows, query, order) { filterAndSortLocalRows(rows, query, order) }
+    val isEditableUserPlaylist = playlistId > 0L && !summary.isSystem
     val isThisContext = playContext == actions.playContext(playlistId)
     val isShuffleActive = playMode == PlayMode.SHUFFLE
 
-    val playFrom: (LocalRow) -> Unit = { row ->
+    val playFrom: (LocalTrackRowModel) -> Unit = { row ->
         val list = shown.map { it.track }
         if (isShuffleActive) {
             actions.playTracks(playlistId, listOf(row.track) + list.filterNot { it.path == row.track.path }.shuffled(), 0)
@@ -192,21 +166,10 @@ fun LocalPlaylistPage(
     val onPlayClick: () -> Unit = {
         when {
             isThisContext -> controller.togglePlayPause()
-            shown.isEmpty() -> navigator.showMessage("歌单里还没有歌曲")
+            shown.isEmpty() -> navigator.showMessage(AppI18n.current.desktop.playlistEmptyToast)
             else -> {
                 val list = shown.map { it.track }
                 actions.playTracks(playlistId, if (isShuffleActive) list.shuffled() else list, 0)
-            }
-        }
-    }
-    val toggleLike: (Long) -> Unit = { id ->
-        if (!navigator.isLoggedIn) {
-            navigator.showMessage("请先登录账号")
-        } else {
-            scope.launch {
-                songActions.likes.likeSong(id, id !in likedSongIds).collect { result ->
-                    result.onFailure { navigator.showMessage("操作失败") }
-                }
             }
         }
     }
@@ -252,10 +215,10 @@ fun LocalPlaylistPage(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PlayCircleButton(PlayButtonSize, 32.dp, isThisContext && playWhenReady, onPlayClick)
+                        PlayCircleButton(PlayButtonSize, 24.dp, isThisContext && playWhenReady, onPlayClick)
                         ActionIcon(
-                            Icons.Rounded.Shuffle,
-                            if (isShuffleActive) "随机播放已开启" else "随机播放已关闭",
+                            MelodiaIcons.Shuffle,
+                            if (isShuffleActive) S.desktop.shuffleOnToast else S.desktop.shuffleOffToast,
                             tint = if (isShuffleActive) DesktopColors.Accent else DesktopColors.TextGray,
                             onClick = controller::toggleShuffle
                         )
@@ -264,7 +227,7 @@ fun LocalPlaylistPage(
                             folders = folders,
                             onPlayNextAll = {
                                 actions.addToPlayNext(shown.map { it.track })
-                                navigator.showMessage(if (shown.isEmpty()) "歌单里还没有歌曲" else "已添加至下一首播放")
+                                navigator.showMessage(if (shown.isEmpty()) AppI18n.current.desktop.playlistEmptyToast else AppI18n.current.playlist.toastAddedToPlayNext)
                             },
                             onUploadAll = { uploadFiles(cloud, navigator, shown.map { File(it.track.path) }) },
                             onAddFolder = addFolder,
@@ -281,13 +244,13 @@ fun LocalPlaylistPage(
                             order = if (key == PlaylistSortKey.CUSTOM) PlaylistSortOrder() else PlaylistSortOrder(key, true)
                         }
                     }
-                    if (isUserPlaylist) {
+                    if (isEditableUserPlaylist) {
                         Row(
                             Modifier.padding(start = HeaderPadding, end = HeaderPadding, bottom = 12.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            PlaylistPill(Icons.Rounded.CreateNewFolder, "添加文件夹", addFolder)
-                            PlaylistPill(Icons.Rounded.AudioFile, "添加歌曲", addFiles)
+                            PlaylistPill(MelodiaIcons.NewFolder, S.desktop.addFolderMenuAction, addFolder)
+                            PlaylistPill(MelodiaIcons.MusicNote, S.social.listenTogether.addSongsAction, addFiles)
                         }
                     }
                     (scanState as? LocalScanState.Scanning)?.let { scanning ->
@@ -297,8 +260,16 @@ fun LocalPlaylistPage(
                         ) {
                             CircularProgressIndicator(Modifier.size(14.dp), color = DesktopColors.TextGray, strokeWidth = 2.dp)
                             Spacer(Modifier.width(8.dp))
-                            Text("正在扫描本地音乐 ${scanning.done}/${scanning.total}", color = DesktopColors.TextGray, fontSize = 12.sp)
+                            Text(S.desktop.localScanProgress(scanning.done, scanning.total), color = DesktopColors.TextGray, fontSize = 12.sp)
                         }
+                    }
+                    if (loadFailed) {
+                        Text(
+                            S.desktop.localDbFailedHint,
+                            color = DesktopColors.Error,
+                            fontSize = 12.sp,
+                            modifier = Modifier.padding(start = HeaderPadding, end = HeaderPadding, bottom = 12.dp)
+                        )
                     }
                 }
             }
@@ -315,10 +286,16 @@ fun LocalPlaylistPage(
                 }
             }
             itemsIndexed(shown, key = { _, row -> row.track.path }) { index, row ->
-                val songId = row.track.songId
+                val isLocalLiked = repository.isLiked(row.track.path, likedLocations)
                 TrackRow(
                     index = index,
                     track = row.display,
+                    localLike = LocalLikeControl(
+                        isLiked = isLocalLiked,
+                        onToggle = { repository.toggleLiked(row.track.path) }
+                    ),
+                    qualitySongId = row.track.songId,
+                    localQualityLevel = row.track.resolvedQuality(),
                     isCurrent = nowPlaying?.songId == row.track.queueSongId,
                     onPlay = { playFrom(row) },
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -326,14 +303,14 @@ fun LocalPlaylistPage(
                     menuContent = { dismiss ->
                         LocalTrackMenuItems(
                             track = row.track,
-                            isLiked = songId != null && songId in likedSongIds,
+                            isLiked = isLocalLiked,
                             dismiss = dismiss,
                             onPlay = { playFrom(row) },
                             onPlayNext = {
                                 actions.addToPlayNext(listOf(row.track))
-                                navigator.showMessage("已添加至下一首播放")
+                                navigator.showMessage(AppI18n.current.playlist.toastAddedToPlayNext)
                             },
-                            onToggleLike = songId?.let { id -> { toggleLike(id) } },
+                            onToggleLike = { repository.toggleLiked(row.track.path) },
                             onEditTags = { editingTrack = row.track },
                             onUpload = { uploadFiles(cloud, navigator, listOf(File(row.track.path))) },
                             onMatch = if (repository.isDownloadedFile(row.track.path)) {
@@ -341,7 +318,7 @@ fun LocalPlaylistPage(
                             } else {
                                 { matchingTrack = row.track }
                             },
-                            onRemove = if (isUserPlaylist) {
+                            onRemove = if (isEditableUserPlaylist) {
                                 { repository.removeTracks(playlistId, listOf(row.track.path)) }
                             } else {
                                 null
@@ -391,23 +368,31 @@ fun LocalPlaylistPage(
 }
 
 private fun emptyMessage(playlistId: Long, query: String): String = when {
-    query.isNotBlank() -> "未找到匹配的歌曲"
-    playlistId == LOCAL_DOWNLOADS_ID -> "还没有下载的歌曲"
-    playlistId == LOCAL_ALL_TRACKS_ID -> "还没有本地歌曲，先添加一个本地歌单吧"
-    else -> "还没有歌曲，添加文件夹或歌曲文件即可收录"
+    query.isNotBlank() -> AppI18n.current.desktop.localMatchStateNotFound
+    playlistId == LOCAL_DOWNLOADS_ID -> AppI18n.current.desktop.noDownloadedSongsYet
+    playlistId == LOCAL_ALL_TRACKS_ID -> AppI18n.current.desktop.localEmptyTracksAllHint
+    else -> AppI18n.current.desktop.localEmptyTracksPlaylistHint
 }
 
 @Composable
 private fun LocalPlaylistHero(summary: LocalPlaylistSummary, tracks: List<LocalTrack>, folders: List<String>) {
+    val navigator = LocalDesktopNavigator.current
     val totalMs = tracks.sumOf { it.durationMs }
     val detail = buildString {
-        append("${tracks.size} 首歌曲")
+        append(S.explore.newWorks.trackCountPrefix(tracks.size))
         if (totalMs > 0) append("，${formatTotalDuration(totalMs)}")
     }
     Row(Modifier.fillMaxWidth().padding(HeaderPadding), verticalAlignment = Alignment.Bottom) {
-        Cover(summary.coverUri, 200.dp, shape = RoundedCornerShape(6.dp))
+        Cover(
+            summary.coverUri,
+            200.dp,
+            shape = RoundedCornerShape(6.dp),
+            onClick = summary.coverUri?.takeIf { it.isNotBlank() }?.let { url ->
+                { bounds -> navigator.openCoverPreview(url, summary.name, bounds) }
+            }
+        )
         Column(Modifier.weight(1f).padding(start = HeaderPadding)) {
-            Text("本地歌单", color = DesktopColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text(S.desktop.playlistLocalFallbackTag, color = DesktopColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
             Text(
                 summary.name,
                 color = DesktopColors.TextPrimary,
@@ -448,29 +433,29 @@ private fun LocalPlaylistMoreMenu(
     onRemove: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
-    val isUserPlaylist = !summary.isBuiltin
+    val isEditableUserPlaylist = !summary.isBuiltin && !summary.isSystem
     Box {
-        ActionIcon(Icons.Rounded.MoreHoriz, "更多") { expanded = true }
+        ActionIcon(MelodiaIcons.MoreHoriz, S.playlist.moreDesc) { expanded = true }
         DesktopMenu(expanded = expanded, onDismiss = { expanded = false }) {
-            MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
+            MenuItem(S.desktop.playAllNextAction, icon = MelodiaIcons.Queue, onClick = {
                 expanded = false
                 onPlayNextAll()
             })
-            MenuItem("全部上传到云盘", icon = Icons.Rounded.CloudUpload, onClick = {
+            MenuItem(S.desktop.uploadAllToCloudAction, icon = MelodiaIcons.Upload, onClick = {
                 expanded = false
                 onUploadAll()
             })
-            if (isUserPlaylist) {
-                MenuItem("添加文件夹", icon = Icons.Rounded.CreateNewFolder, onClick = {
+            if (isEditableUserPlaylist) {
+                MenuItem(S.desktop.addFolderMenuAction, icon = MelodiaIcons.NewFolder, onClick = {
                     expanded = false
                     onAddFolder()
                 })
-                MenuItem("添加歌曲文件", icon = Icons.Rounded.AudioFile, onClick = {
+                MenuItem(S.desktop.addAudioFilesMenuAction, icon = MelodiaIcons.MusicNote, onClick = {
                     expanded = false
                     onAddFiles()
                 })
                 if (folders.isNotEmpty()) {
-                    SubMenuItem("移除文件夹", icon = Icons.Rounded.FolderOff) {
+                    SubMenuItem(S.desktop.removeFolder, icon = MelodiaIcons.FolderOff) {
                         folders.forEach { folder ->
                             SimpleMenuItem(File(folder).name.ifBlank { folder }, onClick = {
                                 expanded = false
@@ -479,91 +464,26 @@ private fun LocalPlaylistMoreMenu(
                         }
                     }
                 }
-                MenuItem("重命名", icon = Icons.Rounded.DriveFileRenameOutline, onClick = {
+                MenuItem(S.localMusic.renameAction, icon = MelodiaIcons.Edit, onClick = {
                     expanded = false
                     onRename()
                 })
             }
-            MenuItem(if (summary.isPinned) "取消置顶" else "置顶歌单", icon = Icons.Rounded.PushPin, onClick = {
+            MenuItem(if (summary.isPinned) S.library.unpinAction else S.desktop.pinPlaylistAction, icon = MelodiaIcons.PushPin, onClick = {
                 expanded = false
                 onTogglePin()
             })
-            MenuItem("重新扫描", icon = Icons.Rounded.Refresh, onClick = {
+            MenuItem(S.desktop.rescanMenuAction, icon = MelodiaIcons.Refresh, onClick = {
                 expanded = false
                 onRescan()
             })
-            if (isUserPlaylist) {
+            if (isEditableUserPlaylist) {
                 MenuDivider()
-                MenuItem("移除歌单", icon = Icons.Rounded.Delete, danger = true, onClick = {
+                MenuItem(S.desktop.removePlaylistMenuAction, icon = MelodiaIcons.Delete, danger = true, onClick = {
                     expanded = false
                     onRemove()
                 })
             }
         }
-    }
-}
-
-@Composable
-private fun MenuScope.LocalTrackMenuItems(
-    track: LocalTrack,
-    isLiked: Boolean,
-    dismiss: () -> Unit,
-    onPlay: () -> Unit,
-    onPlayNext: () -> Unit,
-    onToggleLike: (() -> Unit)?,
-    onEditTags: () -> Unit,
-    onUpload: () -> Unit,
-    onMatch: (() -> Unit)?,
-    onRemove: (() -> Unit)?
-) {
-    val navigator = LocalDesktopNavigator.current
-    MenuItem("播放", icon = Icons.Rounded.PlayArrow, onClick = {
-        dismiss()
-        onPlay()
-    })
-    MenuItem("下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-        dismiss()
-        onPlayNext()
-    })
-    onToggleLike?.let { toggle ->
-        MenuItem(
-            if (isLiked) "取消喜欢" else "喜欢",
-            icon = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-            onClick = {
-                dismiss()
-                toggle()
-            }
-        )
-    }
-    MenuDivider()
-    MenuItem("编辑歌曲信息", icon = Icons.Rounded.Edit, onClick = {
-        dismiss()
-        onEditTags()
-    })
-    onMatch?.let { match ->
-        MenuItem(if (track.songId != null) "更改网易云匹配" else "匹配网易云歌曲", icon = Icons.Rounded.CloudSync, onClick = {
-            dismiss()
-            match()
-        })
-    }
-    MenuItem("上传到云盘", icon = Icons.Rounded.CloudUpload, onClick = {
-        dismiss()
-        onUpload()
-    })
-    MenuItem("在文件夹中显示", icon = Icons.Rounded.FolderOpen, onClick = {
-        dismiss()
-        if (!revealInFileManager(File(track.path))) navigator.showMessage("文件不存在或无法打开")
-    })
-    MenuItem("复制歌曲信息", icon = Icons.Rounded.ContentCopy, onClick = {
-        dismiss()
-        val ok = copyTextToClipboard(songInfoText(track.title, track.artist))
-        navigator.showMessage(if (ok) "已复制歌曲信息" else "复制失败")
-    })
-    onRemove?.let { remove ->
-        MenuDivider()
-        MenuItem("从歌单中移除", icon = Icons.Rounded.Delete, danger = true, onClick = {
-            dismiss()
-            remove()
-        })
     }
 }

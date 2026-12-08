@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.ArtistAlbum
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
@@ -19,7 +20,9 @@ import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 fun LazyListScope.artistAlbumTab(
     albums: List<ArtistAlbum>,
     loadingMore: Boolean,
-    onAlbumClick: (Long) -> Unit
+    onAlbumClick: (Long) -> Unit,
+    albumEntityIds: Map<Long, String> = emptyMap(),
+    onAlbumEntityClick: ((String) -> Unit)? = null
 ) {
     if (albums.isEmpty() && !loadingMore) {
         item(key = "empty_albums") {
@@ -30,12 +33,16 @@ fun LazyListScope.artistAlbumTab(
                     .background(MelodiaColors.PageFill),
                 contentAlignment = Alignment.Center
             ) {
-                Text("暂无专辑", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+                Text(S.artist.emptyAlbums, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             }
         }
     } else {
         items(albums, key = { it.id }) { album ->
-            ArtistAlbumRow(album = album, onClick = { onAlbumClick(album.id) })
+            ArtistAlbumRow(album = album, onClick = {
+                val eid = albumEntityIds[album.id]
+                if (eid != null && onAlbumEntityClick != null) onAlbumEntityClick(eid)
+                else onAlbumClick(album.id)
+            })
         }
         if (loadingMore) {
             item(key = "albums_loading_more") {

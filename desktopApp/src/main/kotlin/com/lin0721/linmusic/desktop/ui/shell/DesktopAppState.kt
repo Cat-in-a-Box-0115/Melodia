@@ -4,7 +4,14 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lin0721.linmusic.core.platform.AlbumId
+import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.PlatformEntityId
+import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.platform.toDeterministicLegacyId
 import com.lin0721.linmusic.core.share.ShareCardKind
+import com.lin0721.linmusic.core.ui.components.CollectPromptEvent
+import com.lin0721.linmusic.core.ui.components.CoverPreviewRequest
 import com.lin0721.linmusic.desktop.data.LibraryMode
 import com.lin0721.linmusic.desktop.data.LibraryViewMode
 import com.lin0721.linmusic.desktop.ui.comments.CommentsHost
@@ -15,10 +22,14 @@ import com.lin0721.linmusic.desktop.ui.lyricsview.LyricsViewState
 import com.lin0721.linmusic.desktop.ui.navigation.BackStack
 import com.lin0721.linmusic.desktop.ui.navigation.DesktopRoute
 import com.lin0721.linmusic.desktop.ui.nowplaying.DockOverlay
+import com.lin0721.linmusic.desktop.ui.share.CollectionShareInfo
+import com.lin0721.linmusic.feature.library.ui.KUGOU_RECENT_PLAYLIST_ID
 import com.lin0721.linmusic.feature.library.ui.LibraryFilter
 import com.lin0721.linmusic.feature.library.ui.LibraryItem
 import com.lin0721.linmusic.feature.library.ui.LibraryItemType
 import com.lin0721.linmusic.feature.library.ui.LibrarySortOrder
+import com.lin0721.linmusic.feature.playlist.ui.KUGOU_DAILY_RECOMMEND_ID
+import com.lin0721.linmusic.feature.playlist.ui.KUGOU_RANK_ENTITY_PREFIX
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -36,10 +47,30 @@ class DesktopAppState(
     var showNewWorks by mutableStateOf(false)
         private set
     var showLogin by mutableStateOf(false)
+    // 登录弹窗以「添加帐号」模式打开
+    var loginAddAccount by mutableStateOf(false)
+    var showKugouLogin by mutableStateOf(false)
+    // 酷狗登录弹窗以「添加帐号」模式打开
+    var kugouLoginAddAccount by mutableStateOf(false)
 
-    // 非空时显示分享卡片对话框，值为初始类型
-    var shareCardKind by mutableStateOf<ShareCardKind?>(null)
+    // 非空时显示分享卡片对话框；song 为 null 时分享当前正在播放的歌曲
+    var shareCardTarget by mutableStateOf<ShareCardTarget?>(null)
+    // 非空时显示歌单、专辑、歌手的分享卡片对话框
+    var collectionShareTarget by mutableStateOf<CollectionShareInfo?>(null)
+    var coverPreview by mutableStateOf<CoverPreviewRequest?>(null)
     var showRecognition by mutableStateOf(false)
+    var titleBarEditMode by mutableStateOf(false)
+
+    data class ShareCardTarget(val kind: ShareCardKind, val song: ShareSongInfo? = null)
+    data class ShareSongInfo(
+        val songId: Long,
+        val title: String,
+        val artist: String,
+        val coverUrl: String?,
+        val durationMs: Long = 0L,
+        val songLink: String? = null,
+        val qrUrl: String? = null
+    )
 
     // 打开设置页后要滚动到的分区（SettingsCategory.name），滚动完即清空
     var settingsFocus by mutableStateOf<String?>(null)
@@ -66,6 +97,13 @@ class DesktopAppState(
 
     fun showMessage(text: String) {
         _messages.tryEmit(text)
+    }
+
+    private val _collectPromptEvents = MutableSharedFlow<CollectPromptEvent>(extraBufferCapacity = 8)
+    val collectPromptEvents: SharedFlow<CollectPromptEvent> = _collectPromptEvents.asSharedFlow()
+
+    fun showCollectPrompt(event: CollectPromptEvent) {
+        _collectPromptEvents.tryEmit(event)
     }
 
     // ─── 历史 ───
@@ -160,16 +198,78 @@ class DesktopAppState(
     fun selectNewWorks(selected: Boolean) = record { showNewWorks = selected }
 
     fun openLibraryItem(item: LibraryItem) {
-        val route = item.id.toLongOrNull()?.let { id ->
-            when (item.type) {
-                LibraryItemType.PLAYLIST -> DesktopRoute.Playlist(id, item.title)
-                LibraryItemType.ALBUM -> DesktopRoute.Playlist(id, item.title, isAlbum = true)
-                LibraryItemType.ARTIST -> DesktopRoute.Artist(id, item.title)
-            }
+        val rawEntity = item.entityId.ifBlank { item.id }
+        if (rawEntity == KUGOU_RECENT_PLAYLIST_ID) {
+            navigate(DesktopRoute.RecentPlay)
+            return
         }
+        val route = when (item.type) {
+            LibraryItemType.PLAYLIST -> playlistRouteForEntity(rawEntity, item.title, isAlbum = false)
+            LibraryItemType.ALBUM -> playlistRouteForEntity(rawEntity, item.title, isAlbum = true)
+            LibraryItemType.ARTIST -> artistRouteForEntity(rawEntity, item.title)
+        } ?: return
         record(route) {
             if (pane.libraryMode == LibraryMode.EXPANDED) applyLibraryMode(LibraryMode.DEFAULT)
         }
+    }
+
+    fun openPlaylistEntity(entityId: String, title: String, isAlbum: Boolean = false) {
+        if (entityId == KUGOU_RECENT_PLAYLIST_ID) {
+            navigate(DesktopRoute.RecentPlay)
+            return
+        }
+        playlistRouteForEntity(entityId, title, isAlbum)?.let { navigate(it) }
+    }
+
+    fun openArtistEntity(entityId: String, name: String) {
+        artistRouteForEntity(entityId, name)?.let { navigate(it) }
+    }
+
+    private fun playlistRouteForEntity(entityId: String, title: String, isAlbum: Boolean): DesktopRoute.Playlist? {
+        if (!isAlbum && (
+                entityId == KUGOU_DAILY_RECOMMEND_ID ||
+                    entityId.startsWith(KUGOU_RANK_ENTITY_PREFIX)
+                )
+        ) {
+            return DesktopRoute.Playlist(
+                id = entityId.hashCode().toLong(),
+                title = title,
+                isAlbum = false,
+                entityId = entityId
+            )
+        }
+        val parsed: PlatformEntityId? = if (isAlbum) AlbumId.parseOrNull(entityId) else PlaylistId.parseOrNull(entityId)
+        parsed?.neteaseIdOrNull()?.let { neteaseId ->
+            return DesktopRoute.Playlist(neteaseId, title, isAlbum = isAlbum, entityId = null)
+        }
+        if (parsed != null) {
+            return DesktopRoute.Playlist(
+                id = parsed.toDeterministicLegacyId(),
+                title = title,
+                isAlbum = isAlbum,
+                entityId = parsed.canonical
+            )
+        }
+        val numeric = entityId.toLongOrNull()
+        if (numeric != null && numeric >= 0L) {
+            return DesktopRoute.Playlist(numeric, title, isAlbum = isAlbum, entityId = null)
+        }
+        return null
+    }
+
+    private fun artistRouteForEntity(entityId: String, name: String): DesktopRoute.Artist? {
+        val parsed = ArtistId.parseOrNull(entityId)
+        parsed?.neteaseIdOrNull()?.let { neteaseId ->
+            return DesktopRoute.Artist(neteaseId, name, entityId = null)
+        }
+        if (parsed != null) {
+            return DesktopRoute.Artist(parsed.toDeterministicLegacyId(), name, entityId = parsed.canonical)
+        }
+        val numeric = entityId.toLongOrNull()
+        if (numeric != null && numeric >= 0L) {
+            return DesktopRoute.Artist(numeric, name, entityId = null)
+        }
+        return null
     }
 
     // ─── 歌词界面 ───
@@ -207,6 +307,10 @@ class DesktopAppState(
     }
 
     fun openCloud() = record(DesktopRoute.Cloud) {
+        if (pane.libraryMode == LibraryMode.EXPANDED) applyLibraryMode(LibraryMode.DEFAULT)
+    }
+
+    fun openDailyRecommend() = record(DesktopRoute.DailyRecommend) {
         if (pane.libraryMode == LibraryMode.EXPANDED) applyLibraryMode(LibraryMode.DEFAULT)
     }
 

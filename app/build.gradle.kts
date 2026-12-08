@@ -4,7 +4,6 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
-    alias(libs.plugins.ksp)
     alias(libs.plugins.baselineprofile)
 }
 
@@ -48,6 +47,11 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    // 仅打包中英文资源
+    androidResources {
+        localeFilters += listOf("zh", "zh-rCN", "zh-rTW", "zh-rHK", "en")
+    }
+
     // USB 独占输出的原生层：libusb 与等时输出流
     externalNativeBuild {
         cmake {
@@ -72,6 +76,11 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            // 仅 release 过滤架构，保留 debug 的模拟器架构兼容
+            ndk {
+                abiFilters += listOf("arm64-v8a")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -94,8 +103,23 @@ android {
         aidl = true
     }
     packaging {
+        // 开启 DEX 与原生库压缩存储以减小安装包体积
         dex {
-            useLegacyPackaging = false
+            useLegacyPackaging = true
+        }
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        resources {
+            excludes += setOf(
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/versions/9/previous-compilation-data.bin"
+            )
         }
     }
     testOptions {
@@ -106,11 +130,6 @@ android {
     }
 }
 
-// Room Gradle 插件在 AGP 9 下会重复注册 copyRoomSchemas，改用 KSP 参数导出 schema
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
-}
-
 // 自定义输出 APK 文件名：Melodia-v{versionName}-{buildType}.apk
 base {
     archivesName.set("Melodia-v${android.defaultConfig.versionName}")
@@ -119,11 +138,6 @@ base {
 baselineProfile {
     automaticGenerationDuringBuild = false
     saveInSrc = true
-}
-
-// Room Gradle 插件在 AGP 9 下会重复注册 copyRoomSchemas，改用 KSP 参数导出 schema
-ksp {
-    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {
@@ -138,7 +152,7 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.glance.appwidget)
 
     // Network
     implementation(libs.okhttp)
@@ -165,13 +179,9 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.documentfile)
     implementation(libs.taglib)
-    implementation(libs.androidx.room.runtime)
-    implementation(libs.androidx.room.ktx)
-    ksp(libs.androidx.room.compiler)
     implementation(libs.haze)
     implementation(libs.android.image.cropper)
     implementation(libs.zxing.core)
-    implementation(libs.bouncycastle)
     implementation(libs.lyricon.provider)
     implementation(libs.androidx.profileinstaller)
     baselineProfile(project(":baselineprofile"))

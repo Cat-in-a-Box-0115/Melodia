@@ -24,18 +24,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.FavoriteBorder
-import androidx.compose.material.icons.rounded.FileDownload
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -60,18 +49,22 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectItem
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectState
 import com.lin0721.linmusic.desktop.ui.components.Cover
+import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
+import com.lin0721.linmusic.desktop.ui.components.MenuItem
 import com.lin0721.linmusic.desktop.ui.components.PlayPauseIcon
 import com.lin0721.linmusic.desktop.ui.components.SimpleMenuItem
 import com.lin0721.linmusic.desktop.ui.components.StateIcon
+import com.lin0721.linmusic.desktop.ui.components.SubMenuItem
 import com.lin0721.linmusic.desktop.ui.components.sizedCoverUrl
 import com.lin0721.linmusic.desktop.ui.library.CreatePlaylistDialog
 import com.lin0721.linmusic.desktop.ui.library.EMPTY_NAME_MESSAGE
@@ -83,16 +76,23 @@ import com.lin0721.linmusic.feature.newworks.domain.typeLabel
 import com.lin0721.linmusic.feature.newworks.ui.NewWorksReleaseStatus
 import com.lin0721.linmusic.feature.newworks.ui.NewWorksUiState
 import com.lin0721.linmusic.feature.playlist.ui.PlaylistImportState
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
+import com.lin0721.linmusic.desktop.ui.components.copyTextToClipboard
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Favorite
+import com.lin0721.linmusic.core.ui.icons.FavoriteFilled
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Download
+import com.lin0721.linmusic.core.ui.icons.MoreHoriz
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.Share
 
 // 距离末尾还剩几项时提前拉下一页
 private const val LOAD_MORE_THRESHOLD = 2
 private const val COVER_REQUEST_PX = 640
 private const val COVER_BLUR_RADIUS_DP = 10
 private const val CARD_ASPECT_RATIO = 0.8f
-private const val COPY_SUCCESS_MESSAGE = "已复制链接"
-private const val COPY_FAILURE_MESSAGE = "复制失败"
+private val COPY_SUCCESS_MESSAGE: String get() = AppI18n.current.player.share.linkCopiedToast
+private val COPY_FAILURE_MESSAGE: String get() = AppI18n.current.desktop.copyFailedToast
 private val EdgePadding = 24.dp
 private val ReleaseCardMinWidth = 300.dp
 private val CardShape = RoundedCornerShape(8.dp)
@@ -131,9 +131,9 @@ fun NewWorksTab(
         is NewWorksUiState.Success -> {
             if (uiState.releases.isEmpty()) {
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("还没有关注歌手的新作", color = DesktopColors.TextPrimary, fontWeight = FontWeight.Bold)
+                    Text(S.explore.newWorks.emptyTitle, color = DesktopColors.TextPrimary, fontWeight = FontWeight.Bold)
                     Text(
-                        "多关注几位歌手，新歌会出现在这里",
+                        S.explore.newWorks.emptySubtitle,
                         color = DesktopColors.TextGray,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
@@ -183,7 +183,7 @@ private fun NewWorksGrid(
         ) {
             item(key = "title", span = { GridItemSpan(maxLineSpan) }) {
                 Text(
-                    "最新发布",
+                    S.explore.newWorks.latestReleasesTitle,
                     color = DesktopColors.TextPrimary,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold
@@ -304,7 +304,7 @@ private fun ReleaseCard(
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
                     Box {
                         IconButton(onClick = { menuOpen = true }) {
-                            Icon(Icons.Rounded.MoreHoriz, contentDescription = "更多", tint = Color.White)
+                            Icon(MelodiaIcons.MoreHoriz, contentDescription = S.home.dailyMoreDesc, tint = Color.White)
                         }
                         ReleaseMenu(
                             expanded = menuOpen,
@@ -325,8 +325,8 @@ private fun ReleaseCard(
                     }) {
                         StateIcon(inLibrary) { added ->
                             Icon(
-                                imageVector = if (added) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                                contentDescription = if (added) "取消收藏" else "收藏",
+                                imageVector = if (added) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+                                contentDescription = if (added) S.playlist.unsubscribeDesc else S.playlist.subscribeDesc,
                                 tint = if (added) DesktopColors.Accent else Color.White,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -342,7 +342,7 @@ private fun ReleaseCard(
                             isPlaying = playing,
                             tint = Color.Black,
                             size = 32.dp,
-                            contentDescription = if (playing) "暂停" else "播放"
+                            contentDescription = if (playing) S.explore.newWorks.pauseDesc else S.home.dailyPlayButton
                         )
                     }
                 }
@@ -350,8 +350,6 @@ private fun ReleaseCard(
         }
     }
 }
-
-private enum class SubMenu { None, Playlist, Share }
 
 // 「更多」菜单：添加到音乐库 / 加入播放队列 / 加入歌单 ▸ / 下载（暂不可用）/ 分享 ▸
 @Composable
@@ -364,115 +362,77 @@ private fun ReleaseMenu(
     actions: NewWorksTabActions,
     onCreatePlaylist: (NewWorksRelease) -> Unit
 ) {
-    var subMenu by remember { mutableStateOf(SubMenu.None) }
     val navigator = LocalDesktopNavigator.current
-    val closeAll = {
-        subMenu = SubMenu.None
-        onDismiss()
-    }
 
-    DropdownMenu(
+    DesktopMenu(
         expanded = expanded,
-        // 子菜单展开时点击落在子菜单上也会触发父级的外部点击，此时不关闭
-        onDismissRequest = { if (subMenu == SubMenu.None) onDismiss() },
-        modifier = Modifier.width(MenuWidth),
-        shape = RoundedCornerShape(6.dp),
-        containerColor = DesktopColors.PopupSurface,
-        shadowElevation = 12.dp
+        onDismiss = onDismiss,
+        width = MenuWidth
     ) {
-        MenuEntry(
-            if (inLibrary) "从音乐库移除" else "添加到音乐库",
-            if (inLibrary) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder
-        ) {
-            closeAll()
-            actions.onToggleLibrary(release)
-        }
-        MenuEntry("加入播放队列", Icons.AutoMirrored.Rounded.QueueMusic) {
-            closeAll()
-            actions.onAddToPlayNext(release)
-        }
-        Box {
-            MenuEntry("加入歌单", Icons.AutoMirrored.Rounded.PlaylistAdd, chevron = true) {
-                actions.onPrepareImportTargets { subMenu = SubMenu.Playlist }
+        MenuItem(
+            text = if (inLibrary) S.explore.newWorks.removeFromLibrary else S.explore.newWorks.addToLibrary,
+            icon = if (inLibrary) MelodiaIcons.FavoriteFilled else MelodiaIcons.Favorite,
+            onClick = {
+                onDismiss()
+                actions.onToggleLibrary(release)
             }
-            DropdownMenu(
-                expanded = subMenu == SubMenu.Playlist,
-                onDismissRequest = { subMenu = SubMenu.None },
-                modifier = Modifier.width(MenuWidth),
-                offset = DpOffset(MenuWidth - 12.dp, 0.dp),
-                shape = RoundedCornerShape(6.dp),
-                containerColor = DesktopColors.PopupSurface,
-                shadowElevation = 12.dp
-            ) {
-                MenuEntry("新建歌单", Icons.AutoMirrored.Rounded.PlaylistAdd) {
-                    closeAll()
+        )
+        MenuItem(
+            text = S.explore.newWorks.addToQueue,
+            icon = MelodiaIcons.Queue,
+            onClick = {
+                onDismiss()
+                actions.onAddToPlayNext(release)
+            }
+        )
+        SubMenuItem(
+            text = S.explore.newWorks.addToPlaylist,
+            icon = MelodiaIcons.PlaylistAdd,
+            width = MenuWidth,
+            onOpen = { actions.onPrepareImportTargets {} }
+        ) {
+            SimpleMenuItem(
+                text = S.playlist.newPlaylistAction,
+                icon = MelodiaIcons.PlaylistAdd,
+                onClick = {
+                    onDismiss()
                     onCreatePlaylist(release)
                 }
-                when {
-                    importState.isLoading -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    }
-                    importState.items.isEmpty() -> MenuEntry("暂无歌单", null, enabled = false) {}
-                    else -> importState.items.forEach { playlist ->
-                        SimpleMenuItem(
-                            text = playlist.name,
-                            modifier = Modifier.padding(horizontal = 4.dp),
-                            onClick = {
-                                closeAll()
-                                actions.onAddToPlaylist(release, playlist.id)
-                            }
-                        )
-                    }
+            )
+            when {
+                importState.isLoading -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
+                importState.items.isEmpty() -> SimpleMenuItem(text = S.social.profile.emptyPlaylistsTitle, enabled = false, onClick = {})
+                else -> importState.items.forEach { playlist ->
+                    SimpleMenuItem(
+                        text = playlist.name,
+                        onClick = {
+                            onDismiss()
+                            actions.onAddToPlaylist(release, playlist.id)
+                        }
+                    )
                 }
             }
         }
-        MenuEntry("下载", Icons.Rounded.FileDownload, enabled = false) {}
-        Box {
-            MenuEntry("分享", Icons.Rounded.Share, chevron = true) { subMenu = SubMenu.Share }
-            DropdownMenu(
-                expanded = subMenu == SubMenu.Share,
-                onDismissRequest = { subMenu = SubMenu.None },
-                modifier = Modifier.width(MenuWidth),
-                offset = DpOffset(MenuWidth - 12.dp, 0.dp),
-                shape = RoundedCornerShape(6.dp),
-                containerColor = DesktopColors.PopupSurface,
-                shadowElevation = 12.dp
-            ) {
-                MenuEntry("复制链接", null) {
-                    closeAll()
+        MenuItem(text = S.desktop.titleBarDownloads, icon = MelodiaIcons.Download, enabled = false, onClick = {})
+        SubMenuItem(
+            text = S.explore.newWorks.shareAction,
+            icon = MelodiaIcons.Share,
+            width = MenuWidth
+        ) {
+            SimpleMenuItem(
+                text = S.player.share.copyLinkChip,
+                onClick = {
+                    onDismiss()
                     navigator.showMessage(if (copyReleaseLink(release)) COPY_SUCCESS_MESSAGE else COPY_FAILURE_MESSAGE)
                 }
-            }
+            )
         }
     }
-}
-
-@Composable
-private fun MenuEntry(
-    text: String,
-    icon: ImageVector?,
-    enabled: Boolean = true,
-    chevron: Boolean = false,
-    onClick: () -> Unit
-) {
-    SimpleMenuItem(
-        text = text,
-        icon = icon,
-        enabled = enabled,
-        modifier = Modifier.padding(horizontal = 4.dp),
-        trailing = if (chevron) {
-            { Icon(Icons.Rounded.ChevronRight, null, tint = DesktopColors.TextGray, modifier = Modifier.size(16.dp)) }
-        } else {
-            null
-        },
-        onClick = onClick
-    )
 }
 
 private fun copyReleaseLink(release: NewWorksRelease): Boolean {
     val path = if (release.isAlbum) "album" else "song"
-    val link = "https://music.163.com/$path?id=${release.id}"
-    return runCatching {
-        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(link), null)
-    }.isSuccess
+    return copyTextToClipboard("https://music.163.com/$path?id=${release.id}")
 }

@@ -4,6 +4,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.compose.multiplatform)
+    alias(libs.plugins.ksp)
 }
 
 kotlin {
@@ -34,7 +35,6 @@ kotlin {
             api(libs.androidx.datastore.preferences.core)
             api(libs.androidx.lifecycle.viewmodel)
             api(libs.zxing.core)
-            implementation(libs.bouncycastle)
             implementation(libs.commons.compress)
             implementation(libs.xz)
             // Android 自带 org.json，只在编译期引用
@@ -43,6 +43,11 @@ kotlin {
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.ui)
+            api(libs.androidx.room.runtime)
+            api(libs.androidx.sqlite.bundled)
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
         }
         getByName("desktopMain").dependencies {
             implementation(libs.org.json)
@@ -53,4 +58,13 @@ kotlin {
             implementation(libs.okhttp.mockwebserver)
         }
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+dependencies {
+    add("kspAndroid", libs.androidx.room.compiler)
+    add("kspDesktop", libs.androidx.room.compiler)
 }

@@ -20,19 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.SkipNext
-import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
+import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -58,9 +49,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.feature.player.ui.KaraokeLyricRow
 import kotlinx.coroutines.delay
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.OpenInFull
+import com.lin0721.linmusic.core.ui.icons.Pause
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.SkipNext
+import com.lin0721.linmusic.core.ui.icons.SkipPrevious
+import com.lin0721.linmusic.core.ui.icons.Close
+import com.lin0721.linmusic.core.ui.icons.Lock
+import com.lin0721.linmusic.core.ui.font.LocalMelodiaFonts
 
 private const val TAG = "FloatingLyricOverlay"
 
@@ -167,6 +168,7 @@ fun FloatingLyricOverlay(
                         fontSize = style.fontSizeSp.sp,
                         lineHeight = lineHeight,
                         fontWeight = fontWeight,
+                        fontFamily = LocalMelodiaFonts.current.lyrics,
                         textAlign = textAlign,
                         style = LocalTextStyle.current.copy(shadow = shadow),
                         modifier = Modifier.fillMaxWidth()
@@ -180,6 +182,7 @@ fun FloatingLyricOverlay(
                         fontSize = secondarySize.sp,
                         lineHeight = (secondarySize * LINE_HEIGHT_SCALE).sp,
                         fontWeight = FontWeight.Medium,
+                        fontFamily = LocalMelodiaFonts.current.lyrics,
                         textAlign = textAlign,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -228,8 +231,8 @@ private fun ResizeHandle(handle: LyricResizeHandle, actions: FloatingLyricAction
     ) {
         if (corner) {
             Icon(
-                Icons.Rounded.OpenInFull,
-                contentDescription = "缩放歌词",
+                MelodiaIcons.OpenInFull,
+                contentDescription = S.player.lyrics.floatingResizeDesc,
                 tint = Color.White.copy(alpha = 0.8f),
                 modifier = Modifier.size(14.dp).rotate(90f)
             )
@@ -241,33 +244,38 @@ private fun ResizeHandle(handle: LyricResizeHandle, actions: FloatingLyricAction
 
 @Composable
 private fun ControlBar(isPlaying: Boolean, actions: FloatingLyricActions, touched: () -> Unit) {
+    val playerStrings = S.player
+    val lyricsStrings = playerStrings.lyrics
     Row(
         Modifier.padding(top = 6.dp).clip(ControlBarShape).background(ControlBarBackground).padding(horizontal = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BarButton(Icons.Rounded.SkipPrevious, "上一首") {
+        BarButton(MelodiaIcons.SkipPrevious, playerStrings.core.previousDesc) {
             touched()
             actions.onPrevious()
         }
-        BarButton(if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (isPlaying) "暂停" else "播放") {
+        BarButton(
+            if (isPlaying) MelodiaIcons.Pause else MelodiaIcons.Play,
+            if (isPlaying) lyricsStrings.floatingPauseDesc else lyricsStrings.floatingPlayDesc
+        ) {
             touched()
             actions.onTogglePlay()
         }
-        BarButton(Icons.Rounded.SkipNext, "下一首") {
+        BarButton(MelodiaIcons.SkipNext, playerStrings.core.nextDesc) {
             touched()
             actions.onNext()
         }
         Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(18.dp).background(Color.White.copy(alpha = 0.25f)))
-        BarButton(Icons.Rounded.Lock, "锁定歌词", actions.onToggleLock)
-        BarButton(Icons.Rounded.Settings, "歌词设置", actions.onOpenSettings)
-        BarButton(Icons.Rounded.Close, "关闭悬浮歌词", actions.onClose)
+        BarButton(MelodiaIcons.Lock, lyricsStrings.floatingLockDesc, actions.onToggleLock)
+        BarButton(MelodiaIcons.Settings, lyricsStrings.floatingSettingsDesc, actions.onOpenSettings)
+        BarButton(MelodiaIcons.Close, lyricsStrings.floatingCloseDesc, actions.onClose)
     }
 }
 
 @Composable
 private fun BarButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+    MelodiaIconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
         Icon(icon, description, tint = Color.White, modifier = Modifier.size(22.dp))
     }
 }

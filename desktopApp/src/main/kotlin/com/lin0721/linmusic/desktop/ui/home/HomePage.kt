@@ -1,8 +1,9 @@
-package com.lin0721.linmusic.desktop.ui.home
+﻿package com.lin0721.linmusic.desktop.ui.home
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -38,12 +39,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
-import androidx.compose.material.icons.automirrored.rounded.QueueMusic
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Link
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -87,9 +82,14 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.ui.theme.LocalCoverColorMemory
+import com.lin0721.linmusic.core.ui.theme.rememberCoverBase
 import com.lin0721.linmusic.core.ui.theme.styledCardRadius
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
+import com.lin0721.linmusic.desktop.ui.components.DownloadQualitySubMenu
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
@@ -102,26 +102,42 @@ import com.lin0721.linmusic.desktop.ui.palette.FallbackCoverPalette
 import com.lin0721.linmusic.desktop.ui.palette.cardCoverBackground
 import com.lin0721.linmusic.desktop.ui.palette.extractCoverPaletteFromUrl
 import com.lin0721.linmusic.desktop.ui.palette.headerCoverBackground
-import com.lin0721.linmusic.desktop.ui.playlist.DAILY_RECOMMEND_ID
+import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.desktop.data.local.LocalLibraryRepository
 import com.lin0721.linmusic.desktop.ui.playlist.DAILY_RECOMMEND_NAME
+import com.lin0721.linmusic.feature.playlist.ui.KUGOU_DAILY_RECOMMEND_ID
+import com.lin0721.linmusic.feature.playlist.ui.kugouRankEntityId
 import com.lin0721.linmusic.desktop.ui.podcast.PodcastTab
 import com.lin0721.linmusic.desktop.ui.podcast.PodcastTabActions
+import com.lin0721.linmusic.desktop.ui.shell.DesktopAppState
+import com.lin0721.linmusic.desktop.ui.shell.DesktopNavigator
+import com.lin0721.linmusic.desktop.ui.local.LocalLibraryDesktopPage
+import com.lin0721.linmusic.desktop.ui.local.LocalLibraryDesktopViewModel
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
+import org.koin.java.KoinJavaComponent.getKoin
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
-import com.lin0721.linmusic.feature.home.data.DailySong
-import com.lin0721.linmusic.feature.home.domain.HomeCard
-import com.lin0721.linmusic.feature.home.domain.HomeShelf
+import com.lin0721.linmusic.feature.home.domain.HomeCardKind
+import com.lin0721.linmusic.feature.home.domain.HomeCardTarget
+import com.lin0721.linmusic.feature.home.domain.HomeSection
+import com.lin0721.linmusic.feature.home.domain.HomeSectionCard
 import com.lin0721.linmusic.feature.home.ui.HomeFeedData
 import com.lin0721.linmusic.feature.home.ui.HomeUiState
 import com.lin0721.linmusic.feature.home.ui.HomeViewModel
 import com.lin0721.linmusic.feature.music.ui.MusicViewModel
 import com.lin0721.linmusic.feature.newworks.ui.NewWorksViewModel
 import com.lin0721.linmusic.feature.podcast.ui.PodcastHomeViewModel
-import com.lin0721.linmusic.feature.recent.domain.RecentPlaylist
 import kotlinx.coroutines.launch
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
+import kotlin.math.roundToInt
+import com.lin0721.linmusic.desktop.ui.components.copyTextToClipboard
 import java.time.LocalDate
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Leaderboard
+import com.lin0721.linmusic.core.ui.icons.Play
+import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Link
+import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
+import com.lin0721.linmusic.core.ui.icons.Share
 
 internal val CardWidth = 168.dp
 
@@ -135,13 +151,14 @@ private const val RECENT_MAX_COLUMNS = 4
 private val RecentTileMinWidth = 200.dp
 private val RecentGridGap = 8.dp
 private val RecentGridPadding = 24.dp
-// 格子高度（即封面边长）与字号随格子宽度在区间内线性变化，宽屏下不显得扁长
+// 格子高度（即封面边长）与字号按离散阶梯随格子宽度变化，避免窗口缩放每像素全组重组
 private val RecentTileMinHeight = 48.dp
 private val RecentTileMaxHeight = 72.dp
 private val RecentTileScaleStartWidth = 200.dp
 private val RecentTileScaleEndWidth = 420.dp
 private const val RECENT_TITLE_MIN_SP = 13f
 private const val RECENT_TITLE_MAX_SP = 16f
+private const val RECENT_SCALE_STEPS = 4
 
 private val TileRadius = 6.dp
 private const val HOVER_FADE_MS = 150
@@ -183,6 +200,7 @@ fun HomePage(
 ) {
     val navigator = LocalDesktopNavigator.current
     val homeUiState by viewModel.uiState.collectAsState()
+    val browsePlatform by viewModel.browsePlatform.collectAsState()
     val musicState by musicViewModel.uiState.collectAsState()
     val podcastState by podcastViewModel.state.collectAsState()
     val newWorksState by newWorksViewModel.uiState.collectAsState()
@@ -194,16 +212,28 @@ fun HomePage(
     val podcastListState = rememberLazyListState()
     val newWorksGridState = rememberLazyGridState()
 
-    val defaultCoverUrl = (homeUiState as? HomeUiState.Success)?.data?.recentPlaylists?.firstOrNull()?.coverUrl.orEmpty()
+    val sections by viewModel.sections.collectAsState()
+    val defaultCoverUrl = sections.asSequence()
+        .flatMap { section ->
+            when (section) {
+                is HomeSection.Quick -> section.items.asSequence()
+                is HomeSection.Daily -> section.items.asSequence()
+                is HomeSection.Shelf -> section.cards.asSequence()
+            }
+        }
+        .map { it.coverUrl }
+        .firstOrNull { it.isNotBlank() }
+        .orEmpty()
     var hoveredCoverUrl by remember { mutableStateOf<String?>(null) }
     val activeCoverUrl = hoveredCoverUrl ?: defaultCoverUrl
 
-    var heroBase by remember { mutableStateOf(FallbackCoverPalette.base) }
-    LaunchedEffect(activeCoverUrl) {
-        if (activeCoverUrl.isNotBlank()) {
-            heroBase = extractCoverPaletteFromUrl(activeCoverUrl).base
-        }
-    }
+    // 悬停临时切换的封面不记忆，冷启动只回放默认封面的颜色
+    val heroBase = rememberCoverBase(
+        memory = LocalCoverColorMemory.current,
+        slot = "desktop_home_hero",
+        coverUrl = activeCoverUrl,
+        persist = hoveredCoverUrl == null
+    ) { url -> extractCoverPaletteFromUrl(url).takeUnless { it === FallbackCoverPalette }?.base } ?: FallbackCoverPalette.base
     val gradientColor by animateColorAsState(
         targetValue = if (activeCoverUrl.isNotBlank()) {
             headerCoverBackground(heroBase, HOME_GRADIENT_DARKEN_FRACTION)
@@ -237,14 +267,24 @@ fun HomePage(
         }
     }
 
-    LaunchedEffect(selectedTab) {
+    // 酷狗与本地模式只有「发现/全部」一页
+    val singleFeed = browsePlatform == MusicPlatform.KUGOU || browsePlatform == MusicPlatform.LOCAL
+    LaunchedEffect(browsePlatform) {
+        if (singleFeed && selectedTab != HOME_TAB_ALL) {
+            onTabSelected(HOME_TAB_ALL)
+        }
+    }
+    LaunchedEffect(selectedTab, browsePlatform) {
+        if (singleFeed) return@LaunchedEffect
         when (selectedTab) {
             HOME_TAB_MUSIC -> musicViewModel.loadIfNeeded()
             HOME_TAB_PODCAST -> podcastViewModel.loadIfNeeded()
         }
     }
-    LaunchedEffect(selectedTab, newWorksSelected) {
-        if (selectedTab == HOME_TAB_MUSIC && newWorksSelected) newWorksViewModel.loadIfNeeded()
+    LaunchedEffect(selectedTab, newWorksSelected, browsePlatform) {
+        if (!singleFeed && selectedTab == HOME_TAB_MUSIC && newWorksSelected) {
+            newWorksViewModel.loadIfNeeded()
+        }
     }
 
     Column(modifier.fillMaxSize()) {
@@ -253,7 +293,8 @@ fun HomePage(
             onSelect = onTabSelected,
             newWorksSelected = newWorksSelected,
             onNewWorksSelect = { onNewWorksSelectedChange(true) },
-            modifier = Modifier.fillMaxWidth().background(gradientColor)
+            modifier = Modifier.fillMaxWidth().background(gradientColor),
+            browsePlatform = browsePlatform
         )
         Box(Modifier.weight(1f).clipToBounds()) {
             Box(
@@ -291,6 +332,7 @@ fun HomePage(
                         uiState = musicState,
                         listState = musicListState,
                         onStyleClick = onStyleClick,
+                        onRequestStyleCover = musicViewModel::requestStyleCover,
                         onRetry = musicViewModel::loadStyles
                     )
                     selectedTab == HOME_TAB_PODCAST -> PodcastTab(
@@ -345,7 +387,7 @@ internal fun HomeTabError(message: String, onRetry: () -> Unit, modifier: Modifi
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(message, color = DesktopColors.TextGray)
             TextButton(onClick = onRetry) {
-                Text("重试", color = DesktopColors.TextPrimary)
+                Text(S.common.retry, color = DesktopColors.TextPrimary)
             }
         }
     }
@@ -362,7 +404,16 @@ private fun HomeAllContent(
     when (val state = uiState) {
         HomeUiState.Loading -> HomeTabLoading()
         is HomeUiState.Error -> HomeTabError(state.message, viewModel::refreshHomeData)
-        is HomeUiState.Success -> HomeFeed(state.data, viewModel, listState, onPlaylistClick, onTileHover, Modifier)
+        is HomeUiState.Success -> if (state.data.browsePlatform == MusicPlatform.LOCAL) {
+            val localVm = remember { getKoin().get<LocalLibraryDesktopViewModel>() }
+            val localRepo = remember { getKoin().get<LocalLibraryRepository>() }
+            LocalLibraryDesktopPage(
+                viewModel = localVm,
+                localLibrary = localRepo
+            )
+        } else {
+            HomeFeed(state.data, viewModel, listState, onPlaylistClick, onTileHover, Modifier)
+        }
     }
 }
 
@@ -385,6 +436,20 @@ private fun HomeFeed(
     LaunchedEffect(shouldLoadMore) {
         if (shouldLoadMore) viewModel.loadMoreShelves()
     }
+    val navigator = LocalDesktopNavigator.current
+    val sections by viewModel.sections.collectAsState()
+    val playContext by viewModel.playerManager.playContext.collectAsState()
+    val isFmActive = playContext == PlaybackController.CONTEXT_PERSONAL_FM
+    val scope = rememberCoroutineScope()
+    val jumpToToplists: () -> Unit = {
+        val firstRank = data.kugouToplists.firstOrNull()
+        if (firstRank != null) {
+            navigator.openPlaylistEntity(kugouRankEntityId(firstRank), firstRank.name, false)
+        } else {
+            val targetIndex = listState.layoutInfo.totalItemsCount - 1
+            if (targetIndex >= 0) scope.launch { listState.animateScrollToItem(targetIndex) }
+        }
+    }
 
     LookaheadScope {
         CompositionLocalProvider(LocalHomeLookaheadScope provides this) {
@@ -395,7 +460,49 @@ private fun HomeFeed(
                     contentPadding = PaddingValues(vertical = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(32.dp)
                 ) {
-                    homeItems(data, viewModel, onPlaylistClick, onTileHover)
+                    items(sections, key = { it.key }) { section ->
+                        when (section) {
+                            is HomeSection.Quick -> RecentGrid(
+                                section = section,
+                                viewModel = viewModel,
+                                navigator = navigator,
+                                isFmActive = isFmActive,
+                                modifier = reflow(),
+                                onPlaylistClick = onPlaylistClick,
+                                onJumpToToplists = jumpToToplists,
+                                onTileHover = onTileHover
+                            )
+                            is HomeSection.Daily -> Box(reflow()) {
+                                DailySpotlight(
+                                    section = section,
+                                    onOpen = {
+                                        if (section.platform == MusicPlatform.KUGOU) {
+                                            navigator.openPlaylistEntity(KUGOU_DAILY_RECOMMEND_ID, DAILY_RECOMMEND_NAME, false)
+                                        } else {
+                                            navigator.openDailyRecommend()
+                                        }
+                                    },
+                                    onPlay = { viewModel.playDailySong() }
+                                )
+                            }
+                            is HomeSection.Shelf -> Box(reflow()) {
+                                ServerShelf(
+                                    shelf = section,
+                                    viewModel = viewModel,
+                                    navigator = navigator,
+                                    onPlaylistClick = onPlaylistClick,
+                                    onJumpToToplists = jumpToToplists
+                                )
+                            }
+                        }
+                    }
+                    if (data.isLoadingMore) {
+                        item(key = "loading_more") {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.padding(8.dp))
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -408,109 +515,38 @@ private fun LazyItemScope.reflow(): Modifier =
     if (LocalPaneResizing.current || !LocalUiMotion.current.enabled) Modifier
     else Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
 
-private fun LazyListScope.homeItems(
-    data: HomeFeedData,
-    viewModel: HomeViewModel,
+private fun handleHomeCardTarget(
+    target: HomeCardTarget,
+    navigator: DesktopNavigator,
     onPlaylistClick: (id: Long, title: String) -> Unit,
-    onTileHover: (coverUrl: String, isHovered: Boolean) -> Unit
+    onPlayFallback: (() -> Unit)? = null,
+    onJumpToToplists: () -> Unit = {}
 ) {
-    if (data.recentPlaylists.isNotEmpty()) {
-        item(key = "recent") {
-            RecentGrid(
-                data = data,
-                viewModel = viewModel,
-                modifier = reflow(),
-                onClick = { id, title -> onPlaylistClick(id, title) },
-                onPlay = { id -> viewModel.playCollection(id, isAlbum = false) },
-                onTileHover = onTileHover
-            )
-        }
-    }
-    if (data.dailySongs.isNotEmpty()) {
-        item(key = "daily") {
-            Box(reflow()) {
-                DailySpotlight(
-                    songs = data.dailySongs,
-                    onOpen = { onPlaylistClick(DAILY_RECOMMEND_ID, DAILY_RECOMMEND_NAME) },
-                    onPlay = { viewModel.playDailySong() }
-                )
+    when (target) {
+        is HomeCardTarget.PlaylistEntity -> {
+            val numericId = target.entityId.toLongOrNull()
+            if (numericId != null) {
+                if (target.isAlbum) navigator.openAlbum(numericId, target.title)
+                else onPlaylistClick(numericId, target.title)
+            } else {
+                navigator.openPlaylistEntity(target.entityId, target.title, target.isAlbum)
             }
         }
-    }
-    // 服务端货架已含推荐歌单，仅在货架缺失时兜底展示
-    if (data.shelves.isEmpty() && data.recommendPlaylists.isNotEmpty()) {
-        item(key = "recommend") {
-            Box(reflow()) {
-                val navigator = LocalDesktopNavigator.current
-                val subscribedPlaylistIds by viewModel.subscribedPlaylistIds.collectAsState()
-                ShelfRow("推荐歌单", data.recommendPlaylists) { playlist ->
-                    val isSubscribed = playlist.id in subscribedPlaylistIds
-                    CardTile(
-                        coverUrl = playlist.picUrl,
-                        title = playlist.name,
-                        caption = "",
-                        typeLabel = "歌单",
-                        onPlay = { viewModel.playCollection(playlist.id, isAlbum = false) },
-                        contextMenuContent = { onDismiss ->
-                            MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
-                                onDismiss()
-                                viewModel.playCollection(playlist.id, isAlbum = false)
-                            })
-                            MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-                                onDismiss()
-                                viewModel.addCollectionToPlayNext(playlist.id, isAlbum = false)
-                            })
-                            if (!isSubscribed) {
-                                MenuItem("收藏歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = {
-                                    onDismiss()
-                                    if (navigator.isLoggedIn) {
-                                        viewModel.subscribePlaylist(playlist.id)
-                                    } else {
-                                        navigator.showMessage("请先登录账号")
-                                    }
-                                })
-                            }
-                            MenuItem("下载", icon = Icons.Rounded.Download, onClick = {
-                                onDismiss()
-                                viewModel.downloadCollection(playlist.id, isAlbum = false, level = navigator.downloadLevel)
-                            })
-                            MenuItem("复制链接", icon = Icons.Rounded.Link, onClick = {
-                                onDismiss()
-                                val ok = copyLink("https://music.163.com/playlist?id=${playlist.id}")
-                                navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                            })
-                        }
-                    ) { onPlaylistClick(playlist.id, playlist.name) }
-                }
-            }
-        }
-    }
-    items(data.shelves, key = { "shelf_${it.blockCode}_${it.title}" }) { shelf ->
-        Box(reflow()) { ServerShelf(shelf, viewModel, onPlaylistClick) }
-    }
-    if (data.isLoadingMore) {
-        item(key = "loading_more") {
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.padding(8.dp))
-            }
-        }
+        HomeCardTarget.Toplists -> onJumpToToplists()
+        HomeCardTarget.Cloud -> navigator.openCloud()
+        HomeCardTarget.None -> onPlayFallback?.invoke()
     }
 }
 
-private fun copyLink(url: String): Boolean = runCatching {
-    Toolkit.getDefaultToolkit().systemClipboard.setContents(
-        StringSelection(url), null
-    )
-}.isSuccess
-
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecentGrid(
-    data: HomeFeedData,
+    section: HomeSection.Quick,
     viewModel: HomeViewModel,
+    navigator: DesktopNavigator,
+    isFmActive: Boolean,
     modifier: Modifier,
-    onClick: (Long, String) -> Unit,
-    onPlay: (Long) -> Unit,
+    onPlaylistClick: (id: Long, title: String) -> Unit,
+    onJumpToToplists: () -> Unit,
     onTileHover: (coverUrl: String, isHovered: Boolean) -> Unit
 ) {
     BoxWithConstraints(modifier) {
@@ -518,40 +554,90 @@ private fun RecentGrid(
         val columns = ((available + RecentGridGap) / (RecentTileMinWidth + RecentGridGap)).toInt()
             .coerceIn(RECENT_MIN_COLUMNS, RECENT_MAX_COLUMNS)
         val tileWidth = (available - RecentGridGap * (columns - 1)) / columns
-        val scale = ((tileWidth - RecentTileScaleStartWidth) / (RecentTileScaleEndWidth - RecentTileScaleStartWidth))
+        val rawScale = ((tileWidth - RecentTileScaleStartWidth) / (RecentTileScaleEndWidth - RecentTileScaleStartWidth))
             .coerceIn(0f, 1f)
-        val tileHeight = lerp(RecentTileMinHeight, RecentTileMaxHeight, scale)
-        val titleSize = (RECENT_TITLE_MIN_SP + (RECENT_TITLE_MAX_SP - RECENT_TITLE_MIN_SP) * scale).sp
-        Column(Modifier.padding(horizontal = RecentGridPadding), verticalArrangement = Arrangement.spacedBy(RecentGridGap)) {
-            SectionTitle("最近播放", horizontalPadding = 0)
-            // 列数变化时格子从旧位置平滑移到新位置，整体高度同步过渡
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().then(
-                    if (LocalPaneResizing.current) Modifier
-                    else Modifier.animateContentSize(uiTween(LAYOUT_REFLOW_MS, easing = FastOutSlowInEasing))
-                ),
-                horizontalArrangement = Arrangement.spacedBy(RecentGridGap),
-                verticalArrangement = Arrangement.spacedBy(RecentGridGap),
-                maxItemsInEachRow = columns
-            ) {
-                val shown = data.recentPlaylists.take(RECENT_ITEM_COUNT)
-                shown.forEach { playlist ->
-                    key(playlist.id) {
-                        RecentTile(
-                            playlist = playlist,
-                            viewModel = viewModel,
-                            height = tileHeight,
-                            titleSize = titleSize,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onClick(playlist.id, playlist.name) },
-                            onPlay = { onPlay(playlist.id) },
-                            onHover = { isHovered -> onTileHover(playlist.coverUrl, isHovered) }
-                        )
-                    }
+        val stepScale = (rawScale * RECENT_SCALE_STEPS).roundToInt() / RECENT_SCALE_STEPS.toFloat()
+        val tileHeight = lerp(RecentTileMinHeight, RecentTileMaxHeight, stepScale)
+        val titleSize = (RECENT_TITLE_MIN_SP + (RECENT_TITLE_MAX_SP - RECENT_TITLE_MIN_SP) * stepScale).sp
+        RecentGridContent(
+            section = section,
+            viewModel = viewModel,
+            navigator = navigator,
+            isFmActive = isFmActive,
+            columns = columns,
+            tileHeight = tileHeight,
+            titleSize = titleSize,
+            onPlaylistClick = onPlaylistClick,
+            onJumpToToplists = onJumpToToplists,
+            onTileHover = onTileHover
+        )
+    }
+}
+
+@Composable
+private fun RecentGridContent(
+    section: HomeSection.Quick,
+    viewModel: HomeViewModel,
+    navigator: DesktopNavigator,
+    isFmActive: Boolean,
+    columns: Int,
+    tileHeight: Dp,
+    titleSize: TextUnit,
+    onPlaylistClick: (id: Long, title: String) -> Unit,
+    onJumpToToplists: () -> Unit,
+    onTileHover: (coverUrl: String, isHovered: Boolean) -> Unit
+) {
+    val subscribedPlaylistIds by viewModel.subscribedPlaylistIds.collectAsState()
+    val shown = remember(section.items) { section.items.take(RECENT_ITEM_COUNT) }
+    val rowCount = if (shown.isEmpty()) 0 else (shown.size + columns - 1) / columns
+    val targetHeight = if (rowCount > 0) tileHeight * rowCount + RecentGridGap * (rowCount - 1) else 0.dp
+    // 仅在列数或离散阶梯变化时平滑过渡高度，避免宽度连续缩放引发抖动
+    val gridHeight by animateDpAsState(
+        targetValue = targetHeight,
+        animationSpec = if (LocalPaneResizing.current) snap() else uiTween(LAYOUT_REFLOW_MS, easing = FastOutSlowInEasing),
+        label = "recentGridHeight"
+    )
+    val heightModifier = if (gridHeight != targetHeight) Modifier.height(gridHeight).clipToBounds() else Modifier
+    Column(Modifier.padding(horizontal = RecentGridPadding), verticalArrangement = Arrangement.spacedBy(RecentGridGap)) {
+        SectionTitle(S.explore.recent.title, horizontalPadding = 0)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().then(heightModifier),
+            horizontalArrangement = Arrangement.spacedBy(RecentGridGap),
+            verticalArrangement = Arrangement.spacedBy(RecentGridGap),
+            maxItemsInEachRow = columns
+        ) {
+            shown.forEach { card ->
+                key("${card.platform}_${card.entityId}") {
+                    val neteaseId = if (card.platform == MusicPlatform.NETEASE) card.entityId.toLongOrNull() else null
+                    val isSubscribed = neteaseId != null && neteaseId in subscribedPlaylistIds
+                    val playCard: () -> Unit = { viewModel.playCard(card, section.items, AppI18n.current.explore.recent.title) }
+                    RecentTile(
+                        card = card,
+                        viewModel = viewModel,
+                        navigator = navigator,
+                        isFmActive = isFmActive,
+                        neteaseId = neteaseId,
+                        isSubscribed = isSubscribed,
+                        height = tileHeight,
+                        titleSize = titleSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            val target = viewModel.openTargetOf(card)
+                            handleHomeCardTarget(
+                                target = target,
+                                navigator = navigator,
+                                onPlaylistClick = onPlaylistClick,
+                                onPlayFallback = playCard,
+                                onJumpToToplists = onJumpToToplists
+                            )
+                        },
+                        onPlay = playCard,
+                        onHover = { isHovered -> onTileHover(card.coverUrl, isHovered) }
+                    )
                 }
-                // 末行不足时补位，保持列宽一致
-                repeat((columns - shown.size % columns) % columns) { Spacer(Modifier.weight(1f)) }
             }
+            // 末行不足时补位，保持列宽一致
+            repeat((columns - shown.size % columns) % columns) { Spacer(Modifier.weight(1f)) }
         }
     }
 }
@@ -559,8 +645,12 @@ private fun RecentGrid(
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun RecentTile(
-    playlist: RecentPlaylist,
+    card: HomeSectionCard,
     viewModel: HomeViewModel,
+    navigator: DesktopNavigator,
+    isFmActive: Boolean,
+    neteaseId: Long?,
+    isSubscribed: Boolean,
     height: Dp,
     titleSize: TextUnit,
     modifier: Modifier,
@@ -568,16 +658,14 @@ private fun RecentTile(
     onPlay: () -> Unit,
     onHover: (Boolean) -> Unit = {}
 ) {
-    val navigator = LocalDesktopNavigator.current
-    val subscribedPlaylistIds by viewModel.subscribedPlaylistIds.collectAsState()
-    val isSubscribed = playlist.id in subscribedPlaylistIds
+    val isFmHighlighted = false
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
 
     LaunchedEffect(hovered) {
         onHover(hovered)
     }
-    DisposableEffect(playlist.coverUrl) {
+    DisposableEffect(card.coverUrl) {
         onDispose {
             onHover(false)
         }
@@ -586,7 +674,11 @@ private fun RecentTile(
     var tileHeightPx by remember { mutableIntStateOf(0) }
     var contextMenuOffset by remember { mutableStateOf<DpOffset?>(null) }
     val background by animateColorAsState(
-        if (hovered || contextMenuOffset != null) DesktopColors.Overlay.copy(alpha = 0.18f) else DesktopColors.Overlay.copy(alpha = 0.08f),
+        when {
+            isFmHighlighted -> DesktopColors.Accent.copy(alpha = 0.22f)
+            hovered || contextMenuOffset != null -> DesktopColors.Overlay.copy(alpha = 0.18f)
+            else -> DesktopColors.Overlay.copy(alpha = 0.08f)
+        },
         uiTween(HOVER_FADE_MS),
         label = "recentTileBg"
     )
@@ -608,9 +700,15 @@ private fun RecentTile(
             verticalAlignment = Alignment.CenterVertically
         ) {
             // 尺寸随拖动连续变化，固定请求尺寸避免反复换缩略图
-            Cover(playlist.coverUrl, height, shape = RoundedCornerShape(0.dp), requestSize = RecentTileMaxHeight)
+            Cover(
+                card.coverUrl,
+                height,
+                shape = RoundedCornerShape(0.dp),
+                requestSize = RecentTileMaxHeight,
+                overlayLikedHeart = card.overlayLikedHeart
+            )
             Text(
-                playlist.name,
+                card.title,
                 color = DesktopColors.TextPrimary,
                 fontWeight = FontWeight.Bold,
                 fontSize = titleSize,
@@ -619,7 +717,7 @@ private fun RecentTile(
                 modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
             )
             HoverReveal(revealed = hovered, modifier = Modifier.padding(end = 12.dp)) {
-                HomePlayButton(size = 32.dp, description = "播放${playlist.name}", onClick = onPlay)
+                HomePlayButton(size = 32.dp, description = S.desktop.homePlayTitleDesc(card.title), onClick = onPlay)
             }
         }
 
@@ -629,33 +727,35 @@ private fun RecentTile(
                 offset = contextMenuOffset ?: DpOffset.Zero,
                 onDismiss = { contextMenuOffset = null }
             ) {
-                MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
+                MenuItem(S.home.playNow, icon = MelodiaIcons.Play, onClick = {
                     contextMenuOffset = null
                     onPlay()
                 })
-                MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
+                MenuItem(S.desktop.playAllNextAction, icon = MelodiaIcons.Queue, onClick = {
                     contextMenuOffset = null
-                    viewModel.addCollectionToPlayNext(playlist.id, isAlbum = false)
+                    viewModel.addCardToPlayNext(card)
                 })
-                if (!isSubscribed) {
-                    MenuItem("收藏歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = {
+                if (neteaseId != null) {
+                    if (!isSubscribed) {
+                        MenuItem(S.desktop.collectPlaylistAction, icon = MelodiaIcons.PlaylistAdd, onClick = {
+                            contextMenuOffset = null
+                            if (navigator.isLoggedIn) {
+                                viewModel.subscribePlaylist(neteaseId)
+                            } else {
+                                navigator.showMessage(AppI18n.current.home.toastLoginAccountFirst)
+                            }
+                        })
+                    }
+                    DownloadQualitySubMenu(
+                        onDismissParent = { contextMenuOffset = null },
+                        onSelectQuality = { level -> viewModel.downloadCollection(neteaseId, isAlbum = false, level = level) }
+                    )
+                    MenuItem(S.player.share.copyLinkChip, icon = MelodiaIcons.Link, onClick = {
                         contextMenuOffset = null
-                        if (navigator.isLoggedIn) {
-                            viewModel.subscribePlaylist(playlist.id)
-                        } else {
-                            navigator.showMessage("请先登录账号")
-                        }
+                        val ok = copyTextToClipboard("https://music.163.com/playlist?id=$neteaseId")
+                        navigator.showMessage(if (ok) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
                     })
                 }
-                MenuItem("下载", icon = Icons.Rounded.Download, onClick = {
-                    contextMenuOffset = null
-                    viewModel.downloadCollection(playlist.id, isAlbum = false, level = navigator.downloadLevel)
-                })
-                MenuItem("复制链接", icon = Icons.Rounded.Link, onClick = {
-                    contextMenuOffset = null
-                    val ok = copyLink("https://music.163.com/playlist?id=${playlist.id}")
-                    navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                })
             }
         }
     }
@@ -663,12 +763,11 @@ private fun RecentTile(
 
 // 每日推荐聚焦卡：底色取自首曲封面并压暗。卡片进入每日推荐列表，播放钮直接起播
 @Composable
-private fun DailySpotlight(songs: List<DailySong>, onOpen: () -> Unit, onPlay: () -> Unit) {
-    val coverUrl = songs.firstOrNull()?.al?.picUrl.orEmpty()
-    var baseColor by remember { mutableStateOf(FallbackCoverPalette.base) }
-    LaunchedEffect(coverUrl) {
-        if (coverUrl.isNotBlank()) baseColor = extractCoverPaletteFromUrl(coverUrl).base
-    }
+private fun DailySpotlight(section: HomeSection.Daily, onOpen: () -> Unit, onPlay: () -> Unit) {
+    val coverUrl = section.items.firstOrNull()?.coverUrl.orEmpty()
+    val baseColor = rememberCoverBase(LocalCoverColorMemory.current, "desktop_home_daily", coverUrl) { url ->
+        extractCoverPaletteFromUrl(url).takeUnless { it === FallbackCoverPalette }?.base
+    } ?: FallbackCoverPalette.base
     val containerColor by animateColorAsState(
         cardCoverBackground(baseColor, SPOTLIGHT_DARKEN_FRACTION),
         uiSpring(),
@@ -676,20 +775,20 @@ private fun DailySpotlight(songs: List<DailySong>, onOpen: () -> Unit, onPlay: (
     )
     val today = remember { LocalDate.now() }
     val countColor = DesktopColors.TextPrimary
-    val trackLine = remember(songs, countColor) {
+    val trackLine = remember(section.items, countColor) {
         buildAnnotatedString {
             withStyle(SpanStyle(color = countColor, fontWeight = FontWeight.Bold)) {
-                append("${songs.size} 首")
+                append(AppI18n.current.home.songCountBadge(section.items.size))
             }
-            songs.take(SPOTLIGHT_TRACK_PREVIEW_COUNT).forEach { song ->
+            section.items.take(SPOTLIGHT_TRACK_PREVIEW_COUNT).forEach { song ->
                 append(" · ")
-                append(song.name)
+                append(song.title)
             }
         }
     }
 
     Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionTitle("今日为你推荐", horizontalPadding = 0)
+        SectionTitle(S.home.todayForYouTitle, horizontalPadding = 0)
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(styledCardRadius(8.dp))).background(containerColor)
                 .clickable(onClick = onOpen).padding(16.dp),
@@ -697,9 +796,9 @@ private fun DailySpotlight(songs: List<DailySong>, onOpen: () -> Unit, onPlay: (
         ) {
             Cover(coverUrl, SpotlightCoverSize, shape = RoundedCornerShape(4.dp))
             Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-                Text("每日推荐", color = DesktopColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(S.home.dailyRecommendTitle, color = DesktopColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "根据你的口味 · ${today.monthValue}月${today.dayOfMonth}日",
+                    S.home.dailyRecommendDateSubtitle(today.monthValue, today.dayOfMonth),
                     color = DesktopColors.TextPrimary.copy(alpha = 0.7f),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(top = 2.dp)
@@ -716,7 +815,7 @@ private fun DailySpotlight(songs: List<DailySong>, onOpen: () -> Unit, onPlay: (
             }
             HomePlayButton(
                 size = 48.dp,
-                description = "播放每日推荐",
+                description = S.home.playDailyRecommendDesc,
                 containerColor = DesktopColors.TextPrimary,
                 iconTint = DesktopColors.InverseText,
                 onClick = onPlay
@@ -737,116 +836,107 @@ private fun HomePlayButton(
         Modifier.size(size).clip(CircleShape).background(containerColor).clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(Icons.Rounded.PlayArrow, description, tint = iconTint, modifier = Modifier.size(size * 0.6f))
+        Icon(MelodiaIcons.Play, description, tint = iconTint, modifier = Modifier.size(size * 0.6f))
     }
 }
 
-private fun HomeCard.typeLabel(): String = when (this) {
-    is HomeCard.Playlist -> "歌单"
-    is HomeCard.Album -> "专辑"
-    is HomeCard.Song -> "单曲"
-    is HomeCard.Voice -> "播客"
+private fun HomeSectionCard.typeLabel(): String = when (kind) {
+    HomeCardKind.PLAYLIST -> AppI18n.current.home.kindPlaylist
+    HomeCardKind.ALBUM -> AppI18n.current.home.kindAlbum
+    HomeCardKind.SONG -> AppI18n.current.home.kindSong
+    HomeCardKind.VOICE -> AppI18n.current.home.filterPodcast
+    HomeCardKind.RANK -> AppI18n.current.home.kindRank
 }
 
 @Composable
 private fun ServerShelf(
-    shelf: HomeShelf,
+    shelf: HomeSection.Shelf,
     viewModel: HomeViewModel,
-    onPlaylistClick: (Long, String) -> Unit
+    navigator: DesktopNavigator,
+    onPlaylistClick: (Long, String) -> Unit,
+    onJumpToToplists: () -> Unit
 ) {
-    val navigator = LocalDesktopNavigator.current
     val subscribedPlaylistIds by viewModel.subscribedPlaylistIds.collectAsState()
-    val songs = shelf.cards.filterIsInstance<HomeCard.Song>()
-    val voices = shelf.cards.filterIsInstance<HomeCard.Voice>()
     ShelfRow(shelf.title, shelf.cards.withIndex().toList()) { (index, card) ->
-        val play: () -> Unit = {
-            when (card) {
-                is HomeCard.Playlist -> viewModel.playCollection(card.id, isAlbum = false)
-                is HomeCard.Album -> viewModel.playCollection(card.id, isAlbum = true)
-                is HomeCard.Song -> viewModel.playShelfSong(shelf.title, songs, card)
-                is HomeCard.Voice -> viewModel.playShelfVoice(shelf.title, voices, card)
-            }
-        }
+        val play: () -> Unit = { viewModel.playCard(card, shelf.cards, shelf.title) }
+        val neteaseId = if (card.platform == MusicPlatform.NETEASE) card.entityId.toLongOrNull() else null
         val contextMenuContent: (@Composable MenuScope.(onDismiss: () -> Unit) -> Unit) = { onDismiss ->
-            when (card) {
-                is HomeCard.Playlist -> {
-                    val isSubscribed = card.id in subscribedPlaylistIds
-                    MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
-                        onDismiss()
-                        play()
-                    })
-                    MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-                        onDismiss()
-                        viewModel.addCollectionToPlayNext(card.id, isAlbum = false)
-                    })
-                    if (!isSubscribed) {
-                        MenuItem("收藏歌单", icon = Icons.AutoMirrored.Rounded.PlaylistAdd, onClick = {
+            MenuItem(S.home.playNow, icon = MelodiaIcons.Play, onClick = {
+                onDismiss()
+                play()
+            })
+            val nextLabel = if (card.kind == HomeCardKind.SONG || card.kind == HomeCardKind.VOICE) {
+                S.home.playNext
+            } else {
+                S.desktop.playAllNextAction
+            }
+            MenuItem(nextLabel, icon = MelodiaIcons.Queue, onClick = {
+                onDismiss()
+                viewModel.addCardToPlayNext(card)
+            })
+            if (neteaseId != null) {
+                when (card.kind) {
+                    HomeCardKind.PLAYLIST -> {
+                        if (neteaseId !in subscribedPlaylistIds) {
+                            MenuItem(S.desktop.collectPlaylistAction, icon = MelodiaIcons.PlaylistAdd, onClick = {
+                                onDismiss()
+                                if (navigator.isLoggedIn) {
+                                    viewModel.subscribePlaylist(neteaseId)
+                                } else {
+                                    navigator.showMessage(AppI18n.current.home.toastLoginAccountFirst)
+                                }
+                            })
+                        }
+                        DownloadQualitySubMenu(
+                            onDismissParent = onDismiss,
+                            onSelectQuality = { level -> viewModel.downloadCollection(neteaseId, isAlbum = false, level = level) }
+                        )
+                        MenuItem(S.player.share.copyLinkChip, icon = MelodiaIcons.Link, onClick = {
                             onDismiss()
-                            if (navigator.isLoggedIn) {
-                                viewModel.subscribePlaylist(card.id)
-                            } else {
-                                navigator.showMessage("请先登录账号")
-                            }
+                            val ok = copyTextToClipboard("https://music.163.com/playlist?id=$neteaseId")
+                            navigator.showMessage(if (ok) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
                         })
                     }
-                    MenuItem("下载", icon = Icons.Rounded.Download, onClick = {
-                        onDismiss()
-                        viewModel.downloadCollection(card.id, isAlbum = false, level = navigator.downloadLevel)
-                    })
-                    MenuItem("复制链接", icon = Icons.Rounded.Link, onClick = {
-                        onDismiss()
-                        val ok = copyLink("https://music.163.com/playlist?id=${card.id}")
-                        navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                    })
-                }
-                is HomeCard.Album -> {
-                    MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
-                        onDismiss()
-                        play()
-                    })
-                    MenuItem("全部加入下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-                        onDismiss()
-                        viewModel.addCollectionToPlayNext(card.id, isAlbum = true)
-                    })
-                    MenuItem("下载", icon = Icons.Rounded.Download, onClick = {
-                        onDismiss()
-                        viewModel.downloadCollection(card.id, isAlbum = true, level = navigator.downloadLevel)
-                    })
-                    MenuItem("复制链接", icon = Icons.Rounded.Link, onClick = {
-                        onDismiss()
-                        val ok = copyLink("https://music.163.com/album?id=${card.id}")
-                        navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                    })
-                }
-                is HomeCard.Song -> {
-                    MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
-                        onDismiss()
-                        play()
-                    })
-                    MenuItem("下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-                        onDismiss()
-                        viewModel.addShelfSongToPlayNext(card)
-                    })
-                    MenuItem("复制歌曲链接", icon = Icons.Rounded.Link, onClick = {
-                        onDismiss()
-                        val ok = copyLink("https://music.163.com/song?id=${card.id}")
-                        navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                    })
-                }
-                is HomeCard.Voice -> {
-                    MenuItem("立即播放", icon = Icons.Rounded.PlayArrow, onClick = {
-                        onDismiss()
-                        play()
-                    })
-                    MenuItem("下一首播放", icon = Icons.AutoMirrored.Rounded.QueueMusic, onClick = {
-                        onDismiss()
-                        viewModel.addShelfVoiceToPlayNext(card)
-                    })
-                    MenuItem("复制节目链接", icon = Icons.Rounded.Link, onClick = {
-                        onDismiss()
-                        val ok = copyLink("https://music.163.com/program?id=${card.songId}")
-                        navigator.showMessage(if (ok) "已复制链接" else "复制失败")
-                    })
+                    HomeCardKind.ALBUM -> {
+                        DownloadQualitySubMenu(
+                            onDismissParent = onDismiss,
+                            onSelectQuality = { level -> viewModel.downloadCollection(neteaseId, isAlbum = true, level = level) }
+                        )
+                        MenuItem(S.player.share.copyLinkChip, icon = MelodiaIcons.Link, onClick = {
+                            onDismiss()
+                            val ok = copyTextToClipboard("https://music.163.com/album?id=$neteaseId")
+                            navigator.showMessage(if (ok) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
+                        })
+                    }
+                    HomeCardKind.SONG -> {
+                        if (neteaseId > 0L) {
+                            MenuItem(S.explore.newWorks.shareAction, icon = MelodiaIcons.Share, onClick = {
+                                onDismiss()
+                                navigator.openSongShareCard(
+                                    DesktopAppState.ShareSongInfo(
+                                        songId = neteaseId,
+                                        title = card.title,
+                                        artist = "",
+                                        coverUrl = card.coverUrl
+                                    )
+                                )
+                            })
+                        }
+                        MenuItem(S.desktop.copySongLink, icon = MelodiaIcons.Link, onClick = {
+                            onDismiss()
+                            val ok = copyTextToClipboard("https://music.163.com/song?id=$neteaseId")
+                            navigator.showMessage(if (ok) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
+                        })
+                    }
+                    HomeCardKind.VOICE -> {
+                        val programId = card.voiceSongId ?: neteaseId
+                        MenuItem(S.desktop.copyProgramLink, icon = MelodiaIcons.Link, onClick = {
+                            onDismiss()
+                            val ok = copyTextToClipboard("https://music.163.com/program?id=$programId")
+                            navigator.showMessage(if (ok) AppI18n.current.player.share.linkCopiedToast else AppI18n.current.desktop.copyFailedToast)
+                        })
+                    }
+                    HomeCardKind.RANK -> Unit
                 }
             }
         }
@@ -858,11 +948,13 @@ private fun ServerShelf(
             onPlay = play,
             contextMenuContent = contextMenuContent
         ) {
-            when (card) {
-                is HomeCard.Playlist -> onPlaylistClick(card.id, card.title)
-                is HomeCard.Album -> navigator.openAlbum(card.id, card.title)
-                is HomeCard.Song, is HomeCard.Voice -> play()
-            }
+            handleHomeCardTarget(
+                target = viewModel.openTargetOf(card),
+                navigator = navigator,
+                onPlaylistClick = onPlaylistClick,
+                onPlayFallback = play,
+                onJumpToToplists = onJumpToToplists
+            )
         }
     }
 }
@@ -893,13 +985,13 @@ internal fun <T> ShelfRow(title: String, items: List<T>, itemContent: @Composabl
             ScrollArrow(
                 revealed = hovered && listState.canScrollBackward,
                 left = true,
-                description = "上一页",
+                description = S.desktop.homePrevPageDesc,
                 modifier = Modifier
             ) { pageScroll(-1) }
             ScrollArrow(
                 revealed = hovered && listState.canScrollForward,
                 left = false,
-                description = "下一页",
+                description = S.desktop.homeNextPageDesc,
                 modifier = Modifier
             ) { pageScroll(1) }
         }
@@ -966,7 +1058,7 @@ internal fun CardTile(
                 Cover(coverUrl, CardCoverSize, shape = RoundedCornerShape(TileRadius))
                 if (onPlay != null) {
                     HoverReveal(revealed = hovered, modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
-                        HomePlayButton(size = 40.dp, description = "播放$title", onClick = onPlay)
+                        HomePlayButton(size = 40.dp, description = S.desktop.homePlayTitleDesc(title), onClick = onPlay)
                     }
                 }
             }

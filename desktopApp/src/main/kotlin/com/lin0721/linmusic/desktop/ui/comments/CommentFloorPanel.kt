@@ -29,6 +29,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.comment.domain.CommentComposerState
 import com.lin0721.linmusic.core.comment.domain.CommentFloorState
 import com.lin0721.linmusic.core.model.CommentItem
@@ -49,17 +50,20 @@ fun CommentFloorPanel(
     currentUserId: Long?,
     host: CommentsHost,
     onRequestDelete: (CommentItem) -> Unit,
+    canLike: Boolean = true,
+    isKugou: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val navigator = LocalDesktopNavigator.current
     var replyTarget by remember { mutableStateOf<CommentItem?>(null) }
     val focusRequester = remember { FocusRequester() }
     val ownerComment = (floorState as? CommentFloorState.Success)?.ownerComment ?: owner
+    val loginMessage = if (isKugou) S.playlist.toastLoginKugouFirst else S.playlist.toastLoginRequired
 
     Column(modifier.fillMaxSize().padding(top = 16.dp)) {
         OverlayPanelHeader(
-            title = "评论详情",
-            closeDescription = "返回评论",
+            title = S.social.comment.floorTitle,
+            closeDescription = S.desktop.backToComments,
             onClose = host::closeFloor,
             modifier = Modifier.padding(horizontal = 16.dp)
         )
@@ -80,16 +84,17 @@ fun CommentFloorPanel(
                             onClick = { host.openFloor(ownerComment) },
                             colors = ButtonDefaults.buttonColors(containerColor = DesktopColors.Accent),
                             modifier = Modifier.padding(top = 12.dp)
-                        ) { Text("重试", color = DesktopColors.TextPrimary) }
+                        ) { Text(S.common.retry, color = DesktopColors.OnAccent) }
                     }
                 }
                 is CommentFloorState.Success -> FloorList(
                     state = floorState,
                     currentUserId = currentUserId,
                     host = host,
+                    canLike = canLike,
                     onReply = { comment ->
                         if (currentUserId == null) {
-                            navigator.showMessage("请先登录账号")
+                            navigator.showMessage(loginMessage)
                         } else {
                             replyTarget = comment
                             focusRequester.requestFocus()
@@ -104,11 +109,11 @@ fun CommentFloorPanel(
                 replyTarget = replyTarget,
                 composerState = composerState,
                 focusRequester = focusRequester,
-                placeholder = "回复 @${floorState.ownerComment.user.nickname}...",
+                placeholder = S.social.comment.replyToPlaceholder(floorState.ownerComment.user.nickname),
                 onClearReplyTarget = { replyTarget = null },
                 onSubmit = { content ->
                     if (currentUserId == null) {
-                        navigator.showMessage("请先登录账号")
+                        navigator.showMessage(loginMessage)
                     } else {
                         // 未指定回复对象时回复楼主
                         val parentId = replyTarget?.commentId ?: floorState.ownerComment.commentId
@@ -126,6 +131,7 @@ private fun FloorList(
     state: CommentFloorState.Success,
     currentUserId: Long?,
     host: CommentsHost,
+    canLike: Boolean,
     onReply: (CommentItem) -> Unit,
     onRequestDelete: (CommentItem) -> Unit
 ) {
@@ -142,7 +148,9 @@ private fun FloorList(
     }
 
     fun deleteAction(comment: CommentItem): (() -> Unit)? =
-        if (comment.user.userId == currentUserId) ({ onRequestDelete(comment) }) else null
+        if (currentUserId != null && currentUserId > 0L && comment.user.userId == currentUserId) {
+            { onRequestDelete(comment) }
+        } else null
 
     HoverScrollbarBox(listState) {
         LazyColumn(
@@ -153,13 +161,14 @@ private fun FloorList(
             item(key = "owner") {
                 CommentRow(
                     comment = state.ownerComment,
+                    canLike = canLike,
                     onLike = { host.like(state.ownerComment) },
                     onReply = { onReply(state.ownerComment) },
                     onDelete = deleteAction(state.ownerComment)
                 )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp), color = DesktopColors.Divider)
                 Text(
-                    "全部回复 · ${state.replies.size}",
+                    S.social.comment.allRepliesHeader(state.replies.size),
                     color = DesktopColors.TextGray,
                     fontSize = 12.sp,
                     modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
@@ -168,6 +177,7 @@ private fun FloorList(
             items(state.replies, key = { it.commentId }) { reply ->
                 CommentRow(
                     comment = reply,
+                    canLike = canLike,
                     onLike = { host.like(reply) },
                     onReply = { onReply(reply) },
                     onDelete = deleteAction(reply)

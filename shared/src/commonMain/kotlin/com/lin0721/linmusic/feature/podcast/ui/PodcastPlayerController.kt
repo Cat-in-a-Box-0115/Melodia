@@ -1,14 +1,18 @@
 package com.lin0721.linmusic.feature.podcast.ui
 
 import com.lin0721.linmusic.core.auth.UserPreferences
+import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.network.ResourceProvider
 import com.lin0721.linmusic.core.network.toUserMessage
 import com.lin0721.linmusic.core.player.PlaybackController
+import com.lin0721.linmusic.feature.podcast.data.PodcastProgressPreferences
 import com.lin0721.linmusic.feature.podcast.data.PodcastRepository
+import com.lin0721.linmusic.feature.podcast.domain.PodcastProgressEntry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -16,6 +20,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -39,10 +44,19 @@ class PodcastPlayerController(
     private val repository: PodcastRepository,
     private val userPreferences: UserPreferences,
     private val playbackController: PlaybackController,
-    private val resourceProvider: ResourceProvider
+    private val resourceProvider: ResourceProvider,
+    private val progressPreferences: PodcastProgressPreferences? = null
 ) {
     private val _state = MutableStateFlow(PodcastPlayerState())
     val state: StateFlow<PodcastPlayerState> = _state.asStateFlow()
+
+    val progressMap: StateFlow<Map<Long, PodcastProgressEntry>> = if (progressPreferences == null) {
+        MutableStateFlow(emptyMap())
+    } else {
+        progressPreferences.entries
+            .map { entries -> entries.associateBy(PodcastProgressEntry::songId) }
+            .stateIn(scope, SharingStarted.Eagerly, emptyMap())
+    }
 
     // 电台详情里取到的名称与订阅状态；登录账号变化后整体作废
     private val cache = HashMap<Long, RadioInfo>()
@@ -84,8 +98,9 @@ class PodcastPlayerController(
         val radioId = current.radioId
 
         scope.launch {
+            val s = AppI18n.current.podcast
             if (userPreferences.userProfile.first() == null) {
-                onToast("登录后才能订阅电台")
+                onToast(s.toastLoginToSubscribe)
                 return@launch
             }
             val target = !current.subscribed
@@ -104,10 +119,13 @@ class PodcastPlayerController(
                 _state.update {
                     if (it.radioId == radioId) it.copy(subscribed = target, isSubscribing = false) else it
                 }
-                onToast(if (target) "已订阅" else "已取消订阅")
+                onToast(if (target) s.toastSubscribed else s.toastUnsubscribed)
             } else {
                 _state.update { if (it.radioId == radioId) it.copy(isSubscribing = false) else it }
-                onToast(result.exceptionOrNull()?.toUserMessage(resourceProvider).orEmpty().ifBlank { "操作失败" })
+                onToast(
+                    result.exceptionOrNull()?.toUserMessage(resourceProvider).orEmpty()
+                        .ifBlank { AppI18n.current.error.bizDefault }
+                )
             }
         }
     }

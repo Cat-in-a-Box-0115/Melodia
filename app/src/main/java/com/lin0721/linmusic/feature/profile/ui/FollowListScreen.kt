@@ -16,8 +16,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.People
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -37,6 +35,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.lin0721.linmusic.LocalBottomOverlayInset
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.ErrorState
 import com.lin0721.linmusic.core.ui.components.SecondaryScreenScaffold
@@ -44,6 +43,8 @@ import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import org.koin.androidx.compose.koinViewModel
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
+import com.lin0721.linmusic.core.ui.icons.Group
 
 @Composable
 fun FollowListScreen(
@@ -64,7 +65,8 @@ fun FollowListScreen(
         viewModel.toastEvent.collect { ToastManager.showToast(it) }
     }
 
-    val title = if (mode == FollowListMode.FOLLOWS) "关注" else "粉丝"
+    val p = S.social.profile
+    val title = p.followListTitle(mode)
 
     SecondaryScreenScaffold(
         title = title,
@@ -102,8 +104,8 @@ fun FollowListScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         EmptyState(
-                            icon = Icons.Rounded.People,
-                            title = if (mode == FollowListMode.FOLLOWS) "还没有关注任何人" else "还没有粉丝关注"
+                            icon = MelodiaIcons.Group,
+                            title = if (mode == FollowListMode.FOLLOWS) p.emptyFollowsTitle else p.emptyFollowersTitle
                         )
                     }
                 } else {

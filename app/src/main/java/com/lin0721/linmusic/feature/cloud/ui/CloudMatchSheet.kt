@@ -21,9 +21,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -42,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.SubcomposeAsyncImage
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.EmptyState
@@ -53,6 +51,7 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
+import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 
 private val ResultsMaxHeight = 360.dp
 
@@ -81,6 +80,7 @@ fun CloudMatchSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val cloud = S.cloud
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -96,7 +96,7 @@ fun CloudMatchSheet(
                 .padding(bottom = MelodiaSpacing.md)
         ) {
             Text(
-                text = "重新匹配「${overlay.song.name}」",
+                text = cloud.matchSheetTitle(overlay.song.name),
                 color = MelodiaColors.TextPrimary,
                 fontSize = 16.sp,
                 modifier = Modifier.padding(start = 20.dp, end = 20.dp, bottom = MelodiaSpacing.sm)
@@ -104,7 +104,7 @@ fun CloudMatchSheet(
             PlaceholderTextField(
                 value = overlay.query,
                 onValueChange = onQueryChange,
-                placeholder = "搜索正版曲目名或歌手",
+                placeholder = cloud.matchSearchPlaceholder,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
             Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
@@ -121,7 +121,7 @@ fun CloudMatchSheet(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            EmptyState(icon = Icons.Rounded.Search, title = "输入歌曲名或歌手开始搜索")
+                            EmptyState(icon = MelodiaIcons.Search, title = cloud.matchEmptyPrompt)
                         }
                     }
 
@@ -139,7 +139,7 @@ fun CloudMatchSheet(
                             modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp),
                             contentAlignment = Alignment.Center
                         ) {
-                            EmptyState(icon = Icons.Rounded.LibraryMusic, title = "没有找到匹配的曲目")
+                            EmptyState(icon = MelodiaIcons.Library, title = cloud.matchNoResults)
                         }
                     }
 
@@ -162,10 +162,10 @@ fun CloudMatchSheet(
     if (confirmTarget != null) {
         AlertDialog(
             onDismissRequest = { if (!overlay.isMatching) onCancelConfirm() },
-            title = { Text("确认匹配", color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text(cloud.matchConfirmTitle, color = MelodiaColors.TextPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "确定要把「${overlay.song.name}」关联到「${confirmTarget.name}」吗？",
+                    cloud.matchConfirmMessage(overlay.song.name, confirmTarget.name),
                     color = MelodiaColors.TextSecondary,
                     fontSize = 14.sp
                 )
@@ -174,18 +174,18 @@ fun CloudMatchSheet(
                 MelodiaTextButton(
                     onClick = onConfirm,
                     enabled = !overlay.isMatching,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MelodiaColors.Accent)
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Text(if (overlay.isMatching) "匹配中..." else "是的", fontWeight = FontWeight.Bold)
+                    Text(if (overlay.isMatching) cloud.matchingLabel else cloud.matchConfirmYes, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 MelodiaTextButton(onClick = onCancelConfirm, enabled = !overlay.isMatching) {
-                    Text("取消", color = MelodiaColors.TextPrimary)
+                    Text(S.common.cancel, color = MaterialTheme.colorScheme.onSurface)
                 }
             },
-            containerColor = MelodiaColors.Surface,
-            shape = RoundedCornerShape(10.dp)
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = MaterialTheme.shapes.medium
         )
     }
 }

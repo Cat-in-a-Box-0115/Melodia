@@ -41,20 +41,61 @@ data class Track(
     val al: Album = Album(),
     val fee: Int = 0,
     val publishTime: Long = 0,
+    // 同时兼容 "dt" (常规接口) 和 "duration" (旧式接口)
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @JsonNames("dt", "duration")
     val dt: Long = 0,
     // 歌曲播放与下载权限信息
-    val privilege: SongPrivilege? = null
+    val privilege: SongPrivilege? = null,
+    // 各档位文件信息，歌单详情、song/detail 等列表普遍下发，没有该档位时为 null
+    val hr: SongFileInfo? = null,
+    val sq: SongFileInfo? = null,
+    val h: SongFileInfo? = null,
+    val m: SongFileInfo? = null,
+    val l: SongFileInfo? = null
+)
+
+@Serializable
+data class SongFileInfo(
+    val br: Int = 0,
+    val sr: Int = 0
 )
 
 // 歌曲权限详情
 @Serializable
 data class SongPrivilege(
+    // song/detail 顶层 privileges 数组靠它对应歌曲
+    val id: Long = 0,
     val dlLevel: String? = null,
     val plLevel: String? = null,
     val flLevel: String? = null,
     val maxBrLevel: String? = null,
     val st: Int = 0 // 小于 0 为无版权或需解锁
 )
+
+// 把顶层 privileges 按歌曲 id 合并进 Track.privilege：已有 privilege 的保留，缺的补上
+fun List<Track>.mergePrivileges(privileges: List<SongPrivilege>): List<Track> {
+    if (isEmpty() || privileges.isEmpty()) return this
+    val byId = HashMap<Long, SongPrivilege>(privileges.size)
+    for (p in privileges) {
+        if (p.id > 0) byId.putIfAbsent(p.id, p)
+    }
+    if (byId.isEmpty()) return this
+    return map { track -> track.mergePrivilege(byId) }
+}
+
+// 补全单首歌曲的 privilege：已有 privilege 的保留，缺的按 id 从顶层 privileges 补上
+fun Track.mergePrivilege(privileges: List<SongPrivilege>): Track {
+    if (privilege != null || privileges.isEmpty() || id <= 0) return this
+    val matched = privileges.firstOrNull { it.id == id } ?: return this
+    return copy(privilege = matched)
+}
+
+private fun Track.mergePrivilege(byId: Map<Long, SongPrivilege>): Track {
+    if (privilege != null || id <= 0) return this
+    val matched = byId[id] ?: return this
+    return copy(privilege = matched)
+}
 
 @Serializable
 data class PlaylistCreator(
@@ -142,14 +183,18 @@ data class CommentItem(
     val beReplied: List<BeRepliedComment>? = null,
     // 该评论下的子回复总数，用于"展开 N 条回复"入口的显示条件
     val replyCount: Int = 0,
-    val parentCommentId: Long = 0
+    val parentCommentId: Long = 0,
+    // 跨平台评论原始字符串 ID 与父评论 ID（酷狗评论需保留原始 ID 用于楼层/回复/删除）
+    val commentKey: String = "",
+    val parentCommentKey: String = ""
 )
 
 @Serializable
 data class CommentUser(
     val userId: Long = 0,
     val nickname: String = "",
-    val avatarUrl: String = ""
+    val avatarUrl: String = "",
+    val platform: com.lin0721.linmusic.core.source.MusicPlatform = com.lin0721.linmusic.core.source.MusicPlatform.NETEASE
 )
 
 @Serializable
