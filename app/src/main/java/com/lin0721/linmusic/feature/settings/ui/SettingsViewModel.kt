@@ -158,7 +158,6 @@ class SettingsViewModel(
 
     val exclusiveOutput = settingsPreferences.exclusiveOutput.asState(false)
 
-    val previousRestartsTrack = settingsPreferences.previousRestartsTrack.asState(true)
     val resumeAfterExternalInterruption = settingsPreferences.resumeAfterExternalInterruption.asState(true)
 
     val autoPlayOnStartup = settingsPreferences.autoPlayOnStartup.asState(false)
@@ -477,7 +476,6 @@ class SettingsViewModel(
 
     fun updateExclusiveOutput(enabled: Boolean) = launchSave { settingsPreferences.saveExclusiveOutput(enabled) }
 
-    fun updatePreviousRestartsTrack(enabled: Boolean) = launchSave { settingsPreferences.savePreviousRestartsTrack(enabled) }
     fun updateResumeAfterExternalInterruption(enabled: Boolean) = launchSave { settingsPreferences.saveResumeAfterExternalInterruption(enabled) }
 
     fun updateAutoPlayOnStartup(enabled: Boolean) = launchSave { settingsPreferences.saveAutoPlayOnStartup(enabled) }
