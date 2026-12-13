@@ -454,6 +454,7 @@ internal fun settingsEntries(
     val homeRecentPlayEnabled by common.homeRecentPlayEnabled.collectAsState()
     val showPlaybackQuality by common.showPlaybackQuality.collectAsState()
     val showSongMaxQuality by common.showSongMaxQuality.collectAsState()
+    val showSongVipBadge by common.showSongVipBadge.collectAsState()
     val alwaysShowLikedBadge by common.alwaysShowLikedBadge.collectAsState()
     val lyricFilter by common.lyricFilterConfig.collectAsState()
     val fallbackEnabled by common.fallbackEnabled.collectAsState()
@@ -679,6 +680,15 @@ internal fun settingsEntries(
                 keywords = listOf(S.settingsDetail.playbackDownload.playerButtonQuality, S.desktop.kwBadgeLabel, S.settingsDetail.qualitySources.badgeLossless, "hi-res", S.desktop.kwMasteringLabel)
             ) {
                 SettingSwitch(showSongMaxQuality, onChange = common::updateShowSongMaxQuality)
+            }
+        )
+        add(
+            rowEntry(
+                "songVipBadge", SettingsCategory.Playback, S.settingsDetail.qualitySources.showSongVipBadgeTitle,
+                subtitle = S.settingsDetail.qualitySources.showSongVipBadgeSubtitle,
+                keywords = listOf(S.desktop.kwBadgeLabel, "VIP")
+            ) {
+                SettingSwitch(showSongVipBadge, onChange = common::updateShowSongVipBadge)
             }
         )
         add(

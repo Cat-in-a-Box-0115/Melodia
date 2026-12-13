@@ -222,7 +222,7 @@ val isMacHost = System.getProperty("os.name").startsWith("Mac")
 val downloadLibmpv by tasks.registering(DownloadVerifiedFileTask::class) {
     onlyIf { System.getProperty("os.name").startsWith("Windows") }
     val tag = providers.gradleProperty("libmpvReleaseTag")
-    url.set(tag.map { "https://github.com/rinchao0721/mpv-winbuild-cmake/releases/download/$it/libmpv-2.dll" })
+    url.set(tag.map { "https://github.com/ShuiGongYU/mpv-winbuild-cmake/releases/download/$it/libmpv-2.dll" })
     sha256.set(providers.gradleProperty("libmpvSha256"))
     outputFile.set(layout.projectDirectory.file("native/libmpv-2.dll"))
 }

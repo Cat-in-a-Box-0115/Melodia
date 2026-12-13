@@ -111,6 +111,8 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val listenTogether = "Listen Together"
         override val downloadEpisode = "Download Episode"
         override val miniPlayerLyricsToggle = "Mini Lyrics Bar"
+        override val dynamicCoverToggle = "Dynamic Cover"
+        override val mvBackgroundToggle = "MV Background"
 
         override val songDetailTitle = "Song Info"
         override val detailGenre = "Genre"

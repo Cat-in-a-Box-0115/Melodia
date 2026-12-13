@@ -12,6 +12,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -135,6 +137,7 @@ import com.lin0721.linmusic.feature.library.ui.LibraryViewModel
 import com.lin0721.linmusic.core.preferences.BottomBarItem
 import com.lin0721.linmusic.core.preferences.BottomBarLayout
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.ui.components.LocalShowSongVipBadge
 import com.lin0721.linmusic.feature.home.ui.HomeViewModel
 import com.lin0721.linmusic.feature.settings.ui.UpdateDialog
 import dev.chrisbanes.haze.HazeState
@@ -273,6 +276,7 @@ fun MelodiaApp() {
     val tabletImmersiveMode by settingsPreferences.tabletImmersiveMode.collectAsStateWithLifecycle(initialValue = false)
     val tabletEdgeToEdgeCards by settingsPreferences.tabletEdgeToEdgeCards.collectAsStateWithLifecycle(initialValue = false)
     val sidebarMessageEnabled by settingsPreferences.sidebarMessageEnabled.collectAsStateWithLifecycle(initialValue = true)
+    val showSongVipBadge by settingsPreferences.showSongVipBadge.collectAsStateWithLifecycle(initialValue = true)
     val browsePlatform by viewModel.browsePlatform.collectAsStateWithLifecycle()
     val isKugouEnabled by viewModel.isKugouEnabled.collectAsStateWithLifecycle()
     val kugouAccount by viewModel.kugouAccount.collectAsStateWithLifecycle()
@@ -999,7 +1003,8 @@ fun MelodiaApp() {
         LocalMelodiaWindowSizeClass provides windowSizeClass,
         LocalMelodiaOrientationClass provides orientationClass,
         LocalMelodiaPlayerPanelAtStart provides isPanelAtStart,
-        LocalCoverPreview provides coverPreviewState
+        LocalCoverPreview provides coverPreviewState,
+        LocalShowSongVipBadge provides showSongVipBadge
     ) {
     Box(
         modifier = Modifier
@@ -1070,6 +1075,8 @@ fun MelodiaApp() {
                 onDismiss = { sidebar.close() },
                 // 先收起侧栏再跳转，侧栏动画与页面切换动画叠加会明显掉帧
                 onNavigateToProfile = { uid -> sidebar.closeThen { navigation.openProfile(uid) } },
+                canOpenKugouProfile = kugouActive,
+                onNavigateToKugouProfile = { sidebar.closeThen { navigation.openKugouProfile() } },
                 onNavigateToRecentPlay = {
                     sidebar.closeThen { navigation.openRecentPlay() }
                 },
@@ -1166,6 +1173,9 @@ fun MelodiaApp() {
                                     onNavigateToArtistEntity = { entityId -> navigation.openArtistEntity(entityId) },
                                     onNavigateToRadio = { id -> navigation.openRadio(id) },
                                     onNavigateToPlaylistCategory = { category -> navigation.openPlaylistCategory(category) },
+                                    onNavigateToKugouCategory = { id, name, parentId, parentName, colorIndex ->
+                                        navigation.openKugouCategory(id, name, parentId, parentName, colorIndex)
+                                    },
                                     onNavigateToProfile = { uid -> navigation.openProfile(uid) },
                                     onNavigateToFollowList = { uid, mode -> navigation.openFollowList(uid, mode) },
                                     onNavigateToPrivateChat = { uid -> navigation.openPrivateChat(uid) },
@@ -1323,6 +1333,10 @@ fun MelodiaApp() {
                                 )
                                 alpha = (progress / PanelRiseFadeFraction).coerceAtMost(1f)
                             }
+                        }
+                        // 空白处没有子节点接管触摸，注册空手势拦住，防止穿透到下层内容页
+                        .pointerInput(Unit) {
+                            awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }
                         }
                 ) {
                     PlayerDockPanel(

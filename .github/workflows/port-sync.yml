@@ -26,7 +26,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  UPSTREAM_REPO: https://github.com/rinchao0721/Melodia.git
+  UPSTREAM_REPO: https://github.com/ShuiGongYU/Melodia.git
   UPSTREAM_BRANCH: main
 
 jobs:

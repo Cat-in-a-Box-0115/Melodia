@@ -100,6 +100,8 @@ import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
 import com.lin0721.linmusic.desktop.ui.track.CollectPromptHost
 import com.lin0721.linmusic.desktop.ui.track.LocalAlwaysShowLikedBadge
 import com.lin0721.linmusic.desktop.ui.track.LocalCurrentAccountPlatform
+import com.lin0721.linmusic.desktop.ui.track.LocalDesktopPreferences
+import com.lin0721.linmusic.desktop.ui.track.LocalShowSongVipBadge
 import com.lin0721.linmusic.desktop.ui.update.UpdateDialog
 import com.lin0721.linmusic.desktop.ui.update.openInBrowser
 import com.lin0721.linmusic.feature.library.ui.LibraryUiState
@@ -111,6 +113,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
@@ -222,6 +225,19 @@ fun WindowScope.MelodiaDesktopApp(
             }
         }
     }
+    LaunchedEffect(state) {
+        deps.userPreferences.currentPlatform
+            .distinctUntilChanged()
+            .drop(1)
+            .collect {
+                when (state.backStack.current) {
+                    is DesktopRoute.Profile,
+                    DesktopRoute.KugouProfile,
+                    is DesktopRoute.FollowList -> state.goHomeAll()
+                    else -> Unit
+                }
+            }
+    }
     // 播放组件加载失败时启动就提示一次，之后每次尝试播放再提示
     LaunchedEffect(Unit) { controller.unavailableReason?.let { snackbarHostState.showSnackbar(it) } }
     // 桌面歌词控制栏的设置按钮：收起全屏歌词后打开设置页并定位分区
@@ -275,9 +291,12 @@ fun WindowScope.MelodiaDesktopApp(
 
     val pluginLayouts by deps.plugins.layouts.collectAsState()
     val alwaysShowLikedBadge by deps.settingsPreferences.alwaysShowLikedBadge.collectAsState(initial = true)
+    val showSongVipBadge by deps.settingsPreferences.showSongVipBadge.collectAsState(initial = true)
     val pluginCards = remember(deps) { PluginCardContext(deps.playerCards, deps.pluginPages, DesktopPluginPageUi) }
     val currentAccountPlatform by deps.userPreferences.currentPlatform.collectAsState(MusicPlatform.NETEASE)
+    val windowDragArea = remember(this) { windowDragAreaOf(this) }
     CompositionLocalProvider(
+        LocalWindowDragArea provides windowDragArea,
         LocalCurrentAccountPlatform provides currentAccountPlatform,
         LocalDesktopNavigator provides navigator,
         LocalPlayerLayouts provides pluginLayouts.specs,
@@ -287,7 +306,9 @@ fun WindowScope.MelodiaDesktopApp(
         LocalDownloadedQualities provides deps.downloadedQualities,
         LocalListenTogetherViewModel provides deps.listenTogether,
         LocalCoverColorMemory provides deps.coverColorMemory,
-        LocalAlwaysShowLikedBadge provides alwaysShowLikedBadge
+        LocalAlwaysShowLikedBadge provides alwaysShowLikedBadge,
+        LocalShowSongVipBadge provides showSongVipBadge,
+        LocalDesktopPreferences provides deps.desktopPreferences
     ) {
         val scope = rememberCoroutineScope()
         val clipboardCheckJob = remember { JobRef() }
