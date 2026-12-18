@@ -36,6 +36,7 @@ jobs:
       skip: ${{ steps.plan.outputs.skip }}
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
+      installer_version: ${{ steps.plan.outputs.installer_version }}
       upstream_tag: ${{ steps.plan.outputs.upstream_tag }}
       upstream_sha: ${{ steps.plan.outputs.upstream_sha }}
     steps:
@@ -96,6 +97,7 @@ jobs:
           UPSTREAM_TAG=$(git -c versionsort.suffix=- tag --sort=-v:refname --list 'v*.*.*' | head -1)
           AHEAD=$(git rev-list --count "$UPSTREAM_TAG..upstream/$UPSTREAM_BRANCH")
           VERSION=${UPSTREAM_TAG#v}
+          INSTALLER_VERSION="${VERSION}+${AHEAD}-${PORT_SHA}"
           TAG="port-${UPSTREAM_TAG}+${AHEAD}-${PORT_SHA}"
           SKIP=false
           # Rebuild until the release has every package, so a day without a Mac runner gets filled in later
@@ -114,6 +116,7 @@ jobs:
           fi
           {
             echo "skip=$SKIP"; echo "tag=$TAG"; echo "version=$VERSION"
+            echo "installer_version=$INSTALLER_VERSION"
             echo "upstream_tag=$UPSTREAM_TAG+$AHEAD"; echo "upstream_sha=$UPSTREAM_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "Release $TAG (skip=$SKIP)"
@@ -241,6 +244,7 @@ jobs:
         run: |
           ./gradlew :desktopApp:packageReleaseZip :desktopApp:packageReleaseSetup \
             -PreleaseVersionName=${{ needs.sync.outputs.version }} \
+            -PinstallerDisplayVersion=${{ needs.sync.outputs.installer_version }} \
             -PrequireSmtc=true -PrequireUninstaller=true --no-daemon
       - name: Collect
         run: |

@@ -5,12 +5,13 @@
 
 namespace ver {
 
-// 完整版本：主.次.补丁 加可选的 -beta.N / -rc.N；sub 与 VersionCodeResolver 的子码一致
+// 完整版本：主.次.补丁 加可选的 -beta.N / -rc.N 以及可选的 +N[-sha] 移植构建号；sub 与 VersionCodeResolver 的子码一致
 struct Release {
     unsigned long major = 0;
     unsigned long minor = 0;
     unsigned long patch = 0;
     int sub = 99;
+    unsigned long build = 0;
 };
 
 // 格式不符时返回空

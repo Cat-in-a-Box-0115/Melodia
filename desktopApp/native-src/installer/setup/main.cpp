@@ -398,7 +398,13 @@ Mode ClassifyInstalled(const msi::InstalledProduct& installed, bool& replace) {
         return Mode::Upgrade;
     }
     int full = ver::Compare(*installed.release, *target);
-    if (full == 0) return Mode::UpToDate;
+    if (full == 0) {
+        if (!installed.fullVersion.empty() && installed.fullVersion != MELODIA_DISPLAY_VERSION) {
+            replace = true;
+            return Mode::Upgrade;
+        }
+        return Mode::UpToDate;
+    }
     if (full > 0) return Mode::Downgrade;
     replace = true;
     return Mode::Upgrade;

@@ -40,11 +40,22 @@ std::optional<Release> Parse(const std::wstring& text) {
     std::wstring s = sys::Trim(text);
     if (!s.empty() && (s[0] == L'v' || s[0] == L'V')) s.erase(0, 1);
 
+    Release r;
+    size_t plus = s.find(L'+');
+    if (plus != std::wstring::npos) {
+        std::wstring buildPart = s.substr(plus + 1);
+        s.erase(plus);
+        size_t buildDash = buildPart.find(L'-');
+        std::wstring buildNum = buildPart.substr(0, buildDash);
+        std::optional<unsigned long> b = ParseNumber(buildNum);
+        if (!b) return std::nullopt;
+        r.build = *b;
+    }
+
     size_t dash = s.find(L'-');
     std::vector<std::wstring> base = Split(s.substr(0, dash), L'.');
     if (base.size() != 3) return std::nullopt;
 
-    Release r;
     unsigned long* fields[] = {&r.major, &r.minor, &r.patch};
     for (size_t i = 0; i < 3; ++i) {
         std::optional<unsigned long> n = ParseNumber(base[i]);
@@ -68,9 +79,9 @@ std::optional<Release> Parse(const std::wstring& text) {
 }
 
 int Compare(const Release& a, const Release& b) {
-    const unsigned long av[] = {a.major, a.minor, a.patch, static_cast<unsigned long>(a.sub)};
-    const unsigned long bv[] = {b.major, b.minor, b.patch, static_cast<unsigned long>(b.sub)};
-    for (size_t i = 0; i < 4; ++i) {
+    const unsigned long av[] = {a.major, a.minor, a.patch, static_cast<unsigned long>(a.sub), a.build};
+    const unsigned long bv[] = {b.major, b.minor, b.patch, static_cast<unsigned long>(b.sub), b.build};
+    for (size_t i = 0; i < 5; ++i) {
         if (av[i] != bv[i]) return av[i] < bv[i] ? -1 : 1;
     }
     return 0;

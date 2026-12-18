@@ -59,6 +59,10 @@ tasks.processResources {
 // 与 Android 端共用发版参数，保证两端版本号一致
 val desktopVersion = (findProperty("releaseVersionName") as String?) ?: "1.0.0"
 
+// Windows 安装程序展示与同版本升级判定用的完整版本（移植版可带 +N-sha，避免同上游 tag 被判为已是最新）
+val installerDisplayVersion = (findProperty("installerDisplayVersion") as String?)
+    ?.takeIf { it.isNotBlank() } ?: desktopVersion
+
 // jpackage 只接受纯数字版本：预发布版 1.2.3-beta.1 取 1.2.3
 val desktopPackageVersion = desktopVersion.substringBefore('-').also {
     require(Regex("""\d+\.\d+\.\d+""").matches(it)) { "版本号需形如 1.2.3：$desktopVersion" }
@@ -508,7 +512,7 @@ afterEvaluate {
                 val content = customWxs.asFile.readText()
                     .replace("@MELODIA_UNINSTALL_EXE@", uninstallerExe.asFile.absolutePath)
                     .replace("@MELODIA_UNINSTALL_ICO@", uninstallerIco.asFile.absolutePath)
-                    .replace("@MELODIA_DISPLAY_VERSION@", desktopVersion)
+                    .replace("@MELODIA_DISPLAY_VERSION@", installerDisplayVersion)
                 File(dir, "main.wxs").writeText(content)
                 englishStrings.asFile.copyTo(File(dir, englishStrings.asFile.name), overwrite = true)
                 targetDir
@@ -580,7 +584,7 @@ val packageReleaseSetup by tasks.registering(CmakeBinaryTask::class) {
         listOf(
             "-DMELODIA_SETUP_MSI=${patchedMsi.get().asFile.absolutePath}",
             "-DMELODIA_VERSION=$desktopPackageVersion",
-            "-DMELODIA_DISPLAY_VERSION=$desktopVersion",
+            "-DMELODIA_DISPLAY_VERSION=$installerDisplayVersion",
         )
     )
     extraInputs.from(patchedMsi, rootProject.file("LICENSE"))
