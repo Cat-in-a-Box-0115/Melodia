@@ -19,8 +19,8 @@ class RenderSessionTest {
         dir.deleteRecursively()
     }
 
-    private fun session(envOverride: String? = null, isWindows: Boolean = true) =
-        RenderSession(marker, envOverride, isWindows)
+    private fun session(envOverride: String? = null, isWindows: Boolean = true, isLinux: Boolean = false) =
+        RenderSession(marker, envOverride, isWindows, isLinux)
 
     private class Recorder(private val answer: Boolean = true) {
         var asked = 0
@@ -137,5 +137,59 @@ class RenderSessionTest {
         target.end()
 
         assertFalse(marker.exists())
+    }
+
+    @Test
+    fun linuxRecordsAutoAsOpenGlAndFallsBackToSoftware() {
+        val recorder = Recorder(answer = true)
+        val first = session(isWindows = false, isLinux = true)
+        assertEquals("OPENGL", first.effectiveApi(RenderBackend.AUTO))
+        assertEquals("SOFTWARE", first.effectiveApi(RenderBackend.SOFTWARE))
+
+        first.begin(RenderBackend.AUTO, recorder.confirm, recorder.persist)
+        assertEquals(0, recorder.asked)
+        assertTrue(marker.readText().startsWith("OPENGL|"))
+
+        val chosen = session(isWindows = false, isLinux = true).begin(RenderBackend.AUTO, recorder.confirm, recorder.persist)
+        assertEquals(RenderBackend.SOFTWARE, chosen)
+        assertEquals(1, recorder.asked)
+        assertEquals(RenderBackend.SOFTWARE, recorder.persisted)
+        assertTrue(marker.readText().startsWith("SOFTWARE|"))
+    }
+
+    @Test
+    fun availableBackendsHidesDirect3dOutsideWindows() {
+        assertTrue(RenderBackend.DIRECT3D in availableRenderBackends("Windows 11"))
+        assertFalse(RenderBackend.DIRECT3D in availableRenderBackends("Linux"))
+        assertTrue(RenderBackend.OPENGL in availableRenderBackends("Linux"))
+        assertTrue(RenderBackend.SOFTWARE in availableRenderBackends("Linux"))
+    }
+
+    @Test
+    fun synchronousLiveResizeEnablesPlatformPropertyWhenUnset() {
+        val macProps = mutableMapOf<String, String>()
+        applySynchronousLiveResize("Mac OS X", macProps::get, macProps::put)
+        assertEquals("true", macProps["skiko.rendering.macos.metalSynchronousLiveResize"])
+        assertNull(macProps["skiko.rendering.windows.direct3DSynchronousLiveResize"])
+
+        val winProps = mutableMapOf<String, String>()
+        applySynchronousLiveResize("Windows 11", winProps::get, winProps::put)
+        assertEquals("true", winProps["skiko.rendering.windows.direct3DSynchronousLiveResize"])
+        assertNull(winProps["skiko.rendering.macos.metalSynchronousLiveResize"])
+
+        val linuxProps = mutableMapOf<String, String>()
+        applySynchronousLiveResize("Linux", linuxProps::get, linuxProps::put)
+        assertTrue(linuxProps.isEmpty())
+    }
+
+    @Test
+    fun synchronousLiveResizeRespectsExplicitSystemProperty() {
+        val macProps = mutableMapOf("skiko.rendering.macos.metalSynchronousLiveResize" to "false")
+        applySynchronousLiveResize("Mac OS X", macProps::get, macProps::put)
+        assertEquals("false", macProps["skiko.rendering.macos.metalSynchronousLiveResize"])
+
+        val winProps = mutableMapOf("skiko.rendering.windows.direct3DSynchronousLiveResize" to "false")
+        applySynchronousLiveResize("Windows 10", winProps::get, winProps::put)
+        assertEquals("false", winProps["skiko.rendering.windows.direct3DSynchronousLiveResize"])
     }
 }

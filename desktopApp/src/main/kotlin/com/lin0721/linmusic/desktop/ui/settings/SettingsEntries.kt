@@ -73,9 +73,7 @@ import com.lin0721.linmusic.core.update.UpdateChecker
 import com.lin0721.linmusic.core.update.data.UpdateRepository
 import com.lin0721.linmusic.desktop.app.AppInfo
 import com.lin0721.linmusic.desktop.app.RenderBackend
-import com.lin0721.linmusic.desktop.app.forCurrentOs
-import com.lin0721.linmusic.desktop.app.isMac
-import com.lin0721.linmusic.desktop.app.macText
+import com.lin0721.linmusic.desktop.app.availableRenderBackends
 import com.lin0721.linmusic.desktop.data.CacheLimits
 import com.lin0721.linmusic.desktop.data.CloseAction
 import com.lin0721.linmusic.desktop.data.LibraryShortcut
@@ -100,6 +98,7 @@ import com.lin0721.linmusic.desktop.ui.nowplaying.SupportedInfoCards
 import com.lin0721.linmusic.desktop.ui.player.PlayerSlider
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
+import com.lin0721.linmusic.desktop.ui.tray.isTraySupported
 import com.lin0721.linmusic.desktop.ui.update.openInBrowser
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
@@ -444,6 +443,7 @@ internal fun settingsEntries(
 
     val quality by common.wifiQuality.collectAsState()
     val downloadFallbackHighestQuality by common.downloadFallbackHighestQuality.collectAsState()
+    val autoPlayNext by common.autoPlayNext.collectAsState()
     val autoPlayOnStartup by common.autoPlayOnStartup.collectAsState()
     val previousRestartsTrack by common.previousRestartsTrack.collectAsState()
     val searchAggregationEnabled by common.searchAggregationEnabled.collectAsState()
@@ -500,6 +500,8 @@ internal fun settingsEntries(
     val cardLayout by common.fullPlayerCardLayout.collectAsState()
     val playerButtonLayout by common.playerButtonLayout.collectAsState()
     val closeAction by desktop.closeAction.collectAsState()
+    val useSystemTitleBar by desktop.useSystemTitleBar.collectAsState()
+    val isLinux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
     val renderBackend by desktop.renderBackend.collectAsState()
     val lyricStyle by desktop.desktopLyricStyle.collectAsState()
     val lyricLocked by desktop.desktopLyricLocked.collectAsState()
@@ -631,6 +633,15 @@ internal fun settingsEntries(
                     onSelect = common::updateKugouClientMode,
                     menuWidth = 200.dp
                 )
+            }
+        )
+        add(
+            rowEntry(
+                "autoPlayNext", SettingsCategory.Playback, S.settingsDetail.playbackDownload.autoPlayRecommendTitle,
+                subtitle = S.settingsDetail.playbackDownload.autoPlayRecommendSubtitle,
+                keywords = listOf(S.desktop.kwAutoplayLabel, S.desktop.shortcutSimilarRoaming)
+            ) {
+                SettingSwitch(autoPlayNext, onChange = common::updateAutoPlayNext)
             }
         )
         add(
@@ -1265,8 +1276,8 @@ internal fun settingsEntries(
                 keywords = listOf(S.desktop.kwRenderLabel, "gpu", S.desktop.kwGpuLabel, S.desktop.kwHardwareAcceleration, S.desktop.kwBlackScreen, S.desktop.kwFlickerLabel, "directx", "opengl")
             ) {
                 SettingsDropdown(
-                    options = if (isMac) listOf(RenderBackend.AUTO, RenderBackend.SOFTWARE) else RenderBackend.entries,
-                    current = renderBackend.forCurrentOs(),
+                    options = availableRenderBackends(),
+                    current = renderBackend,
                     label = ::renderBackendLabel,
                     onSelect = desktop::updateRenderBackend
                 )
@@ -1276,10 +1287,15 @@ internal fun settingsEntries(
         add(
             rowEntry(
                 "closeAction", SettingsCategory.System, S.desktop.closeActionTitle,
+                subtitle = if (isTraySupported) null else S.desktop.closeActionTrayUnavailableHint,
                 keywords = listOf(S.common.close, S.desktop.kwTrayLabel, S.common.logoutShort, S.desktop.windowMinimizeDesc)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CloseOption(if (isMac) macText("保留在程序坞", "Keep in Dock") else S.desktop.closeActionMinimizeToTray, closeAction == CloseAction.TRAY) {
+                    CloseOption(
+                        label = S.desktop.closeActionMinimizeToTray,
+                        selected = closeAction == CloseAction.TRAY,
+                        enabled = isTraySupported
+                    ) {
                         desktop.updateCloseAction(CloseAction.TRAY)
                     }
                     CloseOption(S.desktop.closeActionExit, closeAction == CloseAction.EXIT) {
@@ -1288,6 +1304,19 @@ internal fun settingsEntries(
                 }
             }
         )
+        if (isLinux) {
+            add(
+                rowEntry(
+                    "useSystemTitleBar",
+                    SettingsCategory.System,
+                    S.desktop.useSystemTitleBarTitle,
+                    subtitle = S.desktop.useSystemTitleBarSubtitle,
+                    keywords = listOf(S.desktop.useSystemTitleBarTitle, "titlebar", "decoration", "标题栏", "边框")
+                ) {
+                    SettingSwitch(useSystemTitleBar, onChange = desktop::updateUseSystemTitleBar)
+                }
+            )
+        }
         add(
             SettingsEntry(
                 key = "autoStart",
@@ -1436,7 +1465,7 @@ internal fun settingsEntries(
             )
         }
 
-        if (desktop.hotkeysSupported) {
+        if (desktop.hotkeysSupported || (mediaSessionAvailable && desktop.mediaSessionRequiresToggle)) {
             add(
                 rowEntry(
                     "mediaKeys", SettingsCategory.Hotkeys, S.desktop.mediaKeysTitle,
@@ -1446,25 +1475,44 @@ internal fun settingsEntries(
                     SettingSwitch(mediaKeysEnabled, onChange = desktop::updateMediaKeysEnabled)
                 }
             )
-            add(
-                SettingsEntry(
-                    key = "hotkeys",
-                    category = SettingsCategory.Hotkeys,
-                    title = S.desktop.globalHotkeysTitle,
-                    subtitle = S.desktop.globalHotkeysSubtitle,
-                    keywords = HotkeyActionLabels + hotkeyMap.values.mapNotNull { it?.label } + listOf(S.desktop.hotkeysCategory, S.desktop.kwHotkeysLabel, S.desktop.kwRecordLabel)
-                ) {
-                    Column(Modifier.fillMaxWidth()) {
-                        HotkeyEditor(
-                            hotkeyMap = hotkeyMap,
-                            failed = failedHotkeys,
-                            onPause = desktop::pauseHotkeys,
-                            onResume = desktop::resumeHotkeys,
-                            onSave = desktop::updateHotkeys
+        }
+        if (desktop.hotkeysSupported) {
+            if (desktop.hotkeysUseSystemConfig) {
+                add(
+                    rowEntry(
+                        "hotkeys",
+                        SettingsCategory.Hotkeys,
+                        S.desktop.globalHotkeysTitle,
+                        subtitle = S.desktop.hotkeysSystemManagedSubtitle,
+                        keywords = HotkeyActionLabels + listOf(S.desktop.hotkeysCategory, S.desktop.kwHotkeysLabel)
+                    ) {
+                        SettingsActionButton(
+                            text = S.desktop.hotkeysOpenSystemSettingsButton,
+                            onClick = desktop::openSystemHotkeyConfig
                         )
                     }
-                }
-            )
+                )
+            } else {
+                add(
+                    SettingsEntry(
+                        key = "hotkeys",
+                        category = SettingsCategory.Hotkeys,
+                        title = S.desktop.globalHotkeysTitle,
+                        subtitle = S.desktop.globalHotkeysSubtitle,
+                        keywords = HotkeyActionLabels + hotkeyMap.values.mapNotNull { it?.label } + listOf(S.desktop.hotkeysCategory, S.desktop.kwHotkeysLabel, S.desktop.kwRecordLabel)
+                    ) {
+                        Column(Modifier.fillMaxWidth()) {
+                            HotkeyEditor(
+                                hotkeyMap = hotkeyMap,
+                                failed = failedHotkeys,
+                                onPause = desktop::pauseHotkeys,
+                                onResume = desktop::resumeHotkeys,
+                                onSave = desktop::updateHotkeys
+                            )
+                        }
+                    }
+                )
+            }
         }
 
         add(
@@ -1793,7 +1841,7 @@ private fun TitleBarButtonsSettingRow(
 }
 
 private fun renderBackendLabel(backend: RenderBackend): String = when (backend) {
-    RenderBackend.AUTO -> if (isMac) AppI18n.current.desktop.renderBackendAuto + macText("（Metal）", " (Metal)") else AppI18n.current.desktop.renderBackendAuto
+    RenderBackend.AUTO -> AppI18n.current.desktop.renderBackendAuto
     RenderBackend.DIRECT3D -> "DirectX"
     RenderBackend.OPENGL -> "OpenGL"
     RenderBackend.SOFTWARE -> AppI18n.current.desktop.renderBackendSoftware
@@ -2012,17 +2060,22 @@ private fun cacheLimitLabel(bytes: Long): String =
 private fun formatSeconds(ms: Int): String = if (ms % 1000 == 0) AppI18n.current.desktop.crossfadeSeconds("${ms / 1000}") else AppI18n.current.desktop.crossfadeSeconds("${ms / 1000.0}")
 
 @Composable
-private fun CloseOption(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun CloseOption(label: String, selected: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onClick).padding(end = 12.dp),
+        Modifier.clip(RoundedCornerShape(4.dp)).clickable(enabled = enabled, onClick = onClick).padding(end = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         RadioButton(
             selected = selected,
             onClick = onClick,
+            enabled = enabled,
             colors = RadioButtonDefaults.colors(selectedColor = DesktopColors.Accent, unselectedColor = DesktopColors.TextGray)
         )
-        Text(label, color = DesktopColors.TextPrimary, fontSize = 14.sp)
+        Text(
+            label,
+            color = if (enabled) DesktopColors.TextPrimary else DesktopColors.TextGray,
+            fontSize = 14.sp
+        )
     }
 }
 

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.skiaPaint
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import org.jetbrains.skia.FilterBlurMode
@@ -1071,17 +1072,19 @@ private fun LyricsRow(
         horizontalAlignment = alignment.horizontal
     ) {
         val lyricFont = LocalMelodiaFonts.current.lyrics
-        if (active && line.words.isNotEmpty()) {
+        val hasRuby = remember(line) { line.words.any { it.ruby.isNotEmpty() } }
+        if (line.words.isNotEmpty() && (active || hasRuby)) {
             KaraokeText(
                 line = line,
                 positionProvider = clock,
-                inactiveColor = InactiveColor,
+                inactiveColor = if (active) InactiveColor else color,
                 activeColor = LocalImmersiveColors.current.highlight,
                 fontSize = fontSize,
                 lineHeight = fontSize * 1.3f,
                 textAlign = alignment.textAlign,
                 isPlaying = isPlaying,
-                advancedEffect = settings.advancedEffect
+                advancedEffect = settings.advancedEffect,
+                isActive = active
             )
         } else {
             Text(
@@ -1130,7 +1133,8 @@ private fun BackgroundVocal(
     val fontSize = (settings.backgroundFontSize.value * fontScale).sp
     Column(Modifier.fillMaxWidth(0.9f).padding(top = 8.dp), horizontalAlignment = alignment.horizontal) {
         val lyricFont = LocalMelodiaFonts.current.lyrics
-        if (active && line.words.isNotEmpty()) {
+        val hasRuby = remember(line) { line.words.any { it.ruby.isNotEmpty() } }
+        if (line.words.isNotEmpty() && (active || hasRuby)) {
             KaraokeText(
                 line = line,
                 positionProvider = clock,
@@ -1141,7 +1145,8 @@ private fun BackgroundVocal(
                 textAlign = alignment.textAlign,
                 isPlaying = isPlaying,
                 advancedEffect = settings.advancedEffect,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                isActive = active
             )
         } else {
             Text(
@@ -1232,7 +1237,7 @@ private fun PluginLyricsContent(
                             val glowPaint = remember { Paint() }
                             Modifier.drawBehind {
                                 drawIntoCanvas { canvas ->
-                                    val frameworkPaint = glowPaint.asFrameworkPaint()
+                                    val frameworkPaint = glowPaint.skiaPaint
                                     frameworkPaint.color = glowColor.toArgb()
                                     val radiusPx = glow.radius.dp.toPx()
                                     frameworkPaint.maskFilter = if (radiusPx > 0.5f) {

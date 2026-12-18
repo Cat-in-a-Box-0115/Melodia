@@ -36,6 +36,8 @@ dependencies {
     implementation(libs.coil.network.okhttp)
     implementation(libs.kotlinx.coroutines.swing)
     implementation(libs.jna)
+    implementation(libs.dbus.java.core)
+    implementation(libs.dbus.java.transport.native.unixsocket)
     implementation(libs.jaudiotagger)
     implementation(libs.graal.polyglot)
     runtimeOnly(libs.graal.js.community)
@@ -67,6 +69,14 @@ val installerDisplayVersion = (findProperty("installerDisplayVersion") as String
 val desktopPackageVersion = desktopVersion.substringBefore('-').also {
     require(Regex("""\d+\.\d+\.\d+""").matches(it)) { "版本号需形如 1.2.3：$desktopVersion" }
 }
+
+val currentOsName = System.getProperty("os.name").orEmpty().lowercase()
+val currentOsArch = System.getProperty("os.arch").orEmpty().lowercase()
+val isWindows = currentOsName.startsWith("windows")
+val isLinux = currentOsName.startsWith("linux")
+val isMacOs = currentOsName.startsWith("mac")
+val isMacArm64 = currentOsArch == "aarch64" || currentOsArch == "arm64"
+val isMacAmd64 = currentOsArch == "amd64" || currentOsArch == "x86_64"
 
 // 调用本机 cmake 编译原生桥接 DLL；缺少 cmake 或 MSVC 时默认只告警跳过（运行时由代码回退），
 // required 为真（CI 发版）时直接失败，避免打出缺少系统媒体控制的安装包
@@ -140,7 +150,7 @@ abstract class CmakeBinaryTask @Inject constructor(private val execOps: ExecOper
 }
 
 val buildSmtc by tasks.registering(CmakeBinaryTask::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     sourceDir.set(layout.projectDirectory.dir("native-src/smtc"))
     cmakeBuildDir.set(layout.buildDirectory.dir("smtc"))
     binaryName.set("melodia_smtc.dll")
@@ -151,7 +161,7 @@ val buildSmtc by tasks.registering(CmakeBinaryTask::class) {
 val installerSourceDir = layout.projectDirectory.dir("native-src/installer")
 
 val buildUninstaller by tasks.registering(CmakeBinaryTask::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     sourceDir.set(installerSourceDir)
     cmakeBuildDir.set(layout.buildDirectory.dir("installer"))
     buildTarget.set("uninstall")
@@ -161,7 +171,7 @@ val buildUninstaller by tasks.registering(CmakeBinaryTask::class) {
 }
 
 val buildMsiPatch by tasks.registering(CmakeBinaryTask::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     mustRunAfter(buildUninstaller)
     sourceDir.set(installerSourceDir)
     cmakeBuildDir.set(layout.buildDirectory.dir("installer"))
@@ -221,57 +231,70 @@ abstract class DownloadVerifiedFileTask : DefaultTask() {
     }
 }
 
-val isMacHost = System.getProperty("os.name").startsWith("Mac")
-
 val downloadLibmpv by tasks.registering(DownloadVerifiedFileTask::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     val tag = providers.gradleProperty("libmpvReleaseTag")
     url.set(tag.map { "https://github.com/ShuiGongYU/mpv-winbuild-cmake/releases/download/$it/libmpv-2.dll" })
     sha256.set(providers.gradleProperty("libmpvSha256"))
     outputFile.set(layout.projectDirectory.file("native/libmpv-2.dll"))
 }
 
-// native 目录里的 libmpv 与 SMTC 桥接 DLL，打包与运行前同步进 Compose 约定的平台资源目录
-// macOS：把 Homebrew 的 libmpv 及其依赖打包成自包含的 dylib 集合
-val bundleMacLibmpv by tasks.registering(Exec::class) {
-    onlyIf { isMacHost }
-    val outDir = layout.projectDirectory.dir("native/macos")
-    inputs.file(layout.projectDirectory.file("packaging/macos/bundle-libmpv.sh"))
-    // brew upgrade mpv 后 libmpv 内容变化，据此重新打包
-    if (isMacHost) {
-        listOf("/opt/homebrew/lib/libmpv.2.dylib", "/usr/local/lib/libmpv.2.dylib").map(::File)
-            .firstOrNull { it.isFile }?.let { inputs.file(it).withPropertyName("homebrewLibmpv") }
+val macLibmpvArch = when {
+    isMacArm64 -> "arm64"
+    isMacAmd64 -> "amd64"
+    else -> null
+}
+// 原生桥接库与 libmpv、JDK 架构保持一致，Rosetta 下 uname -m 不可信
+val macNativeArch = if (isMacArm64) "arm64" else "x86_64"
+val macLibmpvShaProp = if (isMacArm64) "macLibmpvArm64Sha256" else "macLibmpvAmd64Sha256"
+
+val downloadMacLibmpv by tasks.registering(DownloadVerifiedFileTask::class) {
+    onlyIf { isMacOs }
+    val tag = providers.gradleProperty("macLibmpvReleaseTag")
+    val arch = macLibmpvArch ?: "unsupported"
+    url.set(tag.map {
+        "https://github.com/media-kit/libmpv-darwin-build/releases/download/$it/libmpv-libs_${it}_macos-$arch-video-encodersgpl.tar.gz"
+    })
+    sha256.set(providers.gradleProperty(macLibmpvShaProp))
+    outputFile.set(layout.projectDirectory.file(tag.map { "native/libmpv-libs_${it}_macos-$arch-video-encodersgpl.tar.gz" }))
+    doFirst {
+        if (macLibmpvArch == null) throw GradleException("不支持的 macOS 架构：$currentOsArch")
     }
-    outputs.dir(outDir)
-    commandLine("bash", "packaging/macos/bundle-libmpv.sh", outDir.asFile.absolutePath)
 }
 
-// 独立输出目录，避免 libmpv 打包清理时删除桥接库
-val buildMacNative by tasks.registering(Exec::class) {
-    onlyIf { isMacHost }
-    val sourceDir = layout.projectDirectory.dir("native-src/macos")
-    val output = layout.buildDirectory.file("macos-native/libmelodia_macos.dylib")
-    inputs.dir(sourceDir)
-    outputs.file(output)
-    commandLine("bash", sourceDir.file("build.sh").asFile.absolutePath, output.get().asFile.absolutePath)
+// macOS 的 libmpv 与 FFmpeg 放在同一目录，开发运行和 App 内共用一份资源布局
+val prepareMacResources by tasks.registering(Exec::class) {
+    onlyIf { isMacOs }
+    dependsOn(downloadMacLibmpv)
+    val script = rootProject.file("packaging/macos/prepare-resources.sh")
+    val icon = layout.projectDirectory.file("icons/melodia-512.png")
+    val bridgeSource = layout.projectDirectory.file("native-src/macos/MacOsBridge.m")
+    val archive = downloadMacLibmpv.flatMap { it.outputFile }
+    val output = layout.buildDirectory.dir("macos")
+    inputs.files(script, icon, bridgeSource, archive)
+    inputs.property("arch", macNativeArch)
+    outputs.dir(output)
+    doFirst {
+        commandLine("/bin/bash", script.absolutePath, archive.get().asFile.absolutePath, icon.asFile.absolutePath, output.get().asFile.absolutePath, macNativeArch)
+    }
 }
 
+// Windows 打包与运行前同步 libmpv 与 SMTC 桥接 DLL；Linux 依赖系统 libmpv，当前不内置原生库
 val prepareNativeResources by tasks.registering(Sync::class) {
-    if (isMacHost) {
-        dependsOn(bundleMacLibmpv, buildMacNative)
-        from(layout.buildDirectory.dir("macos-native")) {
-            include("*.dylib")
-        }
-        from(layout.projectDirectory.dir("native/macos")) {
-            include("*.dylib")
-        }
-        into(layout.buildDirectory.dir("appResources/macos-arm64"))
-    } else {
+    if (isWindows) {
         dependsOn(buildSmtc, downloadLibmpv)
         from(layout.projectDirectory.dir("native")) {
             include("*.dll")
         }
         into(layout.buildDirectory.dir("appResources/windows"))
+    } else if (isMacOs) {
+        dependsOn(prepareMacResources)
+        from(layout.buildDirectory.dir("macos/lib"))
+        into(layout.buildDirectory.dir("appResources/macos"))
+    } else if (isLinux) {
+        into(layout.buildDirectory.dir("appResources/linux"))
+    } else {
+        into(layout.buildDirectory.dir("appResources/common"))
     }
 }
 
@@ -308,7 +331,7 @@ compose.desktop {
         jvmArgs("-Dstdout.encoding=UTF-8", "-Dstderr.encoding=UTF-8", "--enable-native-access=ALL-UNNAMED")
         // 实测堆不足 200MB，上限只作兜底；按需分配初始堆并定期归还空闲内存，启用字符串去重与类数据共享
         jvmArgs(
-            "-Xms64m",
+            "-Xms16m",
             "-Xmx1g",
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=40",
@@ -316,8 +339,13 @@ compose.desktop {
             "-XX:G1PeriodicGCInterval=30000",
             "-Xshare:auto"
         )
+        // GC 与 JIT 线程默认按核数开，多核机器上白占线程栈与编译内存
+        jvmArgs("-XX:ParallelGCThreads=4", "-XX:ConcGCThreads=1", "-XX:CICompilerCount=4")
         // 主窗口销毁后需反射清理 AWT 残留的焦点窗口引用
         jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
+        // 启动时反射设置 X11 WM_CLASS；Windows 版 JDK 无此包
+        if (isLinux) jvmArgs("--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED")
+        if (isMacOs) jvmArgs("-Dapple.awt.application.appearance=system", "-Dapple.laf.useScreenMenuBar=true")
         // 发布版打包时用 ProGuard 裁掉未使用的类（图标库等体积大头）
         buildTypes.release.proguard {
             configurationFiles.from(project.file("proguard-rules.pro"))
@@ -325,7 +353,7 @@ compose.desktop {
             optimize.set(false)
         }
         nativeDistributions {
-            targetFormats(TargetFormat.Msi, TargetFormat.Dmg)
+            targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Dmg)
             packageName = "Melodia"
             packageVersion = desktopPackageVersion
             vendor = "Melodia"
@@ -335,6 +363,8 @@ compose.desktop {
             // jdk.management 用于后台运行时调整堆空闲比例
             // jdk.accessibility：用户目录 .accessibility.properties 启用 Access Bridge 时 AWT 初始化需要加载它
             modules("java.instrument", "java.naming", "java.prefs", "java.sql", "jdk.unsupported", "jdk.crypto.ec", "jdk.management", "jdk.accessibility")
+            // dbus-java 的 SASL 认证取 uid 需要 com.sun.security.auth.module.UnixSystem
+            if (isLinux) modules("jdk.security.auth")
             windows {
                 iconFile.set(layout.projectDirectory.file("icons/melodia.ico"))
                 // 固定值，覆盖安装时据此识别为同一应用并升级
@@ -347,23 +377,23 @@ compose.desktop {
                 dirChooser = false
             }
             macOS {
-                iconFile.set(layout.projectDirectory.file("icons/melodia.icns"))
                 bundleID = "com.lin0721.linmusic.desktop"
-                dockName = "Melodia"
-                appCategory = "public.app-category.music"
-                // 打包的 libmpv 来自本机 Homebrew，最低系统版本跟随构建机
-                // sw_vers 只在 macOS 上存在，其他平台配置阶段不能调用
-                if (isMacHost) {
-                    minimumSystemVersion = providers.exec { commandLine("sw_vers", "-productVersion") }
-                        .standardOutput.asText.get().trim().substringBefore('.') + ".0"
-                }
+                minimumSystemVersion = "12.0"
+                iconFile.set(layout.buildDirectory.file("macos/Melodia.icns"))
                 infoPlist {
-                    // 听歌识曲需要麦克风，缺少用途说明时系统会拒绝录音
                     extraKeysRawXml = """
                         <key>NSMicrophoneUsageDescription</key>
-                        <string>听歌识曲需要使用麦克风识别正在播放的歌曲</string>
+                        <string>用于识别麦克风听到的音乐。</string>
                     """.trimIndent()
                 }
+            }
+            linux {
+                packageName = "melodia"
+                iconFile.set(layout.projectDirectory.file("icons/melodia-256.png"))
+                shortcut = true
+                menuGroup = "AudioVideo;Audio;Music;Player;"
+                appCategory = "sound"
+                debMaintainer = "guitaoluo97@gmail.com"
             }
         }
     }
@@ -463,7 +493,7 @@ val createCompressedRuntimeImage by tasks.registering(CompressedRuntimeImageTask
     destinationDir.set(layout.buildDirectory.dir("compose/tmp/compressed-runtime"))
 }
 
-// 运行与所有打包任务都先同步 DLL，避免产物沿用旧版本
+// 运行与所有打包任务都先同步原生库，避免产物沿用旧版本
 afterEvaluate {
     // 由 createCompressedRuntimeImage 接管 jlink，避免默认任务重复生成未深度压缩的运行时
     tasks.matching { it.name == "createRuntimeImage" }.configureEach { enabled = false }
@@ -473,27 +503,27 @@ afterEvaluate {
             task.name.startsWith("createDistributable") || task.name.startsWith("createReleaseDistributable") ||
             (task.name.startsWith("package") && task.name != "packageReleaseZip")
     }.configureEach { dependsOn(prepareNativeResources) }
-    // 应用目录分发产物包含独立卸载程序
-    tasks.matching { it.name.startsWith("createDistributable") || it.name.startsWith("createReleaseDistributable") }.configureEach {
-        dependsOn(buildUninstaller)
-        doLast {
-            val uninstallerSrc = layout.projectDirectory.file("native/uninstall.exe").asFile
-            if (uninstallerSrc.isFile) {
-                listOf("main", "main-release").forEach { variant ->
-                    val melodiaDir = layout.buildDirectory.dir("compose/binaries/$variant/app/Melodia").get().asFile
-                    if (melodiaDir.isDirectory) {
-                        uninstallerSrc.copyTo(File(melodiaDir, "uninstall.exe"), overwrite = true)
+    // Windows 应用目录分发产物包含独立卸载程序
+    if (isWindows) {
+        tasks.matching { it.name.startsWith("createDistributable") || it.name.startsWith("createReleaseDistributable") }.configureEach {
+            dependsOn(buildUninstaller)
+            doLast {
+                val uninstallerSrc = layout.projectDirectory.file("native/uninstall.exe").asFile
+                if (uninstallerSrc.isFile) {
+                    listOf("main", "main-release").forEach { variant ->
+                        val melodiaDir = layout.buildDirectory.dir("compose/binaries/$variant/app/Melodia").get().asFile
+                        if (melodiaDir.isDirectory) {
+                            uninstallerSrc.copyTo(File(melodiaDir, "uninstall.exe"), overwrite = true)
+                        }
                     }
                 }
             }
         }
     }
     tasks.withType<AbstractJPackageTask>().configureEach {
-        // Compose 把平台资源目录标为 @Internal，只换原生库时打包任务会误判为最新，这里显式登记为输入
-        inputs.files(prepareNativeResources).withPropertyName("nativeAppResources")
         dependsOn(createCompressedRuntimeImage)
         runtimeImage.set(createCompressedRuntimeImage.flatMap { it.destinationDir })
-        if (targetFormat == TargetFormat.Msi) {
+        if (isWindows && targetFormat == TargetFormat.Msi) {
             dependsOn(buildUninstaller)
             val customWxs = layout.projectDirectory.file("packaging/windows/main.wxs")
             val uninstallerExe = layout.projectDirectory.file("native/uninstall.exe")
@@ -521,16 +551,40 @@ afterEvaluate {
             field.isAccessible = true
             field.set(this, customProvider)
         }
+        if (isLinux && targetFormat == TargetFormat.Deb) {
+            // jpackage 参数文件不加引号，值里不能有空格
+            freeArgs.addAll(
+                "--linux-package-deps",
+                "libmpv2,libpulse0,libx11-6,libxext6,fonts-noto-cjk,xdg-utils"
+            )
+            // 覆盖 jpackage 默认桌面文件，启动时限制 glibc 内存池数量并补充 StartupWMClass
+            val desktopTemplate = layout.projectDirectory.file("packaging/linux/Melodia.desktop")
+            val targetDir = layout.buildDirectory.dir("compose/tmp/deb-resources").get()
+            val customProvider = project.provider {
+                val template = desktopTemplate.asFile
+                if (!template.isFile) {
+                    throw GradleException("打包 deb 缺少文件：${template.absolutePath}")
+                }
+                val dir = targetDir.asFile
+                dir.mkdirs()
+                template.copyTo(File(dir, template.name), overwrite = true)
+                targetDir
+            }
+            val field = AbstractJPackageTask::class.java.getDeclaredField("jpackageResources")
+            field.isAccessible = true
+            field.set(this, customProvider)
+        }
     }
-    // ProGuard 改写类文件却保留签名清单会导致摘要校验失败，同时剔除纯元数据占位 JAR、非 Windows x64 原生库与冷门 ICU 数据
+    // ProGuard 改写类文件却保留签名清单会导致摘要校验失败，同时剔除纯元数据占位 JAR、非当前平台原生库与冷门 ICU 数据
     tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
         val proguardOutDir = layout.buildDirectory.dir("compose/tmp/main-release/proguard")
         doLast {
+            val target = resolveNativeTarget()
             proguardOutDir.get().asFile.listFiles { f -> f.extension == "jar" }.orEmpty().forEach { jar ->
                 if (isEmptyStubJar(jar)) {
                     jar.delete()
                 } else {
-                    processReleaseJar(jar)
+                    processReleaseJar(jar, target)
                 }
             }
         }
@@ -547,6 +601,7 @@ afterEvaluate {
 
 // 免安装版：把发布版程序目录打成 zip
 val packageReleaseZip by tasks.registering(Zip::class) {
+    onlyIf { isWindows }
     dependsOn("createReleaseDistributable")
     from(layout.buildDirectory.dir("compose/binaries/main-release/app"))
     // 保留真实修改时间
@@ -559,7 +614,7 @@ val packageReleaseZip by tasks.registering(Zip::class) {
 val patchedMsi = layout.buildDirectory.file("installer-setup/Melodia.msi")
 
 val patchMsiDualScope by tasks.registering(Exec::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     dependsOn("packageReleaseMsi", buildMsiPatch)
     val sourceMsi = layout.buildDirectory.file("compose/binaries/main-release/msi/Melodia-$desktopPackageVersion.msi")
     val patcher = layout.buildDirectory.file("installer-tools/msipatch.exe")
@@ -573,7 +628,7 @@ val patchMsiDualScope by tasks.registering(Exec::class) {
 }
 
 val packageReleaseSetup by tasks.registering(CmakeBinaryTask::class) {
-    onlyIf { System.getProperty("os.name").startsWith("Windows") }
+    onlyIf { isWindows }
     dependsOn(patchMsiDualScope)
     sourceDir.set(installerSourceDir)
     cmakeBuildDir.set(layout.buildDirectory.dir("installer-setup/cmake"))
@@ -636,23 +691,42 @@ fun isKeepIcuLocaleRes(fileName: String): Boolean =
         fileName == "zh.res" ||
         fileName.startsWith("zh_")
 
-// 移植版也在 macOS（Apple Silicon）上打包：按构建机保留对应平台的原生库
-val releaseNativeIsMac = System.getProperty("os.name").startsWith("Mac")
-val sqliteKeptNativeDir = if (releaseNativeIsMac) "natives/osx_arm64/" else "natives/windows_x64/"
-val jnaKeptPlatformDir = if (releaseNativeIsMac) "darwin-aarch64" else "win32-x86-64"
+data class NativeTarget(
+    val jnaDir: String,
+    val sqliteDir: String,
+)
 
-fun shouldDropSqliteEntry(entryName: String): Boolean =
+fun resolveNativeTarget(): NativeTarget {
+    val os = System.getProperty("os.name").orEmpty().lowercase()
+    val arch = System.getProperty("os.arch").orEmpty().lowercase()
+    return when {
+        os.startsWith("windows") && (arch == "amd64" || arch == "x86_64") ->
+            NativeTarget(jnaDir = "win32-x86-64", sqliteDir = "windows_x64")
+        os.startsWith("linux") && (arch == "amd64" || arch == "x86_64") ->
+            NativeTarget(jnaDir = "linux-x86-64", sqliteDir = "linux_x64")
+        os.startsWith("linux") && (arch == "aarch64" || arch == "arm64") ->
+            NativeTarget(jnaDir = "linux-aarch64", sqliteDir = "linux_arm64")
+        os.startsWith("mac") && (arch == "aarch64" || arch == "arm64") ->
+            NativeTarget(jnaDir = "darwin-aarch64", sqliteDir = "osx_arm64")
+        os.startsWith("mac") && (arch == "amd64" || arch == "x86_64") ->
+            NativeTarget(jnaDir = "darwin-x86-64", sqliteDir = "osx_x64")
+        else ->
+            throw GradleException("不支持的原生库打包目标：$os / $arch")
+    }
+}
+
+fun shouldDropSqliteEntry(entryName: String, sqliteDir: String): Boolean =
     entryName.startsWith("natives/") &&
         entryName != "natives/" &&
-        !entryName.startsWith(sqliteKeptNativeDir)
+        !entryName.startsWith("natives/$sqliteDir/")
 
-fun shouldDropJnaEntry(entryName: String): Boolean {
+fun shouldDropJnaEntry(entryName: String, jnaDir: String): Boolean {
     if (!entryName.startsWith("com/sun/jna/")) return false
     val subPath = entryName.removePrefix("com/sun/jna/")
     val slashIndex = subPath.indexOf('/')
     if (slashIndex < 0) return false
     val dir = subPath.substring(0, slashIndex)
-    return dir != jnaKeptPlatformDir && jnaPlatformDirPrefixes.any { dir.startsWith(it) }
+    return dir != jnaDir && jnaPlatformDirPrefixes.any { dir.startsWith(it) }
 }
 
 fun shouldDropIcuEntry(entryName: String): Boolean {
@@ -678,8 +752,8 @@ fun shouldDropIcuEntry(entryName: String): Boolean {
     }
 }
 
-// 剔除残留签名文件（无签名时 JarVerifier 不再校验逐条摘要），并按 Windows x64 精简目标 JAR 数据
-fun processReleaseJar(jar: File) {
+// 剔除残留签名文件（无签名时 JarVerifier 不再校验逐条摘要），并按当前平台精简目标 JAR 数据
+fun processReleaseJar(jar: File, target: NativeTarget = resolveNativeTarget()) {
     val jarName = jar.name
     val isSqlite = jarName.startsWith("sqlite-bundled-jvm-")
     val isJna = jarName.startsWith("jna-") && !jarName.startsWith("jna-platform-")
@@ -687,8 +761,8 @@ fun processReleaseJar(jar: File) {
 
     fun shouldDrop(entryName: String): Boolean =
         jarSignatureEntry.matches(entryName) ||
-            (isSqlite && shouldDropSqliteEntry(entryName)) ||
-            (isJna && shouldDropJnaEntry(entryName)) ||
+            (isSqlite && shouldDropSqliteEntry(entryName, target.sqliteDir)) ||
+            (isJna && shouldDropJnaEntry(entryName, target.jnaDir)) ||
             (isIcu && shouldDropIcuEntry(entryName))
 
     val needsRewrite = ZipFile(jar).use { zip -> zip.entries().asSequence().any { shouldDrop(it.name) } }

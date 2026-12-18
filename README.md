@@ -5,7 +5,7 @@
 
 
 [![GitHub Release](https://img.shields.io/github/v/release/ShuiGongYU/Melodia?style=flat-square&color=blue)](https://github.com/ShuiGongYU/Melodia/releases)
-[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20%7C%20Windows-green?style=flat-square)](https://github.com/ShuiGongYU/Melodia/releases)
+[![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20%7C%20Windows%20%7C%20Linux-green?style=flat-square)](https://github.com/ShuiGongYU/Melodia/releases)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.x-purple?style=flat-square)](https://kotlinlang.org)
 [![License](https://img.shields.io/badge/License-GPLv3-green?style=flat-square)](LICENSE)
 
@@ -54,7 +54,10 @@
 
 ## 下载与反馈
 
-- **安装包下载**：前往 [GitHub Releases](https://github.com/ShuiGongYU/Melodia/releases) 获取最新预编译 APK
+- **安装包下载**：前往 [GitHub Releases](https://github.com/ShuiGongYU/Melodia/releases) 获取最新预编译安装包
+  - Android：`release.apk`
+  - Windows x64：`setup.exe` 安装包或免安装 `zip`
+  - Linux x64 / arm64：`deb`（Debian / Ubuntu 系）或 `AppImage`（通用）
 - **蓝奏云**：https://wware.lanzn.com/b01gic8ioj 密码:cem2
 - **缺陷与建议**：[GitHub Issues](https://github.com/ShuiGongYU/Melodia/issues)
 - **交流 QQ 群也可以下载**：`331832966`
@@ -77,7 +80,7 @@
 |---|---|---|
 | `shared` | Kotlin Multiplatform（Android + 桌面 JVM） | 数据模型、网络与原生加密（网易云、酷狗）、多平台账号与统一数据模型、各业务域 `data` / `domain`、跨平台 ViewModel 与展示逻辑、播放器抽象 `PlaybackController` 及心动模式 / 漫游 / 私人FM 等特殊播放控制 |
 | `app` | Android 应用 | Jetpack Compose 界面、Media3 播放、下载、本地音乐、识曲、悬浮与系统歌词、预见式返回等 Android 专属能力 |
-| `desktopApp` | Compose Desktop 应用（Windows） | 桌面窗口与界面、libmpv 播放、托盘、系统媒体控制（SMTC）与全局快捷键、桌面歌词、插件运行时；系统能力经平台接口接入 |
+| `desktopApp` | Compose Desktop 应用（Windows / Linux） | 桌面窗口与界面、libmpv 播放、托盘、系统媒体控制（Windows SMTC / Linux MPRIS）与全局快捷键、桌面歌词、插件运行时；系统能力经平台接口接入 |
 | `plugin-api` / `plugin-sample` | Kotlin JVM 库 / 示例插件 | 插件对外接口与数据模型，以及一个可直接参考的示例插件 |
 | `baselineprofile` | Android 测试模块 | 生成 Baseline Profile，优化 Android 冷启动与滚动性能 |
 
@@ -120,6 +123,8 @@ desktopApp/src/main/kotlin/com/lin0721/linmusic/desktop/
 ├── data/                        # 桌面偏好（含音乐库快捷入口）、音乐库偏好、下载、图片加载等数据层实现
 ├── platform/                    # 系统能力接口（媒体会话、全局热键、开机自启、窗口效果、网页登录、系统对话框）
 │   ├── windows/                 # Windows 实现：Win32 热键、SMTC 桥接、DWM 窗口样式、注册表
+│   ├── linux/                   # Linux 实现：MPRIS、SNI 托盘、Portal / X11 全局热键、XDG 自启动、PulseAudio 采样
+│   ├── macos/                   # macOS 实现：系统播放卡片、媒体键、窗口外观、Dock 与浏览器查找
 │   └── fallback/                # 尚未适配系统的空实现，界面据此隐藏对应入口
 ├── player/                      # libmpv 的 JNA 绑定与 PlaybackController 实现
 ├── plugin/                      # 原生插件宿主与 LX 脚本插件运行时
@@ -134,6 +139,10 @@ desktopApp/src/main/kotlin/com/lin0721/linmusic/desktop/
 desktopApp/native-src/
 ├── smtc/                        # SMTC 桥接 DLL 源码（C++/WinRT，CMake 构建）
 └── installer/                   # 安装与卸载程序源码（CMake 构建）
+
+packaging/
+├── linux/                       # 精简 libmpv 构建脚本、AppImage 组装脚本与桌面文件
+└── aur/                         # AUR PKGBUILD 模板，发版时按 deb 产物渲染
 ```
 
 桌面端界面只依赖平台接口与 `shared` 中的 ViewModel：依赖在 `Main.kt` 构造一次后显式向下传递，界面层不直接访问 Koin；接入新的桌面系统时，只需在 `platform/` 下补一套接口实现并在 `di/PlatformModule.kt` 中按系统选择。
@@ -161,6 +170,16 @@ Repository 边界统一产出 Kotlin `Result<T>`，异常类型抽象为领域�
   - `libmpv-2.dll`：使用定制的精简音频版（[mpv-winbuild-cmake](https://github.com/ShuiGongYU/mpv-winbuild-cmake) 的 `AUDIO_ONLY` 构建），运行或打包前由 Gradle 按 `gradle.properties` 中固定的 Release 自动下载到 `desktopApp/native/` 并校验 SHA256（不入库）；也可单独执行 `./gradlew :desktopApp:downloadLibmpv`
   - SMTC 桥接 DLL 由 Gradle 在运行与打包前自动调用 CMake 编译，需安装 CMake 与 Visual Studio（含“使用 C++ 的桌面开发”工作负载及 Windows 10/11 SDK）；本地缺少时跳过编译，运行时退回全局媒体键（发版构建传 `-PrequireSmtc=true`，编不出来直接失败）
   - 打包安装程序需安装 [WiX Toolset 3.14](https://github.com/wixtoolset/wix3/releases) 并将其 `bin` 目录加入 `PATH`（用于生成内嵌在 `setup.exe` 中的 MSI），安装与卸载程序同样由 CMake 编译；打包所用 JDK 21 由 Gradle 工具链自动下载
+- **桌面端 Linux（仅在需要运行或打包时）**：
+  - x64 或 arm64，GNOME / KDE / Hyprland 等 X11 或 Wayland 桌面
+  - 系统需安装 libmpv（Debian / Ubuntu 为 `libmpv2`，Arch 为 `mpv`）与 PulseAudio 或 PipeWire-Pulse；托盘、媒体控制与全局热键经 D-Bus 接入
+  - 打包 deb 需要 `dpkg-deb` 与 `fakeroot`；AppImage 额外需要 `appimagetool`，并用 `packaging/linux/build-libmpv.sh` 编译内置的精简 libmpv
+  - 不需要 Android SDK，构建时加 `--configure-on-demand` 跳过 `:app` 的配置
+- **桌面端 macOS（实验性支持，目前需自行构建）**：
+  - macOS 12 及以上（同时支持 Apple Silicon 与 Intel），构建需要对应架构的 JDK 21 和 Xcode 命令行工具
+  - 首次构建由 Gradle 自动下载 [media-kit/libmpv-darwin-build v0.7.3](https://github.com/media-kit/libmpv-darwin-build/releases/tag/v0.7.3) 对应架构的 `video-encodersgpl` 包到 `desktopApp/native/` 并校验 SHA-256。该变体包含 libass 和音量平衡所需的 `volume`、`alimiter` 滤镜，采用 [GPL-3.0-or-later](https://github.com/media-kit/libmpv-darwin-build/blob/v0.7.3/LICENSE.txt#L25-L40)。当前仅用于本地构建，未接入正式发行流程
+  - App 自带 Java 和播放依赖。用户数据在 `~/Library/Application Support/Melodia`，缓存在 `~/Library/Caches/Melodia`。可用 ⌘F 搜索、⌘W 关闭窗口，点 Dock 图标恢复。
+  - 已接入系统媒体键与系统深浅色切换监听。全局自定义热键、开机自启、桌面歌词鼠标穿透和系统音频回环采集暂未实现。
 
 ### 常用命令
 
@@ -180,16 +199,20 @@ Repository 边界统一产出 Kotlin `Result<T>`，异常类型抽象为领域�
   ```bash
   ./gradlew :desktopApp:run
   ```
+- **构建 macOS 桌面端**（产物位于 `desktopApp/build/compose/binaries/main/app/Melodia.app`）：
+  ```bash
+  ./gradlew --configure-on-demand :desktopApp:createDistributable
+  ```
 - **打包桌面端**（发布版启用 ProGuard 裁剪，产物位于 `desktopApp/build/compose/binaries/main-release/`）：
   ```bash
+  # Windows
   ./gradlew :desktopApp:packageReleaseZip :desktopApp:packageReleaseSetup
+  # Linux：deb 与分发目录
+  ./gradlew :desktopApp:packageReleaseDeb :desktopApp:createReleaseDistributable --configure-on-demand
+  # Linux：组装 AppImage
+  bash packaging/linux/build-libmpv.sh .cache/libmpv
+  bash packaging/linux/assemble-appimage.sh desktopApp/build/compose/binaries/main-release/app/Melodia .cache/libmpv x86_64 Melodia.AppImage
   ```
-
-### 混淆与签名说明
-
-- **代码裁剪与混淆**：`release` 构建已开启 R8 压缩与混淆保护。项目对 Retrofit 接口与 `@Serializable` 数据传输类配置了显式 Keep 规则，确保混淆后的运行安全。
-- **签名机制**：签名材料从版本控制外部注入（读取 `local.properties` 或 CI 环境变量）。若未配置正式签名，将自动回退为 Debug 签名，确保本地可编译出可运行的 APK。完整签名与自动化发版配置请参阅 [RELEASE_SIGNING.md](RELEASE_SIGNING.md)。
-- **CI 流水线**：向 `main` 分支推送或提交 PR 时自动运行 `app`、`shared` 与 `desktopApp` 的单元测试、桌面端编译检查与 Android Release 构建验证；推送版本 Tag 时并行打 Android 正式签名 APK 与桌面端安装包（Windows runner），两端都成功后一并发布到 GitHub Release，详见 [RELEASE_SIGNING.md](RELEASE_SIGNING.md)。
 
 ---
 
@@ -211,7 +234,9 @@ Repository 边界统一产出 Kotlin `Result<T>`，异常类型抽象为领域�
 - [Media3](https://github.com/androidx/media) - Android 端播放内核
 - [mpv](https://github.com/mpv-player/mpv) - 桌面端音频播放内核 libmpv
 - [media-kit](https://github.com/media-kit/media-kit) - 精简的纯音频 libmpv 构建
-- [JNA](https://github.com/java-native-access/jna) - 桌面端调用 libmpv 与 Win32 接口
+- [JNA](https://github.com/java-native-access/jna) - 桌面端调用 libmpv、Win32 与 X11 接口
+- [dbus-java](https://github.com/hypfvieh/dbus-java) - Linux 端 MPRIS、托盘与 Portal 的 D-Bus 通信
+- [AppImage](https://github.com/AppImage/appimagetool) - Linux 通用安装包打包
 - [libusb](https://github.com/libusb/libusb) - USB 音频独占输出
 - [TagLib](https://github.com/Kyant0/taglib) - 本地音乐标签读写
 - [Retrofit](https://github.com/square/retrofit) - 网络接口定义

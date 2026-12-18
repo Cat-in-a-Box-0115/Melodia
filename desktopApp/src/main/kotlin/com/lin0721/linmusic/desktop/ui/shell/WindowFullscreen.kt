@@ -7,7 +7,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowState
 import com.lin0721.linmusic.desktop.platform.BorderlessFullscreenRestore
@@ -20,7 +19,7 @@ class FullscreenState internal constructor(
     private val windowState: WindowState,
     private val windowEffects: WindowEffects? = null
 ) {
-    internal var restorePlacement = WindowPlacement.Floating
+    private var restorePlacement = WindowPlacement.Floating
     private var attachedWindow: Window? = null
     private var borderlessRestore: BorderlessFullscreenRestore? = null
     private var pendingExitRestore: BorderlessFullscreenRestore? = null
@@ -32,8 +31,18 @@ class FullscreenState internal constructor(
     internal var syncGeneration by mutableStateOf(0)
         private set
 
+    // 每次进入全屏递增，用于区分不同次全屏会话
+    internal var sessionId by mutableStateOf(0)
+        private set
+
+    // 记录由应用自身 enter() 触发的全屏会话，未命中则视为外部/系统全屏（如 macOS 绿灯）
+    private var appEnteredSessionId by mutableStateOf<Int?>(null)
+
     val isFullscreen: Boolean
         get() = isBorderlessFullscreen || windowState.placement == WindowPlacement.Fullscreen
+
+    internal val isExternalFullscreen: Boolean
+        get() = isFullscreen && appEnteredSessionId != sessionId
 
     fun attachWindow(window: Window) {
         attachedWindow = window
@@ -45,6 +54,7 @@ class FullscreenState internal constructor(
             borderlessRestore = null
             pendingExitRestore = null
             isBorderlessFullscreen = false
+            appEnteredSessionId = null
         }
     }
 
@@ -54,6 +64,7 @@ class FullscreenState internal constructor(
 
     fun exit() {
         if (!isFullscreen) return
+        appEnteredSessionId = null
         if (isBorderlessFullscreen) {
             val window = attachedWindow
             val restore = borderlessRestore
@@ -91,6 +102,8 @@ class FullscreenState internal constructor(
 
     private fun enter() {
         if (isFullscreen) return
+        sessionId++
+        appEnteredSessionId = sessionId
         pendingExitRestore = null
         restorePlacement = windowState.placement
         val window = attachedWindow
@@ -111,6 +124,13 @@ class FullscreenState internal constructor(
         isBorderlessFullscreen = false
         windowState.placement = WindowPlacement.Fullscreen
     }
+
+    internal fun onExitedFullscreen() {
+        appEnteredSessionId = null
+        if (!isBorderlessFullscreen && windowState.placement != WindowPlacement.Fullscreen) {
+            restorePlacement = windowState.placement
+        }
+    }
 }
 
 @Composable
@@ -119,14 +139,8 @@ fun rememberFullscreenState(
     windowEffects: WindowEffects? = null
 ): FullscreenState {
     val state = remember(windowState, windowEffects) { FullscreenState(windowState, windowEffects) }
-    // macOS 绿灯等系统途径进入全屏时不经过 enter()，持续记录最近的非全屏形态；
-    // 无边框全屏期间窗口暂为 Floating，不能覆盖进入前记录的形态
-    LaunchedEffect(state) {
-        snapshotFlow { windowState.placement }.collect { placement ->
-            if (placement != WindowPlacement.Fullscreen && !state.isBorderlessFullscreen) {
-                state.restorePlacement = placement
-            }
-        }
+    LaunchedEffect(state, state.isFullscreen, windowState.placement) {
+        if (!state.isFullscreen) state.onExitedFullscreen()
     }
     return state
 }

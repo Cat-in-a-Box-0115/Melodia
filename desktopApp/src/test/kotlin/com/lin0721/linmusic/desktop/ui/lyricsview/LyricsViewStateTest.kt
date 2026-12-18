@@ -91,4 +91,103 @@ class LyricsViewStateTest {
         view.pointerInWindow = false
         assertFalse(view.pointerInWindow)
     }
+
+    @Test
+    fun `歌词页切入全屏后收起歌词保持全屏并恢复顶栏`() {
+        val (window, _, view) = create()
+        assertTrue(view.shouldShowTitleBar)
+        view.open()
+        view.toggleFullscreen()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertFalse(view.shouldShowTitleBar)
+        view.close()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertTrue(view.shouldShowTitleBar)
+        // 再次打开歌词页时顶栏收起，收起歌词后继续恢复顶栏
+        view.open()
+        assertFalse(view.shouldShowTitleBar)
+        view.close()
+        assertTrue(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `主页直接全屏时顶栏隐藏且打开收起歌词后仍隐藏`() {
+        val (window, fullscreen, view) = create()
+        fullscreen.toggle()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertFalse(view.shouldShowTitleBar)
+        view.open()
+        assertFalse(view.shouldShowTitleBar)
+        view.close()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertFalse(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `退出歌词页触发的全屏后再从主页全屏时顶栏保持隐藏`() {
+        val (window, fullscreen, view) = create()
+        view.open()
+        view.toggleFullscreen()
+        view.close()
+        assertTrue(view.shouldShowTitleBar)
+        fullscreen.exit()
+        assertEquals(WindowPlacement.Floating, window.placement)
+        assertTrue(view.shouldShowTitleBar)
+        fullscreen.toggle()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertFalse(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `歌词沉浸态时顶栏隐藏`() {
+        val (_, _, view) = create()
+        view.open()
+        assertTrue(view.shouldShowTitleBar)
+        view.controlsHidden = true
+        assertFalse(view.shouldShowTitleBar)
+        view.close()
+        assertTrue(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `外部触发全屏时未打开歌词页保留顶栏且打开歌词页后隐藏`() {
+        val (window, fullscreen, view) = create()
+        window.placement = WindowPlacement.Fullscreen
+        assertTrue(fullscreen.isExternalFullscreen)
+        assertTrue(view.shouldShowTitleBar)
+
+        view.open()
+        assertFalse(view.shouldShowTitleBar)
+
+        view.close()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertTrue(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `应用切入全屏经外部退出后再次外部全屏仍保留顶栏`() {
+        val (window, fullscreen, view) = create()
+        fullscreen.toggle()
+        assertFalse(view.shouldShowTitleBar)
+
+        window.placement = WindowPlacement.Floating
+        fullscreen.onExitedFullscreen()
+        assertFalse(fullscreen.isFullscreen)
+
+        window.placement = WindowPlacement.Fullscreen
+        assertTrue(fullscreen.isExternalFullscreen)
+        assertTrue(view.shouldShowTitleBar)
+    }
+
+    @Test
+    fun `从歌词页全屏入口带入时顶栏隐藏且收起后退出全屏`() {
+        val (window, _, view) = create()
+        view.openWithFullscreen()
+        assertEquals(WindowPlacement.Fullscreen, window.placement)
+        assertFalse(view.shouldShowTitleBar)
+
+        view.close()
+        assertEquals(WindowPlacement.Floating, window.placement)
+        assertTrue(view.shouldShowTitleBar)
+    }
 }

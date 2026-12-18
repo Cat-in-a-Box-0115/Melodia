@@ -54,6 +54,7 @@ import com.lin0721.linmusic.core.preferences.ThemeMode
 import com.lin0721.linmusic.core.preferences.ThemeSettings
 import com.lin0721.linmusic.core.preferences.UiScale
 import com.lin0721.linmusic.desktop.app.AppInfo
+import com.lin0721.linmusic.desktop.app.AppVisibility
 import com.lin0721.linmusic.desktop.app.DesktopCacheMigration
 import com.lin0721.linmusic.desktop.app.DesktopCacheRoot
 import com.lin0721.linmusic.desktop.app.DesktopLogging
@@ -65,9 +66,8 @@ import com.lin0721.linmusic.desktop.app.RenderBackend
 import com.lin0721.linmusic.desktop.app.RenderSessionGuard
 import com.lin0721.linmusic.desktop.app.applyRenderBackend
 import com.lin0721.linmusic.desktop.app.confirmOpenGlFallback
+import com.lin0721.linmusic.desktop.app.confirmSoftwareFallback
 import com.lin0721.linmusic.desktop.app.scaledMinWindowSize
-import com.lin0721.linmusic.desktop.app.MacAppEvents
-import com.lin0721.linmusic.desktop.app.isMac
 import com.lin0721.linmusic.desktop.app.SingleInstance
 import com.lin0721.linmusic.desktop.app.WindowBounds
 import com.lin0721.linmusic.desktop.app.currentScreenBounds
@@ -90,6 +90,10 @@ import com.lin0721.linmusic.desktop.di.platformModuleFor
 import com.lin0721.linmusic.desktop.platform.GlobalHotkeyService
 import com.lin0721.linmusic.desktop.platform.HotkeyAction
 import com.lin0721.linmusic.desktop.platform.MediaSessionService
+import com.lin0721.linmusic.desktop.platform.linux.LinuxMallocTuning
+import com.lin0721.linmusic.desktop.platform.linux.MprisMediaSession
+import com.lin0721.linmusic.desktop.platform.isMacOs
+import com.lin0721.linmusic.desktop.platform.macos.installMacOsAppHandlers
 import com.lin0721.linmusic.desktop.platform.TaskbarThumbnailService
 import com.lin0721.linmusic.desktop.platform.WindowEffects
 import com.lin0721.linmusic.desktop.player.DesktopPlaybackController
@@ -111,7 +115,6 @@ import com.lin0721.linmusic.desktop.ui.shell.rememberFullscreenState
 import com.lin0721.linmusic.desktop.ui.theme.MelodiaDesktopTheme
 import com.lin0721.linmusic.desktop.ui.theme.SystemDarkTheme
 import com.lin0721.linmusic.desktop.ui.theme.rememberDesktopPalette
-import com.lin0721.linmusic.desktop.ui.tray.MacDockMenu
 import com.lin0721.linmusic.desktop.ui.tray.TrayHost
 import com.lin0721.linmusic.desktop.ui.tray.TrayMenuEntry
 import com.lin0721.linmusic.desktop.ui.tray.isTraySupported
@@ -145,7 +148,9 @@ import org.koin.core.context.startKoin
 import org.koin.core.qualifier.named
 import java.awt.Component
 import java.awt.Dimension
+import java.awt.GraphicsEnvironment
 import java.awt.KeyboardFocusManager
+import java.awt.Toolkit
 import javax.swing.SwingUtilities
 import kotlin.system.exitProcess
 import java.io.File
@@ -155,8 +160,11 @@ private const val SEEK_STEP_MS = 5_000L
 private const val EXIT_ANIMATION_MS = 250L
 private const val WINDOW_SAVE_DEBOUNCE_MS = 400L
 private const val BACKGROUND_RELEASE_DELAY_MS = 60_000L
+private const val BACKGROUND_RECYCLE_INTERVAL_MS = 120_000L
 private const val MAIN_WINDOW_DISPOSE_DELAY_MS = 300_000L
 private const val WINDOW_DISPOSE_SETTLE_MS = 1_000L
+// GC 后 Skia 位图等原生对象由清理线程异步释放，稍等再归还空闲页
+private const val NATIVE_TRIM_SETTLE_MS = 2_000L
 
 // 判断桌面歌词上次位置是否仍在屏幕内时假定的窗口高度
 private const val LYRIC_REACH_HEIGHT = 100
@@ -177,11 +185,17 @@ fun main(args: Array<String>) {
     DesktopLaunchOptions.safeMode = "--safe-mode" in args
     PluginHostInfo.appVersion = AppInfo.version.takeIf { AppInfo.isRelease }
     DesktopLogging.install()
+    val osName = System.getProperty("os.name").orEmpty()
+    LinuxMallocTuning.apply(osName)
+    if (GraphicsEnvironment.isHeadless()) {
+        exitWithHeadlessError(osName)
+    }
+    applyX11WmClass()
     DesktopImageLoader.install()
     // 已有实例则唤起它并退出
     val activationRequests = Channel<Unit>(Channel.CONFLATED)
     val quitRequests = Channel<Unit>(Channel.CONFLATED)
-    val singleInstance = SingleInstance(DesktopPaths.dataDir)
+    val singleInstance = SingleInstance(DesktopPaths.runtimeDir)
     if (!singleInstance.acquire(
             onActivate = { activationRequests.trySend(Unit) },
             onQuit = { quitRequests.trySend(Unit) }
@@ -189,16 +203,12 @@ fun main(args: Array<String>) {
     ) {
         exitProcess(0)
     }
-    val settingsRequests = Channel<String>(Channel.CONFLATED)
-    MacAppEvents.install(
-        onReopen = { activationRequests.trySend(Unit) },
-        onQuit = { quitRequests.trySend(Unit) },
-        // 空分区名表示只打开设置页、不定位
-        onPreferences = {
-            activationRequests.trySend(Unit)
-            settingsRequests.trySend("")
-        }
-    )
+    if (isMacOs) {
+        installMacOsAppHandlers(
+            onReopen = { activationRequests.trySend(Unit) },
+            onQuit = { quitRequests.trySend(Unit) }
+        )
+    }
     // 须先于任何缓存目录的读取与缓存对象创建
     DesktopCacheRoot.configure(DesktopPreferences(PreferencesStores.get(DesktopPaths.preferencesFile(DesktopPreferences.STORE_NAME))))
     DesktopCacheMigration.migrateAll()
@@ -223,9 +233,14 @@ fun main(args: Array<String>) {
     val desktopPreferences = koin.get<DesktopPreferences>()
     val hotkeys = koin.get<GlobalHotkeyService>()
     val mediaSession = koin.get<MediaSessionService>()
+    if (mediaSession is MprisMediaSession) {
+        mediaSession.onRaise = { activationRequests.trySend(Unit) }
+        mediaSession.onQuit = { quitRequests.trySend(Unit) }
+    }
     val windowEffects = koin.get<WindowEffects>()
     val taskbarThumbnail = koin.get<TaskbarThumbnailService>()
     val searchFocusRequests = Channel<Unit>(Channel.CONFLATED)
+    val settingsRequests = Channel<String>(Channel.CONFLATED)
     val loginRequests = Channel<Unit>(Channel.CONFLATED)
     // 系统媒体卡片在首帧后启动，可用时再接管媒体键，否则回退全局热键
     val mediaSessionActive = MutableStateFlow(false)
@@ -249,10 +264,15 @@ fun main(args: Array<String>) {
         )
     }
     val savedWindow = desktopStartup.savedWindow
+    val confirmFallback = if (osName.startsWith("Linux", ignoreCase = true)) {
+        ::confirmSoftwareFallback
+    } else {
+        ::confirmOpenGlFallback
+    }
     applyRenderBackend(
         RenderSessionGuard.begin(
             requested = desktopStartup.renderBackend,
-            confirmFallback = ::confirmOpenGlFallback,
+            confirmFallback = confirmFallback,
             persist = { fallback -> runCatching { runBlocking { desktopPreferences.saveRenderBackend(fallback) } } }
         )
     )
@@ -338,6 +358,19 @@ fun main(args: Array<String>) {
         }
         LaunchedEffect(uiAnimationsEnabled) { uiMotion.enabled = uiAnimationsEnabled }
         val closeAction by desktopPreferences.closeAction.collectAsState(initial = CloseAction.TRAY)
+        val isLinux = remember { osName.startsWith("Linux", ignoreCase = true) }
+        val useSystemTitleBar by desktopPreferences.useSystemTitleBar.collectAsState(initial = desktopStartup.useSystemTitleBar)
+        val effectiveUseSystemTitleBar = isMacOs || (isLinux && useSystemTitleBar)
+        var appliedUseSystemTitleBar by remember { mutableStateOf(effectiveUseSystemTitleBar) }
+        // AWT 窗口创建后无法动态修改 undecorated，利用 isMainAlive 销毁重建实现热切换
+        LaunchedEffect(effectiveUseSystemTitleBar) {
+            if (effectiveUseSystemTitleBar == appliedUseSystemTitleBar) return@LaunchedEffect
+            appliedUseSystemTitleBar = effectiveUseSystemTitleBar
+            if (!isMainAlive) return@LaunchedEffect
+            isMainAlive = false
+            withFrameNanos { }
+            isMainAlive = true
+        }
         val isPlaying by controller.playWhenReady.collectAsState()
         val nowPlaying by controller.nowPlaying.collectAsState()
         val userProfile by appDependencies.homeViewModel.userProfile.collectAsState()
@@ -432,21 +465,7 @@ fun main(args: Array<String>) {
 
         val appIcon = remember { loadAppIcon() }
         val trackText = nowPlaying?.let { "${it.title} - ${it.artist}" }
-        if (isMac) MacDockMenu(
-            listOfNotNull(
-                TrayMenuEntry.Action(
-                    if (isPlaying) strings.system.notificationPause else strings.system.notificationPlay,
-                    controller::togglePlayPause
-                ),
-                TrayMenuEntry.Action(strings.system.notificationPrevious, controller::skipToPrevious),
-                TrayMenuEntry.Action(strings.system.notificationNext, controller::playNext),
-                TrayMenuEntry.Divider,
-                TrayMenuEntry.Action(strings.desktop.trayMiniPlayer, enterMiniPlayer),
-                TrayMenuEntry.Toggle(strings.desktop.trayDesktopLyric, showDesktopLyric, setDesktopLyric),
-                TrayMenuEntry.Toggle(strings.desktop.trayLockDesktopLyric, isLyricLocked, setLyricLocked)
-                    .takeIf { windowEffects.supportsClickThrough }
-            )
-        ) else TrayHost(
+        TrayHost(
             tooltip = trackText?.let { strings.desktop.trayTooltipPlaying(it) } ?: strings.common.appName,
             header = trackText?.let { strings.desktop.trayHeaderPlaying(it) },
             entries = listOfNotNull(
@@ -473,7 +492,7 @@ fun main(args: Array<String>) {
         val handleShortcut: (KeyEvent) -> Boolean = { event ->
             when {
                 event.type != KeyEventType.KeyDown -> false
-                event.isCtrlPressed && event.key == Key.F -> {
+                (event.isCtrlPressed || (isMacOs && event.isMetaPressed)) && event.key == Key.F -> {
                     searchFocusRequests.trySend(Unit)
                     true
                 }
@@ -505,9 +524,11 @@ fun main(args: Array<String>) {
             size = restoredBounds?.let { DpSize(it.width.dp, it.height.dp) } ?: DEFAULT_WINDOW_SIZE,
             position = restoredPosition?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center)
         )
-        // 主窗口在托盘或最小化持续一段时间后释放图片内存；迷你窗仍在显示封面，不算后台
+        // 迷你窗仍在显示封面，不算后台
+        fun isMainInBackground() = (!isMainVisible && !isMiniMode) || (isMainVisible && windowState.isMinimized)
+        // 主窗口在托盘或最小化持续一段时间后释放图片内存，之后定期回收
         LaunchedEffect(windowState) {
-            snapshotFlow { (!isMainVisible && !isMiniMode) || (isMainVisible && windowState.isMinimized) }
+            snapshotFlow { isMainInBackground() }
                 .collectLatest { inBackground ->
                     if (!inBackground) {
                         HeapTrim.restore()
@@ -516,7 +537,16 @@ fun main(args: Array<String>) {
                     delay(BACKGROUND_RELEASE_DELAY_MS)
                     HeapTrim.shrink()
                     withContext(Dispatchers.Default) { DesktopImageLoader.releaseMemory() }
+                    trimNativeHeap()
+                    while (true) {
+                        delay(BACKGROUND_RECYCLE_INTERVAL_MS)
+                        withContext(Dispatchers.Default) { System.gc() }
+                        trimNativeHeap()
+                    }
                 }
+        }
+        LaunchedEffect(windowState) {
+            snapshotFlow { isMainInBackground() && !showDesktopLyric }.collect { AppVisibility.setUiHidden(it) }
         }
         val fullscreen = rememberFullscreenState(windowState, windowEffects)
         val lyricsView = rememberLyricsViewState(fullscreen)
@@ -533,6 +563,7 @@ fun main(args: Array<String>) {
                     delay(WINDOW_DISPOSE_SETTLE_MS)
                     clearStaleFocusedWindow()
                     withContext(Dispatchers.Default) { DesktopImageLoader.releaseMemory() }
+                    trimNativeHeap()
                 }
         }
         if (isMainAlive) Window(
@@ -541,10 +572,12 @@ fun main(args: Array<String>) {
             state = windowState,
             title = "Melodia",
             icon = appIcon,
-            // macOS 保留系统窗口以使用红绿灯按钮，标题栏改为透明并让内容铺满
-            undecorated = !isMac,
+            undecorated = !appliedUseSystemTitleBar,
             onPreviewKeyEvent = { event ->
-                if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
+                if (isMacOs && event.isMetaPressed && event.key == Key.W && event.type == KeyEventType.KeyDown) {
+                    closeMainWindow()
+                    true
+                } else if (event.key == Key.Escape && event.type == KeyEventType.KeyDown) {
                     // 先关闭封面大图；再收起全屏歌词；其后才轮到退出窗口全屏
                     when {
                         shellSession.state.coverPreview != null -> {
@@ -568,15 +601,6 @@ fun main(args: Array<String>) {
                 }
             }
         ) {
-            if (isMac) {
-                remember(window) {
-                    window.rootPane.apply {
-                        putClientProperty("apple.awt.fullWindowContent", true)
-                        putClientProperty("apple.awt.transparentTitleBar", true)
-                        putClientProperty("apple.awt.windowTitleVisible", false)
-                    }
-                }
-            }
             DisposableEffect(window, fullscreen) {
                 fullscreen.attachWindow(window)
                 onDispose { fullscreen.detachWindow(window) }
@@ -703,7 +727,8 @@ fun main(args: Array<String>) {
                                 settingsRequests = settingsRequests.receiveAsFlow(),
                                 loginRequests = loginRequests.receiveAsFlow(),
                                 onEnterMiniPlayer = enterMiniPlayer,
-                                onClose = closeMainWindow
+                                onClose = closeMainWindow,
+                                useSystemTitleBar = appliedUseSystemTitleBar
                             )
                         }
                     }
@@ -759,6 +784,30 @@ fun main(args: Array<String>) {
             )
         }
     }
+}
+
+private suspend fun trimNativeHeap() {
+    delay(NATIVE_TRIM_SETTLE_MS)
+    withContext(Dispatchers.Default) { LinuxMallocTuning.trim() }
+}
+
+// X11 下 WM_CLASS 默认取启动线程类名，改为应用名以匹配 desktop 文件的 StartupWMClass
+private fun applyX11WmClass() {
+    runCatching {
+        val toolkit = Toolkit.getDefaultToolkit()
+        if (toolkit.javaClass.name != "sun.awt.X11.XToolkit") return
+        toolkit.javaClass.getDeclaredField("awtAppClassName").apply { isAccessible = true }.set(null, "Melodia")
+    }.onFailure { AppLogger.w("Main", "设置 X11 WM_CLASS 失败", it) }
+}
+
+private fun exitWithHeadlessError(osName: String): Nothing {
+    val message = if (osName.startsWith("Linux", ignoreCase = true)) {
+        "未检测到图形环境（需要 X11 或 XWayland）。\nNo graphical display detected (X11 or XWayland is required)."
+    } else {
+        "未检测到图形环境，无法启动窗口。\nNo graphical display detected."
+    }
+    AppLogger.e("Main", message)
+    exitProcess(1)
 }
 
 // AWT 在窗口销毁后仍把它记作焦点/激活窗口，连带引住整棵界面树；托盘期间没有新窗口接替，只能手动清掉

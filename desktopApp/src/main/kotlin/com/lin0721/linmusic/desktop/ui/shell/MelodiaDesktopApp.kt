@@ -74,7 +74,6 @@ import com.lin0721.linmusic.core.deeplink.toFallbackQueueItem
 import com.lin0721.linmusic.core.ui.badge.DragBadgeOverlayHost
 import com.lin0721.linmusic.core.ui.theme.LocalCoverColorMemory
 import com.lin0721.linmusic.core.ui.theme.skinBackdropRoot
-import com.lin0721.linmusic.desktop.app.isMac
 import com.lin0721.linmusic.desktop.player.AudioOutputControl
 import com.lin0721.linmusic.desktop.player.RoutingDesktopPlaybackController
 import com.lin0721.linmusic.desktop.ui.components.CoverPreviewOverlay
@@ -141,7 +140,8 @@ fun WindowScope.MelodiaDesktopApp(
     settingsRequests: Flow<String>,
     loginRequests: Flow<Unit>,
     onEnterMiniPlayer: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    useSystemTitleBar: Boolean = false
 ) {
     val focusManager = LocalFocusManager.current
     val controller = deps.playbackController
@@ -399,8 +399,9 @@ fun WindowScope.MelodiaDesktopApp(
         }
         PluginConfirmDialog(deps.pluginCommands.confirmations)
         val titleBarBounds = remember { RectRef() }
-        LaunchedEffect(isFullscreen, lyricsView.isImmersive) {
-            if (isFullscreen || lyricsView.isImmersive) state.titleBarEditMode = false
+        val titleBarVisible = lyricsView.shouldShowTitleBar
+        LaunchedEffect(titleBarVisible) {
+            if (!titleBarVisible) state.titleBarEditMode = false
         }
         Box(
             Modifier.fillMaxSize().skinBackdropRoot(DesktopColors.WindowBackground)
@@ -457,15 +458,16 @@ fun WindowScope.MelodiaDesktopApp(
                         windowState.placement = if (isMaximized) WindowPlacement.Floating else WindowPlacement.Maximized
                     },
                     onClose = onClose,
+                    hideWindowControls = useSystemTitleBar,
                     appLanguage = appLanguage,
                     onLanguageChange = deps.commonSettingsViewModel::setAppLanguage
                 )
             } else if (onboardingScreen == OnboardingScreenState.HIDDEN) {
                 DragBadgeOverlayHost(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
-                        // 全屏或歌词沉浸态时收起自绘标题栏，Esc 或底栏按钮退出
+                        // 主页直接全屏、歌词页全屏或歌词沉浸态时收起自绘标题栏；歌词页切入全屏后收起歌词时恢复顶栏
                         AnimatedVisibility(
-                            visible = !isFullscreen && !lyricsView.isImmersive,
+                            visible = titleBarVisible,
                             enter = uiEnter(ChromeEnter),
                             exit = uiExit(ChromeExit)
                         ) {
@@ -473,11 +475,13 @@ fun WindowScope.MelodiaDesktopApp(
                                 state = state,
                                 deps = deps,
                                 windowState = windowState,
+                                fullscreen = fullscreen,
                                 userProfile = userProfile,
                                 searchFocusRequests = searchFocusRequests,
                                 dropdown = searchDropdown,
                                 onTitleBarBoundsChange = { titleBarBounds.value = it },
-                                onClose = onClose
+                                onClose = onClose,
+                                hideWindowControls = useSystemTitleBar
                             )
                         }
                         Workspace(state, deps, frameHost, audioOutput, hasNowPlaying = hasNowPlaying, isFullscreen, Modifier.weight(1f))
@@ -504,8 +508,7 @@ fun WindowScope.MelodiaDesktopApp(
                     Snackbar(data, containerColor = DesktopColors.PopupSurface, contentColor = DesktopColors.TextPrimary)
                 }
             }
-            // macOS 使用系统窗口，由系统负责边缘缩放
-            WindowResizeHandles(enabled = !isMac && !isMaximized && !isFullscreen)
+            WindowResizeHandles(enabled = !useSystemTitleBar && !isMaximized && !isFullscreen)
         }
         // 弹窗内的歌曲菜单依赖导航器，须放在 Provider 内
         DesktopModalDialogsHost(state, deps)

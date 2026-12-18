@@ -47,11 +47,13 @@ internal fun WindowScope.AppTitleBar(
     state: DesktopAppState,
     deps: DesktopAppDependencies,
     windowState: WindowState,
+    fullscreen: FullscreenState,
     userProfile: UserProfile?,
     searchFocusRequests: Flow<Unit>,
     dropdown: SearchDropdownState,
     onTitleBarBoundsChange: (Rect) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    hideWindowControls: Boolean = false
 ) {
     val searchViewModel = deps.searchViewModel
     val searchInput by searchViewModel.inputState.collectAsState()
@@ -116,6 +118,7 @@ internal fun WindowScope.AppTitleBar(
     }
     val defaultKeyword = (activeDiscovery as? DiscoveryUiState.Success)?.defaultKeyword.orEmpty()
         .ifBlank { (discovery as? DiscoveryUiState.Success)?.defaultKeyword.orEmpty() }
+    val isFullscreen = fullscreen.isFullscreen
     val isMaximized = windowState.placement == WindowPlacement.Maximized
     val openSearch = { state.navigate(DesktopRoute.Search) }
 
@@ -213,7 +216,9 @@ internal fun WindowScope.AppTitleBar(
                 TitleBarButton.RECENT_PLAY -> state.navigate(DesktopRoute.RecentPlay)
             }
         },
-        isMaximized = isMaximized,
+        // 全屏下同样禁用标题栏拖窗，并将还原按钮与双击标题栏映射为退出全屏
+        isMaximized = isMaximized || isFullscreen,
+        isFullscreen = isFullscreen,
         searchQuery = searchInput.query,
         searchPlaceholder = defaultKeyword.ifBlank { strings.search.defaultSearchHint },
         onSearchQueryChange = { query ->
@@ -296,9 +301,14 @@ internal fun WindowScope.AppTitleBar(
         hasUpdate = availableUpdate != null,
         onMinimize = { windowState.isMinimized = true },
         onToggleMaximize = {
-            windowState.placement = if (isMaximized) WindowPlacement.Floating else WindowPlacement.Maximized
+            if (isFullscreen) {
+                fullscreen.exit()
+            } else {
+                windowState.placement = if (isMaximized) WindowPlacement.Floating else WindowPlacement.Maximized
+            }
         },
-        onClose = onClose
+        onClose = onClose,
+        hideWindowControls = hideWindowControls
     )
 
     pendingSwitch?.let { entry ->

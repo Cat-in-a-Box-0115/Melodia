@@ -206,8 +206,6 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Install libmpv
-        run: brew install mpv dylibbundler
       - name: Build DMG
         working-directory: src
         run: ./gradlew :desktopApp:packageReleaseDmg -PreleaseVersionName=${{ needs.sync.outputs.version }} --no-daemon
@@ -273,10 +271,9 @@ jobs:
           cat > notes.md <<EOF
           Melodia built from upstream \`${UPSTREAM_BRANCH}\` at **${{ needs.sync.outputs.upstream_tag }}** (\`${{ needs.sync.outputs.upstream_sha }}\`) plus this fork's changes:
 
-          - Native macOS (Apple Silicon) support: system traffic lights, Dock menu with playback controls, Melodia › Settings… (⌘,)
           - Fully hideable side panels with edge tabs that appear when the pointer nears the window edge
-          - English UI: Settings › System › 语言 / Language (restart to apply)
-          - Android: a setting for whether Previous restarts the current song first
+          - Windows installer supports in-place upgrades across port builds on the same upstream tag
+          - Signed Android port APK (\`com.lin0721.linmusic.port\`) + weekly multi-platform builds (upstream now ships official macOS, English UI, and borderless Windows fullscreen)
 
           **Android:** installs as a separate app next to the official Melodia. Updates install over the previous port build.
           **macOS:** if the DMG is missing, GitHub had no Mac runner free; a later run adds it. The app isn't notarized. After copying it to Applications, run \`xattr -dr com.apple.quarantine /Applications/Melodia.app\` once if macOS says it's damaged or can't be opened.

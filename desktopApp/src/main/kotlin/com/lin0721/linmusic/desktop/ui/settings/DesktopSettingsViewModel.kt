@@ -72,6 +72,7 @@ class DesktopSettingsViewModel(
     )
 
     val closeAction = desktopPreferences.closeAction.asState(CloseAction.TRAY)
+    val useSystemTitleBar = desktopPreferences.useSystemTitleBar.asState(false)
     val mediaKeysEnabled = desktopPreferences.mediaKeysEnabled.asState(true)
     val hotkeyMap = desktopPreferences.hotkeys.asState(HotkeyCombo.defaults)
     val renderBackend = desktopPreferences.renderBackend.asState(RenderBackend.AUTO)
@@ -84,8 +85,11 @@ class DesktopSettingsViewModel(
     val titleBarLayout = desktopPreferences.titleBarLayout.asState(TitleBarLayout.DEFAULT)
 
     val hotkeysSupported: Boolean = hotkeys.isSupported
+    val hotkeysUseSystemConfig: Boolean
+        get() = hotkeys.usesSystemConfiguration
     val failedHotkeys: StateFlow<Set<HotkeyAction>> = hotkeys.failed
     val mediaSessionAvailable: StateFlow<Boolean> = mediaSession.available
+    val mediaSessionRequiresToggle: Boolean = mediaSession.requiresStandaloneMediaKeyToggle
 
     val autoStartUnavailableReason: String?
         get() = autoStart.unavailableReason
@@ -128,6 +132,10 @@ class DesktopSettingsViewModel(
 
     fun updateCloseAction(action: CloseAction) {
         viewModelScope.launch { desktopPreferences.saveCloseAction(action) }
+    }
+
+    fun updateUseSystemTitleBar(enabled: Boolean) {
+        viewModelScope.launch { desktopPreferences.saveUseSystemTitleBar(enabled) }
     }
 
     fun updateRenderBackend(backend: RenderBackend) {
@@ -192,6 +200,8 @@ class DesktopSettingsViewModel(
     fun pauseHotkeys() = hotkeys.pause()
 
     fun resumeHotkeys() = hotkeys.resume()
+
+    fun openSystemHotkeyConfig() = hotkeys.openSystemConfiguration()
 
     fun updateAutoStart(enabled: Boolean) {
         if (autoStartUnavailableReason != null) return

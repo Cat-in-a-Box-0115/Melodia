@@ -650,7 +650,14 @@ private fun FullPlayerScreenContent(
     val lyricsCoverColors = LayoutCoverColors(colorPalette.base, colorPalette.textHighlight, colorPalette.palette)
 
     val title = currentTrack.title
-    val artist = currentTrack.artist
+    // 入口未传歌手名时，用已加载的歌曲详情兜底
+    val artist = currentTrack.artist.ifBlank {
+        songDetail?.ar
+            ?.map { it.name.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.joinToString(" / ")
+            .orEmpty()
+    }
     val qualityDisplay = rememberPlaybackInfoDisplay(viewModel, currentTrack.mediaId, podcast.isPodcast)
     val qualityLabel = qualityDisplay?.label
     LaunchedEffect(qualityDisplay == null) {
@@ -746,13 +753,9 @@ private fun FullPlayerScreenContent(
     val showInfoCards = pluginFullLayout?.frame?.cards != false
     val allCardsHidden = cardLayout.none { it.visible }
     val fillTail = MelodiaSpacing.md + navigationBarBottomPadding
-    val animatedCoverPadding by animateDpAsState(
-        targetValue = if (showMiniLyric) MelodiaSpacing.lg else 13.dp,
-        animationSpec = uiTween(durationMillis = 300, easing = FastOutSlowInEasing),
-        label = "cover_padding"
-    )
+    // 小歌词腾出的高度均分给各区块间距
     val animatedItemGap by animateDpAsState(
-        targetValue = if (showMiniLyric) 0.dp else 3.dp,
+        targetValue = if (showMiniLyric) 0.dp else MelodiaSpacing.sm,
         animationSpec = uiTween(durationMillis = 300, easing = FastOutSlowInEasing),
         label = "item_gap"
     )
@@ -1264,7 +1267,6 @@ private fun FullPlayerScreenContent(
                         qualityLabel = qualityLabel,
                         onQualityClick = { showQualityDetailSheet = true },
                         showMiniLyric = showMiniLyric,
-                        baseCoverPadding = animatedCoverPadding,
                         itemGap = animatedItemGap,
                         fillGap = if (allCardsHidden) fillGap else null,
                         fillTail = fillTail,
@@ -1616,7 +1618,8 @@ private fun FullPlayerScreenContent(
                 artists = artistPickerEntries,
                 onArtistClick = onArtistClick,
                 onDismiss = { artistPickerEntries = emptyList() },
-                onArtistEntityClick = onKugouArtistClick
+                onArtistEntityClick = onKugouArtistClick,
+                resolveAvatars = viewModel::resolveArtistAvatars
             )
         }
 
@@ -1651,6 +1654,7 @@ private fun FullPlayerScreenContent(
             showMiniLyric = showMiniLyric,
             mvBackgroundEnabled = mvBackgroundEnabled,
             isPodcast = podcast.isPodcast,
+            isCloudSong = matchedQueueItem?.cloudFileId != null,
             podcastProgress = queuePodcastProgress,
             currentPositionFlow = viewModel.playerManager.currentPosition,
             currentDurationMs = duration,

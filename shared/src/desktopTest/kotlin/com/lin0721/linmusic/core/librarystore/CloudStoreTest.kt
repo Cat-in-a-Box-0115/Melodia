@@ -186,6 +186,15 @@ class CloudStoreTest {
     }
 
     @Test
+    fun `增量合并时已有歌曲内容变化采用远端新数据`() {
+        val old = CloudContent(MusicPlatform.NETEASE, neteaseSongs = listOf(neteaseSong(1L), neteaseSong(2L)))
+        val refreshed = neteaseSong(1L).copy(artistIds = listOf(9L), albumId = 8L)
+        val merged = mergeCloudContent(old, CloudContent(MusicPlatform.NETEASE, neteaseSongs = listOf(refreshed, neteaseSong(2L))))
+        assertSame(refreshed, merged.neteaseSongs[0])
+        assertSame(old.neteaseSongs[1], merged.neteaseSongs[1])
+    }
+
+    @Test
     fun `删除乐观更新与失败回滚`() = runBlocking {
         val repo = FakeCloudRepo()
         val s1 = neteaseSong(10L, size = 400L)
@@ -340,7 +349,7 @@ class CloudStoreTest {
         )
         holder2.selectPlatform(MusicPlatform.KUGOU)
         val s2 = waitUntil { holder2.uiState.value as? PlatformCloudUiState.Success }
-        assertFalse(s2 is PlatformCloudUiState.Loading)
+        assertFalse(holder2.uiState.value is PlatformCloudUiState.Loading)
         assertEquals(2, s2.tracks.size)
 
         // 删除乐观移除 + 失败回滚

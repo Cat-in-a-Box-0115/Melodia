@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -128,7 +129,6 @@ import com.lin0721.linmusic.core.ui.icons.ChevronRight
 import com.lin0721.linmusic.core.ui.icons.Maximize
 import com.lin0721.linmusic.core.ui.icons.RestoreWindow
 import com.lin0721.linmusic.core.ui.theme.floatingOutline
-import com.lin0721.linmusic.desktop.app.isMac
 import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.desktop.data.TitleBarButton
 import com.lin0721.linmusic.desktop.data.TitleBarLayout
@@ -141,8 +141,10 @@ import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.DefaultMenuWidth
 import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
 import com.lin0721.linmusic.desktop.ui.components.DesktopTooltip
+import com.lin0721.linmusic.desktop.platform.isMacOs
 import com.lin0721.linmusic.desktop.ui.components.HoverReveal
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
+import com.lin0721.linmusic.desktop.ui.components.LocalWindowEffects
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
 import com.lin0721.linmusic.desktop.ui.components.MenuScope
@@ -206,6 +208,7 @@ internal fun WindowScope.TitleBar(
     titleBarTooltips: Map<TitleBarButton, String>,
     onTitleBarButtonClick: (TitleBarButton) -> Unit,
     isMaximized: Boolean,
+    isFullscreen: Boolean = false,
     searchQuery: String,
     searchPlaceholder: String,
     onSearchQueryChange: (String) -> Unit,
@@ -237,10 +240,53 @@ internal fun WindowScope.TitleBar(
     hasUpdate: Boolean,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    hideWindowControls: Boolean = false
 ) {
-    if (isMac) MacTitleBarChrome()
     val density = LocalDensity.current
+    val windowEffects = LocalWindowEffects.current
+    val startInsetPoints = remember(windowEffects) { windowEffects.titleBarStartInset() }
+    var screenScale by remember(window, startInsetPoints) {
+        mutableStateOf(
+            if (startInsetPoints > 0f) {
+                window.graphicsConfiguration?.defaultTransform?.scaleX?.toFloat() ?: 1f
+            } else {
+                1f
+            }
+        )
+    }
+    DisposableEffect(window, startInsetPoints) {
+        if (startInsetPoints <= 0f) return@DisposableEffect onDispose {}
+        val updateScale = {
+            val next = window.graphicsConfiguration?.defaultTransform?.scaleX?.toFloat() ?: 1f
+            if (next != screenScale) screenScale = next
+        }
+        val propertyListener = java.beans.PropertyChangeListener { updateScale() }
+        val componentListener = object : java.awt.event.ComponentAdapter() {
+            override fun componentMoved(e: java.awt.event.ComponentEvent) = updateScale()
+        }
+        window.addPropertyChangeListener("graphicsConfiguration", propertyListener)
+        window.addComponentListener(componentListener)
+        updateScale()
+        onDispose {
+            window.removePropertyChangeListener("graphicsConfiguration", propertyListener)
+            window.removeComponentListener(componentListener)
+        }
+    }
+    // 红绿灯与头像分别对齐下方面板的左右边缘；原生全屏时红绿灯随系统标题栏隐藏，两侧恢复默认留白
+    val windowButtonsLayout = remember(startInsetPoints, density, screenScale) {
+        if (startInsetPoints > 0f && screenScale > 0f) {
+            with(density) { DesktopDimens.PaneGap.toPx() / screenScale to DesktopDimens.TitleBarHeight.toPx() / screenScale }
+        } else null
+    }
+    LaunchedEffect(windowEffects, windowButtonsLayout) {
+        windowButtonsLayout?.let { (startX, barHeight) -> windowEffects.updateWindowButtonsLayout(startX, barHeight) }
+    }
+    val alignToPanes = startInsetPoints > 0f && !isFullscreen
+    val navigationStart = if (alignToPanes) {
+        DesktopDimens.PaneGap + with(density) { (startInsetPoints * screenScale).toDp() }
+    } else 12.dp
+    val trailingEnd = if (alignToPanes) DesktopDimens.PaneGap else 12.dp
     val editState = rememberTitleBarEditState(titleBarLayout)
     val baseLayout = if (editMode) editState.workingLayout else titleBarLayout
     val hiddenButtons = when {
@@ -368,8 +414,7 @@ internal fun WindowScope.TitleBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                // macOS 左上角为系统红绿灯让出位置
-                Modifier.padding(start = if (isMac) macTrafficLightsInset() else 12.dp),
+                Modifier.padding(start = navigationStart),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val desktop = S.desktop
@@ -466,12 +511,10 @@ internal fun WindowScope.TitleBar(
                     onRecentClick = onRecentClick,
                     onCloudClick = onCloudClick,
                     onSettingsClick = onSettingsClick,
-                    hasUpdate = hasUpdate
+                    hasUpdate = hasUpdate,
+                    endPadding = trailingEnd
                 )
-                // macOS 由系统红绿灯负责最小化、缩放与关闭
-                if (isMac) {
-                    Spacer(Modifier.width(12.dp))
-                } else {
+                if (!hideWindowControls) {
                     WindowControlButtons(isMaximized, onMinimize, onToggleMaximize, onClose)
                 }
             }
@@ -976,7 +1019,8 @@ private fun AvatarMenu(
     onRecentClick: () -> Unit,
     onCloudClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    hasUpdate: Boolean
+    hasUpdate: Boolean,
+    endPadding: Dp = 12.dp
 ) {
     var expanded by remember { mutableStateOf(false) }
     val strings = S
@@ -985,7 +1029,7 @@ private fun AvatarMenu(
     val settings = strings.settings
     val desktop = strings.desktop
     val current = accountEntries.firstOrNull { it.isCurrent && !it.isGuest }
-    Box(Modifier.padding(end = 12.dp)) {
+    Box(Modifier.padding(end = endPadding)) {
         Box(
             Modifier.size(32.dp).clip(CircleShape).background(DesktopColors.Surface).clickable { expanded = true },
             contentAlignment = Alignment.Center
@@ -1360,7 +1404,7 @@ private fun SearchBox(
                     )
                     if (isHovered && enabled && !isFocused) {
                         Spacer(Modifier.width(8.dp))
-                        SearchShortcutKey("Ctrl")
+                        SearchShortcutKey(if (isMacOs) "⌘" else "Ctrl")
                         Spacer(Modifier.width(3.dp))
                         SearchShortcutKey("F")
                     }

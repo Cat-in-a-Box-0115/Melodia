@@ -234,7 +234,7 @@ val desktopPlatformModule = module {
     single { LanLinkPreferences(store(PreferencesStores.LAN_LINK)) }
     single { LanLinkDesktopHost(get(), get(), get(), get(), ::desktopDeviceDisplayName) }
     single<ScriptSandboxFactory> { GraalScriptSandboxFactory() }
-    single { SpectrumHub() }
+    single { SpectrumHub(get()) }
     single<NativePluginHost> {
         DesktopNativePluginHost(get(), get(), get(), get(), safeMode = DesktopLaunchOptions.safeMode, spectrumFrames = get<SpectrumHub>().frames)
     }
@@ -279,7 +279,7 @@ val desktopPlatformModule = module {
             downloadPreferences.findVerifiedRecords(ids).mapTo(HashSet()) { it.songId } + audioCache.playableIds(ids)
         }
     }
-    single<LibraryPreferences> { DesktopLibraryPreferences() }
+    single<LibraryPreferences> { DesktopLibraryPreferences(store(DesktopLibraryPreferences.STORE_NAME)) }
     single {
         DesktopSongDownloader(
             downloadApi = get(),
@@ -411,6 +411,7 @@ val desktopPlatformModule = module {
         val engine = get<GraalAfpFingerprintEngine>()
         DesktopRecognition(
             get(), get(), get(), engine, get(), CoroutineScope(SupervisorJob() + Dispatchers.Main),
+            loopbackCapture = get(),
             warmUp = engine::warmUp,
             exclusiveOutput = get<SettingsPreferences>().exclusiveOutput
         )
@@ -497,7 +498,7 @@ val desktopViewModelModule = module {
     single { KugouFollowNewViewModel(get(), get(), get(), get(), get(), get(), get(), getOrNull()) }
     factory { KugouCategoryPlaylistsViewModel(get(), get(), get(), getOrNull()) }
     factoryOf(::StyleDetailViewModel)
-    factory { DailyRecommendViewModel(get(), get(), get(), get(), get(), getOrNull()) }
+    factory { DailyRecommendViewModel(get(), get(), get(), get(), get(), getOrNull(), artistAvatarResolver = getOrNull()) }
     singleOf(::PodcastHomeViewModel)
     factoryOf(::PodcastSubscribedViewModel)
     factoryOf(::PodcastCategoryViewModel)
@@ -570,7 +571,9 @@ val desktopViewModelModule = module {
             songQualityCache = getOrNull(),
             platformSearchRouter = getOrNull(),
             platformArtistRouter = getOrNull(),
-            libraryListStore = getOrNull()
+            libraryListStore = getOrNull(),
+            artistAvatarResolver = getOrNull(),
+            platformAlbumRepository = getOrNull()
         )
     }
     factoryOf(::PlaylistCategoryViewModel)
@@ -608,10 +611,37 @@ val desktopViewModelModule = module {
             settingsPreferences = getOrNull(),
             platformDiscoverRouter = getOrNull(),
             playlistContentStore = getOrNull(),
-            libraryListStore = getOrNull()
+            libraryListStore = getOrNull(),
+            artistAvatarResolver = getOrNull()
         )
     }
-    singleOf(::PlayerViewModel)
+    // 参数达到 Koin 构造引用的 22 个上限，显式列出避免后续新增参数静默置空
+    single {
+        PlayerViewModel(
+            loadLikedSongIdsUseCase = get(),
+            networkStateProvider = get(),
+            playerRepository = get(),
+            playbackRepository = get(),
+            artistRepository = get(),
+            commentRepository = get(),
+            songLikeRepository = get(),
+            songCollectDelegate = get(),
+            playerManager = get(),
+            userPreferences = get(),
+            settingsPreferences = get(),
+            resourceProvider = get(),
+            songDownloadManager = get(),
+            lyricsResolver = get(),
+            podcastPlayer = get(),
+            qqSongIdResolver = get(),
+            platformCommentRouter = getOrNull(),
+            platformDiscoverRouter = getOrNull(),
+            kugouArtistService = getOrNull(),
+            kugouTrackLinkResolver = getOrNull(),
+            libraryListStore = getOrNull(),
+            artistAvatarResolver = getOrNull()
+        )
+    }
     singleOf(::ListenTogetherViewModel)
     factoryOf(::RoomSongPickerViewModel)
     factoryOf(::MessageViewModel)

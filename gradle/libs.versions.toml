@@ -4,17 +4,18 @@ coreKtx = "1.10.1"
 junit = "4.13.2"
 junitVersion = "1.1.5"
 espressoCore = "3.5.1"
-lifecycleRuntimeKtx = "2.10.0"
+# 与 Compose 1.13.0 传递依赖的 lifecycle 2.11.0 对齐，避免 ViewModelStore.put ABI 不一致
+lifecycleRuntimeKtx = "2.11.0"
 activityCompose = "1.8.0"
-kotlin = "2.2.10"
+kotlin = "2.4.20"
 composeBom = "2026.02.01"
 okhttp = "4.12.0"
 retrofit = "2.11.0"
 kotlinxSerialization = "1.7.3"
 koin = "4.0.0"
 coil = "3.3.0"
-# 与 Compose BOM 2026.02.01（Compose 1.10）同代，且兼容 Kotlin 2.2.x
-composeMultiplatform = "1.10.3"
+# 配合 Kotlin 2.4.20 使用，桌面端同步缩放需此版本起支持
+composeMultiplatform = "1.13.0"
 glance = "1.2.0"
 media3 = "1.11.1"
 media = "1.7.0"
@@ -40,12 +41,15 @@ lyriconProvider = "0.1.70"
 orgJson = "20230227"
 room = "2.8.5"
 sqliteBundled = "2.6.2"
-ksp = "2.3.12"
+# KSP2 独立版本号，兼容 Kotlin 2.2.10+（含 2.4.20）
+ksp = "2.3.16"
 profileinstaller = "1.4.1"
 baselineprofile = "1.5.0"
 benchmarkMacroJunit4 = "1.5.0"
 uiautomator = "2.3.0"
 testRetry = "1.6.6"
+# 桌面端 Linux D-Bus（MPRIS / Portal / 托盘）
+dbusJava = "5.2.2"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -55,6 +59,9 @@ kotlinx-coroutines-swing = { group = "org.jetbrains.kotlinx", name = "kotlinx-co
 kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutinesSwing" }
 # 桌面端调用 libmpv
 jna = { group = "net.java.dev.jna", name = "jna", version.ref = "jna" }
+# 桌面端 Linux D-Bus
+dbus-java-core = { group = "com.github.hypfvieh", name = "dbus-java-core", version.ref = "dbusJava" }
+dbus-java-transport-native-unixsocket = { group = "com.github.hypfvieh", name = "dbus-java-transport-native-unixsocket", version.ref = "dbusJava" }
 jaudiotagger = { group = "net.jthink", name = "jaudiotagger", version.ref = "jaudiotagger" }
 # 桌面端 LX 插件脚本引擎（GraalJS）
 graal-polyglot = { group = "org.graalvm.polyglot", name = "polyglot", version.ref = "graalvm" }
