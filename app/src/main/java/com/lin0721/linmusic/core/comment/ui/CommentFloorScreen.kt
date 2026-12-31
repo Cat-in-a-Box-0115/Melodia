@@ -29,10 +29,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lin0721.linmusic.core.comment.commentAutoLoad
 import com.lin0721.linmusic.core.comment.domain.CommentComposerState
 import com.lin0721.linmusic.core.comment.domain.CommentFloorState
+import com.lin0721.linmusic.core.comment.visible
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.CommentItem
+import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.ui.components.LoadMoreError
 import com.lin0721.linmusic.core.ui.components.MelodiaButton
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -45,11 +49,13 @@ import androidx.compose.runtime.setValue
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.ArrowBack
+import org.koin.compose.koinInject
 
 // 楼层详情页：某条评论的完整子回复列表，全屏 overlay，内嵌底部回复输入栏
 @Composable
 fun CommentFloorScreen(
     floorState: CommentFloorState,
+    commentsState: CommentsState.Success?,
     currentUserId: Long?,
     composerState: CommentComposerState,
     onBack: () -> Unit,
@@ -66,6 +72,20 @@ fun CommentFloorScreen(
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val c = S.social.comment
+    val blockStore = koinInject<SettingsPreferences>().commentBlockStore
+    val blockCommenter = rememberBlockCommenter(blockStore)
+    val allowReply = commentsState?.canReply != false
+    fun deleteAction(comment: CommentItem): (() -> Unit)? =
+        if (commentsState?.canDeleteComment(comment, currentUserId) == true) {
+            { onDeleteClick(comment) }
+        } else null
+    fun blockAction(comment: CommentItem): (() -> Unit)? =
+        if (commentsState?.isOwnComment(comment, currentUserId) == true) null else {
+            {
+                if (replyTarget?.user == comment.user) replyTarget = null
+                blockCommenter(comment.user)
+            }
+        }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -94,7 +114,11 @@ fun CommentFloorScreen(
             )
         }
 
-        when (floorState) {
+        val visibleFloor = blockStore.visible(floorState)
+        LaunchedEffect(floorState, visibleFloor) {
+            if (floorState is CommentFloorState.Success && visibleFloor is CommentFloorState.Idle) onBack()
+        }
+        when (val floorState = visibleFloor) {
             is CommentFloorState.Idle -> Unit
             is CommentFloorState.Loading -> {
                 CommentFloorSkeleton(modifier = Modifier.weight(1f))
@@ -117,18 +141,20 @@ fun CommentFloorScreen(
             }
             is CommentFloorState.Success -> {
                 val listState = rememberLazyListState()
-                val shouldLoadMore by remember(listState) {
+                val shouldLoadMore by remember(listState, floorState.replies.size) {
                     derivedStateOf {
                         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                         // 1 条楼首评论 + 回复条数
                         lastVisible >= floorState.replies.size - 2
                     }
                 }
-                LaunchedEffect(shouldLoadMore, floorState.hasMore, floorState.isLoadingMore) {
-                    if (shouldLoadMore && floorState.hasMore && !floorState.isLoadingMore) {
-                        onLoadMore()
-                    }
-                }
+                val needsManualLoad = commentAutoLoad(
+                    listKey = floorState.ownerComment.commentId,
+                    nearEnd = shouldLoadMore,
+                    visibleCount = floorState.replies.size,
+                    canLoadMore = floorState.hasMore && !floorState.isLoadingMore && floorState.loadMoreError == null,
+                    onLoadMore = onLoadMore
+                )
 
                 LazyColumn(
                     state = listState,
@@ -141,6 +167,7 @@ fun CommentFloorScreen(
                         CommentRowItem(
                             comment = floorState.ownerComment,
                             isLikeClickable = isLikeClickable,
+                            allowReply = allowReply,
                             onLikeClick = { onLikeClick(floorState.ownerComment) },
                             onUserClick = onUserClick,
                             onReplyClick = {
@@ -152,9 +179,8 @@ fun CommentFloorScreen(
                                     focusRequester.requestFocus()
                                 }
                             },
-                            onDeleteClick = if (currentUserId != null && currentUserId > 0L && floorState.ownerComment.user.userId == currentUserId) {
-                                { onDeleteClick(floorState.ownerComment) }
-                            } else null
+                            onBlockClick = blockAction(floorState.ownerComment),
+                            onDeleteClick = deleteAction(floorState.ownerComment)
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = MelodiaSpacing.sm),
@@ -171,6 +197,7 @@ fun CommentFloorScreen(
                         CommentRowItem(
                             comment = reply,
                             isLikeClickable = isLikeClickable,
+                            allowReply = allowReply,
                             onLikeClick = { onLikeClick(reply) },
                             onUserClick = onUserClick,
                             onReplyClick = {
@@ -182,16 +209,20 @@ fun CommentFloorScreen(
                                     focusRequester.requestFocus()
                                 }
                             },
-                            onDeleteClick = if (currentUserId != null && currentUserId > 0L && reply.user.userId == currentUserId) {
-                                { onDeleteClick(reply) }
-                            } else null
+                            onBlockClick = blockAction(reply),
+                            onDeleteClick = deleteAction(reply)
                         )
                         HorizontalDivider(
                             modifier = Modifier.padding(vertical = MelodiaSpacing.sm),
                             color = MelodiaColors.Overlay.copy(alpha = 0.06f)
                         )
                     }
-                    if (floorState.hasMore) {
+                    val errorMessage = floorState.loadMoreError
+                    if (errorMessage != null) {
+                        item(key = "load_more_error") { LoadMoreError(errorMessage, onLoadMore) }
+                    } else if (needsManualLoad) {
+                        item(key = "blocked_page_hint") { BlockedPageHint(onLoadMore) }
+                    } else if (floorState.hasMore) {
                         item {
                             Box(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = MelodiaSpacing.md),
@@ -212,7 +243,7 @@ fun CommentFloorScreen(
                     }
                 }
 
-                CommentInputBar(
+                if (commentsState?.readOnly != true) CommentInputBar(
                     replyTarget = replyTarget,
                     composerState = composerState,
                     focusRequester = focusRequester,

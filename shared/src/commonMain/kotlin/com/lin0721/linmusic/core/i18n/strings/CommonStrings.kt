@@ -50,9 +50,12 @@ interface CommonStrings {
 
     val ffmpegDialogTitle: String
     val ffmpegConnecting: String
+    val decryptDialogTitle: String
+    val decryptRestartRequiredError: String
 
     val accountExpiredRelogin: String
     val kugouExpiredRelogin: String
+    val qqExpiredRelogin: String
     val switchedToNeteaseGuest: String
     val enteredLocalMode: String
     val switchAccountMessage: String
@@ -68,8 +71,10 @@ interface CommonStrings {
 
     val platformNetease: String
     val platformKugou: String
+    val platformQq: String
     val platformNeteaseFull: String
     val platformKugouFull: String
+    val platformQqFull: String
 
     val skinCannotOpenFile: String
     val skinNoReadPermission: String
@@ -91,9 +96,13 @@ interface CommonStrings {
     fun clipboardLoadingTitle(typeLabel: String): String
     fun ffmpegDialogMessage(codecLabel: String, sizeText: String?): String
     fun ffmpegDownloadingProgress(percent: Int, downloaded: String, total: String): String
+    fun decryptDialogMessage(sizeText: String?): String
     fun accountExpiredSwitched(nickname: String): String
+    fun accountExpiredRemoved(name: String): String
     fun kugouExpiredSwitched(name: String): String
+    fun qqExpiredSwitched(name: String): String
     fun kugouLoggedInToast(name: String): String
+    fun qqLoggedInToast(name: String): String
     fun platformUserFallback(platformLabel: String, uid: String): String
     fun switchedToAccount(name: String): String
     fun switchAccountTitle(targetName: String): String

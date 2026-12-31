@@ -95,9 +95,12 @@ object EnStrings : MelodiaStrings {
 
         override val ffmpegDialogTitle = "Decoder Required"
         override val ffmpegConnecting = "Connecting to download server…"
+        override val decryptDialogTitle = "Downloading QQ Music Decryptor"
+        override val decryptRestartRequiredError = "Component updated. Restart the app to apply."
 
         override val accountExpiredRelogin = "Session expired. Please sign in again"
         override val kugouExpiredRelogin = "Kugou session expired. Please sign in again"
+        override val qqExpiredRelogin = "QQ Music session expired. Please sign in again"
         override val switchedToNeteaseGuest = "Switched to NetEase Guest"
         override val enteredLocalMode = "Switched to Local Mode"
         override val switchAccountMessage = "Switching will clear your current playback queue."
@@ -113,8 +116,10 @@ object EnStrings : MelodiaStrings {
 
         override val platformNetease = "NetEase"
         override val platformKugou = "Kugou"
+        override val platformQq = "QQ Music"
         override val platformNeteaseFull = "NetEase Cloud Music"
         override val platformKugouFull = "Kugou Music"
+        override val platformQqFull = "QQ Music"
 
         override val skinCannotOpenFile = "Unable to open the selected file"
         override val skinNoReadPermission = "No permission to read the selected file"
@@ -146,13 +151,26 @@ object EnStrings : MelodiaStrings {
         override fun ffmpegDownloadingProgress(percent: Int, downloaded: String, total: String) =
             "Downloading… $percent% ($downloaded / $total)"
 
+        override fun decryptDialogMessage(sizeText: String?): String {
+            val sizeSuffix = sizeText?.let { " (~$it)" }.orEmpty()
+            return "Downloading the QQ Music audio decryptor$sizeSuffix. Playback will resume automatically once ready. Cancel to stop asking and play standard audio only."
+        }
+
         override fun accountExpiredSwitched(nickname: String) =
             "Session expired. Switched to $nickname"
+
+        override fun accountExpiredRemoved(name: String) =
+            "Session expired for $name. Account removed"
 
         override fun kugouExpiredSwitched(name: String) =
             "Kugou session expired. Switched to $name"
 
+        override fun qqExpiredSwitched(name: String) =
+            "QQ Music session expired. Switched to $name"
+
         override fun kugouLoggedInToast(name: String) = "Signed in to Kugou: $name"
+
+        override fun qqLoggedInToast(name: String) = "Signed in to QQ Music: $name"
 
         override fun platformUserFallback(platformLabel: String, uid: String) =
             "$platformLabel User $uid"
@@ -197,6 +215,8 @@ object EnStrings : MelodiaStrings {
         override val unauthorized = "Please sign in first."
         override val parse = "Failed to parse data."
         override val bizDefault = "Operation failed. Please try again."
+        override val kugouVerifyRequired = "Account verification is required. Please complete it in the official Kugou app and try again."
+        override val playlistWriteDenied = "Your QQ Music sign-in can no longer edit playlists. Please sign in to QQ Music again."
     }
 
     override val nav: NavStrings = object : NavStrings {
@@ -242,6 +262,7 @@ object EnStrings : MelodiaStrings {
         override val onboardingLocal = "Local"
         override val onboardingLoginNetease = "Sign in with NetEase"
         override val onboardingLoginKugou = "Sign in with Kugou"
+        override val onboardingLoginQq = "Sign in with QQ Music"
         override val onboardingBack = "Back"
 
         override fun playingOnDevice(deviceName: String) = "Playing on $deviceName"
@@ -251,6 +272,7 @@ object EnStrings : MelodiaStrings {
         override val settingsTitle = "Settings"
         override val searchPlaceholder = "Search settings"
         override val searchNoResult = "No matching settings found"
+        override val searchApproximateHint = "No exact match. Showing similar settings"
         override val generalSettingsGroup = "General"
         override val logoutCurrentAccount = "Sign Out"
         override val listSeparator = ", "
@@ -265,6 +287,7 @@ object EnStrings : MelodiaStrings {
         override val subMenuDownloadStorage = SettingsSubMenuText("Downloads & Storage", listOf("Downloads", "Storage"))
         override val subMenuNetwork = SettingsSubMenuText("Network", listOf("Connection", "Network Access", "LAN Link"))
         override val subMenuLyrics = SettingsSubMenuText("Lyrics", listOf("Full-Screen Lyrics", "Floating Lyrics", "External & System Lyrics", "Lyric Filters"))
+        override val subMenuAiGuide = SettingsSubMenuText("AI Listening Guide", listOf("API Config", "Auto Generate"))
         override val subMenuAppearance = SettingsSubMenuText("Appearance", listOf("Display", "Bottom Bar", "Player Layout", "Declutter"))
         override val subMenuSystem = SettingsSubMenuText("System & Integration", listOf("Lock Screen & Desktop", "Devices & Integration", "Immersive", "Plugins"))
         override val subMenuAbout = SettingsSubMenuText("About", listOf("Updates", "About & Licenses", "Diagnostics & Logs", "Acknowledgements"))
@@ -296,7 +319,7 @@ object EnStrings : MelodiaStrings {
         override val colorBrightness = "Brightness"
         override val invalidHexHint = "Enter a valid color in #RRGGBB format"
         override val lowContrastHint = "Low contrast with background; buttons and icons may be hard to read"
-        override val accentNeteaseRed = "NetEase Red"
+        override val accentFollowPlatform = "Match Platform"
         override val accentCoral = "Coral"
         override val accentAmber = "Amber"
         override val accentGreen = "Emerald"
@@ -388,6 +411,13 @@ object EnStrings : MelodiaStrings {
         override val playerModeAutoSubtitle = "Auto: Full screen in portrait, side panel in landscape"
         override val playerModeFullscreenSubtitle = "Full Screen: Tap to expand, Back to collapse"
         override val playerModePickerTitle = "Player Page Mode"
+        override val playerStyleTitle = "Player Style"
+        override val playerStyleLandscapeLabel = "Landscape"
+        override val playerStylePortraitLabel = "Portrait"
+        override val playerStyleCover = "Full cover"
+        override val playerStyleSleeve = "Sleeve"
+        override val playerStyleLyrics = "Lyrics first"
+        override val playerStyleFade = "Fading cover"
         override val sidePositionRight = "Right"
         override val sidePositionLeft = "Left"
         override val sidePositionPickerTitle = "Side Panel Position"
@@ -410,6 +440,13 @@ object EnStrings : MelodiaStrings {
         override val playlistTagsSubtitle = "Show curated playlist categories on the Search page"
         override val searchSuggestionTitle = "Search Autocomplete"
         override val searchSuggestionSubtitle = "Show query suggestions and matching artists/albums while typing"
+        override val blocklistTitle = "Blocklist"
+        override val blocklistHint = "Comments from these people are hidden. Tap to unblock"
+        override val blocklistEmpty = "Nobody is blocked. Block someone from the comment menu"
+        override val blocklistRemoveDesc = "Unblock"
+        override val blocklistManage = "Manage"
+        override fun blocklistSubtitle(count: Int) =
+            if (count > 0) "Blocked people: $count" else "People you block from the comment menu appear here"
 
         override val systemLockscreenTitle = "Lock Screen Controls"
         override val systemLockscreenSubtitle = "Show playback controls and lyrics on the lock screen"
@@ -426,67 +463,91 @@ object EnStrings : MelodiaStrings {
             SettingsSearchEntryText("account_accounts", "ACCOUNT", 0, "Accounts", "netease kugou account switch add sign out guest"),
             SettingsSearchEntryText("account_kugou_enabled", "ACCOUNT", 1, "Enable Kugou Music", "kugou platform toggle"),
             SettingsSearchEntryText("account_kugou_mode", "ACCOUNT", 1, "Kugou Client Mode", "lite standard appid"),
+            SettingsSearchEntryText("account_qq_enabled", "ACCOUNT", 1, "Enable QQ Music", "qq qqmusic tencent platform toggle"),
 
             SettingsSearchEntryText("local_scan_duration", "LOCAL_SCAN", 0, "Ignore Short Audio", "local filter ringtone voice memo duration"),
             SettingsSearchEntryText("local_scan_folders", "LOCAL_SCAN", 1, "Scan Folders", "local directory exclude scan"),
             SettingsSearchEntryText("local_scan_saf", "LOCAL_SCAN", 2, "Authorized Folders", "local add folder remove import lrc lyrics"),
 
-            SettingsSearchEntryText("playback_auto_play_next", "PLAYBACK", 0, "Auto-Play Recommended Tracks", "similar continuous playback"),
-            SettingsSearchEntryText("playback_with_others", "PLAYBACK", 0, "Play Simultaneously with Other Apps", "audio focus duck mix"),
-            SettingsSearchEntryText("playback_offload", "PLAYBACK", 0, "Hardware Audio Offload", "offload battery background"),
+            SettingsSearchEntryText("playback_auto_play_next", "PLAYBACK", 0, "Auto-Play Recommendations", "similar continuous playback recommended tracks"),
+            SettingsSearchEntryText("playback_with_others", "PLAYBACK", 0, "Play Alongside Other Apps", "audio focus duck mix simultaneously"),
+            SettingsSearchEntryText("playback_offload", "PLAYBACK", 0, "Hardware Audio Decoding", "offload battery background"),
             SettingsSearchEntryText("playback_exclusive_usb", "PLAYBACK", 0, "USB Exclusive Output", "usb dac exclusive external audio"),
-            SettingsSearchEntryText("playback_resume_interrupt", "PLAYBACK", 0, "Resume After External Audio", "interruption pause resume"),
-            SettingsSearchEntryText("playback_loudness", "PLAYBACK", 0, "Loudness Normalization", "volume balance replaygain"),
+            SettingsSearchEntryText("playback_resume_interrupt", "PLAYBACK", 0, "Resume After Interruption", "interruption pause resume external audio"),
+            SettingsSearchEntryText("playback_auto_play_startup", "PLAYBACK", 0, "Auto-Play on Startup", "startup auto play launch resume"),
+            SettingsSearchEntryText("playback_previous_restarts", "PLAYBACK", 0, "Previous Restarts Current Track", "previous restart beginning replay"),
+            SettingsSearchEntryText("playback_loudness", "PLAYBACK", 0, "Loudness Normalization (Experimental)", "volume balance replaygain"),
+            SettingsSearchEntryText("playback_equalizer", "PLAYBACK", 0, "Equalizer", "eq system audio effect frequency curve preset bass treble"),
             SettingsSearchEntryText("playback_crossfade", "PLAYBACK", 0, "Crossfade", "crossfade transition smart silence"),
+            SettingsSearchEntryText("playback_smart_crossfade", "PLAYBACK", 0, "Smart Crossfade (Experimental)", "smart crossfade transition experimental"),
+            SettingsSearchEntryText("playback_dynamic_cover", "PLAYBACK", 0, "Dynamic Cover", "dynamic cover animated motion player"),
+            SettingsSearchEntryText("playback_mv_background", "PLAYBACK", 0, "MV Background", "mv background player page video"),
+            SettingsSearchEntryText("playback_mv_resolution", "PLAYBACK", 0, "MV Background Quality", "mv background resolution quality 1080p 720p"),
+            SettingsSearchEntryText("playback_mv_display_mode", "PLAYBACK", 0, "MV Display Mode", "mv display mode background player fit fill"),
             SettingsSearchEntryText("playback_notification_buttons", "PLAYBACK", 0, "Notification Controls", "media notification custom order like dislike play mode lyrics sleep timer close seek"),
-            SettingsSearchEntryText("playback_ffmpeg", "PLAYBACK", 0, "ffmpeg Decoder", "alac flac ac3 dts codec component"),
+            SettingsSearchEntryText("playback_player_buttons", "PLAYBACK", 0, "Player Screen Buttons", "player screen buttons controls custom order"),
+            SettingsSearchEntryText("playback_ffmpeg", "PLAYBACK", 0, "FFmpeg Decoder", "alac flac ac3 dts codec component"),
+            SettingsSearchEntryText("playback_decrypt", "PLAYBACK", 0, "Encrypted Audio Decoder", "encrypted audio decoder component ncm kgm qmc"),
 
             SettingsSearchEntryText("quality_wifi", "QUALITY_SOURCES", 0, "Wi-Fi Streaming Quality", "wifi bitrate lossless"),
-            SettingsSearchEntryText("quality_mobile", "QUALITY_SOURCES", 0, "Cellular Streaming Quality", "mobile data cellular bitrate"),
+            SettingsSearchEntryText("quality_mobile", "QUALITY_SOURCES", 0, "Mobile Data Streaming Quality", "mobile data cellular bitrate"),
             SettingsSearchEntryText("quality_download", "QUALITY_SOURCES", 0, "Default Download Quality", "download quality podcast lossless"),
-            SettingsSearchEntryText("quality_download_fallback", "QUALITY_SOURCES", 0, "Fallback to Highest Available Quality", "download quality lossless downgrade fallback"),
+            SettingsSearchEntryText("quality_download_fallback", "QUALITY_SOURCES", 0, "Auto-download highest available quality", "download quality lossless downgrade fallback"),
             SettingsSearchEntryText("quality_show_actual", "QUALITY_SOURCES", 1, "Show Actual Quality", "player fullscreen"),
-            SettingsSearchEntryText("quality_show_max", "QUALITY_SOURCES", 1, "Show Max Track Quality", "badge list lossless hi-res master"),
-            SettingsSearchEntryText("source_search_aggregation", "QUALITY_SOURCES", 2, "Multi-Platform Search", "kugou kuwo qq music"),
+            SettingsSearchEntryText("quality_show_playback_source", "QUALITY_SOURCES", 1, "Show Playback Source", "playback source platform netease kugou qq"),
+            SettingsSearchEntryText("quality_show_max", "QUALITY_SOURCES", 1, "Show Max Song Quality", "badge list lossless hi-res master track"),
+            SettingsSearchEntryText("quality_show_vip_badge", "QUALITY_SOURCES", 1, "Show VIP Badge", "vip badge member icon label"),
+            SettingsSearchEntryText("quality_show_song_translation", "QUALITY_SOURCES", 1, "Show Song Translation", "translation translated title song name"),
+            SettingsSearchEntryText("source_search_aggregation", "QUALITY_SOURCES", 2, "Multi-platform Search", "kugou kuwo qq music"),
             SettingsSearchEntryText("source_fallback", "QUALITY_SOURCES", 2, "Auto Source Fallback", "unavailable vip match unlock"),
-            SettingsSearchEntryText("source_community_priority", "QUALITY_SOURCES", 2, "Prefer Community Sources", "lx unm priority"),
+            SettingsSearchEntryText("source_community_priority", "QUALITY_SOURCES", 2, "Prefer Community Scripts", "lx unm priority sources"),
             SettingsSearchEntryText("source_plugin_before_official", "QUALITY_SOURCES", 2, "Prefer Plugins Over Official", "priority official"),
-            SettingsSearchEntryText("source_community_plugins", "QUALITY_SOURCES", 3, "Community Source Plugins", "lx script import"),
-            SettingsSearchEntryText("source_remote_unm", "QUALITY_SOURCES", 4, "Remote UNM Server", "unblockneteasemusic server base url auto"),
+            SettingsSearchEntryText("source_community_plugins", "QUALITY_SOURCES", 3, "Enable Community Source Plugins", "lx script import"),
+            SettingsSearchEntryText("source_remote_unm", "QUALITY_SOURCES", 4, "Enable Remote UNM Service", "unblockneteasemusic server"),
+            SettingsSearchEntryText("source_remote_unm_url", "QUALITY_SOURCES", 4, "Remote Server Base URL", "unm remote server base url api"),
+            SettingsSearchEntryText("source_remote_unm_auto", "QUALITY_SOURCES", 4, "Server Auto Selection", "unm server auto selection mode"),
 
-            SettingsSearchEntryText("download_stream_cache", "DOWNLOAD_STORAGE", 0, "Cache While Streaming", "cache stream save"),
-            SettingsSearchEntryText("download_folder", "DOWNLOAD_STORAGE", 0, "Download Folder", "save location directory reset"),
-            SettingsSearchEntryText("download_scan_existing", "DOWNLOAD_STORAGE", 0, "Detect Downloaded Tracks", "scan local reinstall duplicate"),
+            SettingsSearchEntryText("download_stream_cache", "DOWNLOAD_STORAGE", 0, "Save While Streaming", "cache stream save"),
+            SettingsSearchEntryText("download_folder", "DOWNLOAD_STORAGE", 0, "Download Folder", "save location path directory reset"),
+            SettingsSearchEntryText("download_reset_folder", "DOWNLOAD_STORAGE", 0, "Reset Download Folder", "download folder path reset default"),
+            SettingsSearchEntryText("download_scan_existing", "DOWNLOAD_STORAGE", 0, "Scan Existing Downloads", "scan local reinstall duplicate detect downloaded tracks"),
             SettingsSearchEntryText("download_fuzzy_legacy_id", "DOWNLOAD_STORAGE", 0, "Fuzzy Legacy ID Matching", "detect downloaded legacy song id tag"),
             SettingsSearchEntryText("download_embed_lyrics", "DOWNLOAD_STORAGE", 0, "Embed Lyrics", "lyrics write audio file"),
-            SettingsSearchEntryText("download_ask_quality", "DOWNLOAD_STORAGE", 0, "Ask Quality Before Download", "download quality prompt dialog"),
+            SettingsSearchEntryText("download_ask_quality", "DOWNLOAD_STORAGE", 0, "Ask Quality Before Downloading", "download quality prompt dialog"),
             SettingsSearchEntryText("storage_clear_cache", "DOWNLOAD_STORAGE", 1, "Clear Cache", "storage space audio image log temp installer max cache"),
+            SettingsSearchEntryText("storage_video_cache", "DOWNLOAD_STORAGE", 1, "Video Cache", "video cache mv clear storage space"),
+            SettingsSearchEntryText("storage_max_video_cache", "DOWNLOAD_STORAGE", 1, "Max Video Cache Size", "video cache max limit size mv storage"),
+            SettingsSearchEntryText("storage_log_files", "DOWNLOAD_STORAGE", 1, "Log Files", "log files cache clear storage"),
 
             SettingsSearchEntryText("network_wifi_only", "NETWORK", 0, "Stream on Wi-Fi Only", "cellular mobile data"),
-            SettingsSearchEntryText("network_mobile_alert", "NETWORK", 0, "Cellular Playback Warning", "mobile data alert"),
+            SettingsSearchEntryText("network_mobile_alert", "NETWORK", 0, "Mobile Data Warning", "mobile data alert cellular playback"),
             SettingsSearchEntryText("network_real_ip", "NETWORK", 1, "Use Mainland China IP", "overseas ip region"),
-            SettingsSearchEntryText("network_lan_link", "NETWORK", 2, "LAN Link", "lan sync pair desktop pc playlist"),
+            SettingsSearchEntryText("network_lan_link", "NETWORK", 2, "LAN Sync", "lan sync pair desktop pc playlist link"),
             SettingsSearchEntryText("network_lan_keepalive", "NETWORK", 2, "Keep Alive in Background", "lan link notification background desktop"),
             SettingsSearchEntryText("network_lan_mode", "NETWORK", 2, "Linked Playback Mode", "single device independent lan link sync"),
 
-            SettingsSearchEntryText("lyrics_font_size", "LYRICS", 0, "Lyric Font Size", "fullscreen lyrics font"),
+            SettingsSearchEntryText("lyrics_font_size", "LYRICS", 0, "Lyric Font Size", "fullscreen lyrics font size"),
             SettingsSearchEntryText("lyrics_alignment", "LYRICS", 0, "Lyric Alignment", "center left align"),
             SettingsSearchEntryText("lyrics_karaoke_effect", "LYRICS", 0, "Word-by-Word Glow", "karaoke gradient animation"),
+            SettingsSearchEntryText("lyrics_spring_scroll", "LYRICS", 0, "Spring Physics Scrolling", "lyrics spring physics scroll animation"),
             SettingsSearchEntryText("lyrics_keep_screen_on", "LYRICS", 0, "Keep Screen On in Lyrics", "screen wake lock"),
-            SettingsSearchEntryText("lyrics_desktop", "LYRICS", 1, "Floating Desktop Lyrics", "overlay lock shadow bold"),
-            SettingsSearchEntryText("lyrics_super_lyric", "LYRICS", 2, "SuperLyric Live Lyrics", "status bar binder"),
-            SettingsSearchEntryText("lyrics_lyric_info", "LYRICS", 2, "LyricInfo System Lyrics", "lockscreen metadata"),
-            SettingsSearchEntryText("lyrics_bluetooth", "LYRICS", 2, "Car Bluetooth Lyrics", "avrcp bluetooth"),
-            SettingsSearchEntryText("lyrics_lyricon", "LYRICS", 2, "Lyricon Cast", "lyricon"),
-            SettingsSearchEntryText("lyrics_fluid_cloud", "LYRICS", 2, "Status Bar Lyric Capsule", "fluid cloud now bar live update"),
-            SettingsSearchEntryText("lyrics_flyme_status_bar", "LYRICS", 2, "Flyme Status Bar Lyrics", "flyme meizu status bar"),
-            SettingsSearchEntryText("lyrics_filter_enabled", "LYRICS", 3, "Enable Lyric Filters", "hide credits copyright regex keyword"),
+            SettingsSearchEntryText("lyrics_desktop", "LYRICS", 1, "Desktop Floating Lyrics", "overlay lock shadow bold"),
+            SettingsSearchEntryText("lyrics_floating_lock", "LYRICS", 1, "Lock Floating Lyrics", "floating lyrics lock unlock click through"),
+            SettingsSearchEntryText("lyrics_floating_shadow", "LYRICS", 1, "Text Shadow", "floating lyrics text shadow outline"),
+            SettingsSearchEntryText("lyrics_floating_bold", "LYRICS", 1, "Bold Text", "floating lyrics bold weight"),
+            SettingsSearchEntryText("lyrics_super_lyric", "LYRICS", 2, "SuperLyric Live Lyrics (Beta)", "status bar binder"),
+            SettingsSearchEntryText("lyrics_lyric_info", "LYRICS", 2, "LyricInfo System Lyrics (Beta)", "lockscreen metadata"),
+            SettingsSearchEntryText("lyrics_bluetooth", "LYRICS", 2, "Car Bluetooth Lyrics (Beta)", "avrcp bluetooth"),
+            SettingsSearchEntryText("lyrics_lyricon", "LYRICS", 2, "Lyricon Overlay Sync (Beta)", "lyricon cast"),
+            SettingsSearchEntryText("lyrics_fluid_cloud", "LYRICS", 2, "Status Bar Live Pill (Beta)", "fluid cloud now bar live update lyric capsule"),
+            SettingsSearchEntryText("lyrics_flyme_status_bar", "LYRICS", 2, "Flyme Status Bar Lyrics (Beta)", "flyme meizu status bar"),
+            SettingsSearchEntryText("lyrics_filter_enabled", "LYRICS", 3, "Filter Lyric Credits", "hide credits copyright regex keyword enable filters"),
             SettingsSearchEntryText("lyrics_filter_rules", "LYRICS", 3, "Edit Filter Rules", "import export reset"),
             SettingsSearchEntryText("lyrics_filter_amll", "LYRICS", 3, "Filter AMLL Lyrics", "ttml"),
             SettingsSearchEntryText("lyrics_filter_local", "LYRICS", 3, "Filter Local Lyrics", "local"),
 
             SettingsSearchEntryText("appearance_language", "APPEARANCE", 0, "Language", "language locale english chinese follow system"),
-            SettingsSearchEntryText("appearance_theme", "APPEARANCE", 0, "Theme & Color Mode", "dark light system accent dynamic monet"),
+            SettingsSearchEntryText("appearance_theme", "APPEARANCE", 0, "Theme & Color Mode", "dark light mode system accent dynamic monet"),
             SettingsSearchEntryText("appearance_skin", "APPEARANCE", 0, "Skins", "theme package skin"),
             SettingsSearchEntryText("appearance_font", "APPEARANCE", 0, "Fonts", "font import global title lyrics numbers"),
             SettingsSearchEntryText("appearance_ui_scale", "APPEARANCE", 0, "UI Scale", "display size zoom"),
@@ -495,17 +556,21 @@ object EnStrings : MelodiaStrings {
             SettingsSearchEntryText("appearance_track_index", "APPEARANCE", 0, "Show Track Numbers", "index number list"),
             SettingsSearchEntryText("appearance_liked_badge", "APPEARANCE", 0, "Always Show Liked Badge", "heart favorite song list"),
             SettingsSearchEntryText("appearance_bottom_bar", "APPEARANCE", 1, "Customize Bottom Bar", "navigation bar tabs icons"),
+            SettingsSearchEntryText("appearance_bottom_bar_gradient", "APPEARANCE", 1, "Gradient Bottom Bar", "bottom bar gradient transparent blur"),
             SettingsSearchEntryText("appearance_start_in_library", "APPEARANCE", 1, "Open Library on Launch", "cold start home"),
             SettingsSearchEntryText("appearance_player_mode", "APPEARANCE", 2, "Player Page Mode", "fullscreen side panel tablet landscape"),
+            SettingsSearchEntryText("appearance_player_style", "APPEARANCE", 2, "Player Style", "tablet landscape portrait full cover sleeve fading lyrics first"),
             SettingsSearchEntryText("appearance_side_position", "APPEARANCE", 2, "Side Panel Position", "left right"),
             SettingsSearchEntryText("appearance_side_pinned", "APPEARANCE", 2, "Pin Side Player", "back button"),
             SettingsSearchEntryText("appearance_home_recent_play", "APPEARANCE", 3, "Home Recently Played", "home declutter hide"),
             SettingsSearchEntryText("appearance_home_for_you", "APPEARANCE", 3, "Home For You", "home declutter charts personal fm radar roam"),
             SettingsSearchEntryText("appearance_home_search_btn", "APPEARANCE", 3, "Home Search Button", "home top bar search declutter"),
+            SettingsSearchEntryText("appearance_sidebar_message", "APPEARANCE", 3, "Sidebar Messages", "sidebar drawer messages notifications declutter"),
             SettingsSearchEntryText("appearance_search_default_kw", "APPEARANCE", 3, "Search Bar Suggestions", "search recommended keyword placeholder"),
             SettingsSearchEntryText("appearance_hot_search", "APPEARANCE", 3, "Trending Searches", "search hot ranking declutter"),
             SettingsSearchEntryText("appearance_playlist_tags", "APPEARANCE", 3, "Playlist Categories", "search playlist tags declutter"),
             SettingsSearchEntryText("appearance_search_suggestion", "APPEARANCE", 3, "Search Autocomplete", "search suggestions autocomplete declutter"),
+            SettingsSearchEntryText("appearance_blocklist", "APPEARANCE", 3, "Blocklist", "comment block hide unblock"),
 
             SettingsSearchEntryText("system_lockscreen", "SYSTEM", 0, "Lock Screen Controls", "lockscreen controls"),
             SettingsSearchEntryText("system_car_mode", "SYSTEM", 1, "Car Mode Auto-Play", "bluetooth car auto play"),
@@ -515,12 +580,20 @@ object EnStrings : MelodiaStrings {
             SettingsSearchEntryText("system_plugins", "SYSTEM", 3, "Plugins", "extensions commands plugin directory"),
 
             SettingsSearchEntryText("about_check_update", "ABOUT", 0, "Check for Updates", "version github beta prerelease auto"),
+            SettingsSearchEntryText("about_auto_check_update", "ABOUT", 0, "Auto-Check for Updates", "version auto update check"),
+            SettingsSearchEntryText("about_prerelease_channel", "ABOUT", 0, "Receive Beta Updates", "beta prerelease preview update channel"),
             SettingsSearchEntryText("about_repo", "ABOUT", 1, "Repository", "github source code"),
-            SettingsSearchEntryText("about_qq_group", "ABOUT", 1, "QQ Community", "qq group feedback"),
+            SettingsSearchEntryText("about_qq_group", "ABOUT", 1, "QQ Group", "qq group feedback community"),
             SettingsSearchEntryText("about_licenses", "ABOUT", 1, "Open Source Licenses", "license gpl gplv3 libusb"),
             SettingsSearchEntryText("about_log_level", "ABOUT", 2, "Log Level", "diagnostics debug"),
             SettingsSearchEntryText("about_export_logs", "ABOUT", 2, "Export & Share Logs", "feedback bug report"),
-            SettingsSearchEntryText("about_credits", "ABOUT", 3, "Acknowledgements", "credits open source")
+            SettingsSearchEntryText("about_save_logs_local", "ABOUT", 2, "Save Logs Locally", "log local save export diagnostics"),
+            SettingsSearchEntryText("about_clear_logs", "ABOUT", 2, "Clear Log Files", "log clear delete clean diagnostics"),
+            SettingsSearchEntryText("about_credits", "ABOUT", 3, "Acknowledgements", "credits open source"),
+
+            SettingsSearchEntryText("ai_guide_config", "AI_GUIDE", 0, "AI Listening Guide API", "ai guide classical openai api key model base url test connection"),
+            SettingsSearchEntryText("ai_guide_auto_generate", "AI_GUIDE", 1, "Auto-generate on track change", "ai guide auto track change"),
+            SettingsSearchEntryText("ai_guide_web_search", "AI_GUIDE", 1, "Web search", "ai guide web search online")
         )
 
         override fun accentSelectedDesc(name: String) = "$name, selected"
@@ -551,6 +624,9 @@ object EnStrings : MelodiaStrings {
 
         override fun playerModeSideSubtitle(positionLabel: String) =
             "Side Panel: Docked on the ${positionLabel.lowercase()}, beside content"
+
+        override fun playerStyleSummary(landscapeLabel: String, portraitLabel: String) =
+            "Landscape: $landscapeLabel · Portrait: $portraitLabel"
 
         override fun sidePlayerPositionTitle(positionLabel: String) = "Side Panel Position: $positionLabel"
 
@@ -588,6 +664,20 @@ object EnStrings : MelodiaStrings {
         override val widgetDailyEmpty = "No Daily Picks available"
         override val widgetActionTimeout = "Request timed out. Please try again."
         override val widgetHeartModeFailed = "Failed to start Heartbeat Mode"
+        override val widgetRecognitionLabel = "Identify"
+        override val widgetRecognitionDescription = "Identify playing audio or via microphone"
+        override val widgetRecognitionIdleSubtitle = "Identify what is playing nearby"
+        override val widgetRecognitionTapCapture = "Tap to listen"
+        override val widgetRecognitionListening = "Listening…"
+        override val widgetRecognitionListeningStatus = "Listening"
+        override val widgetRecognitionListeningDetail = "Listening to device audio…"
+        override val widgetRecognitionCapturing = "Capturing"
+        override val widgetRecognitionStop = "Stop"
+        override val widgetRecognitionCaptureBtn = "Device Audio"
+        override val widgetRecognitionCaptureShort = "Audio"
+        override val widgetRecognitionMicBtn = "Mic"
+        override val widgetRecognitionFoundLabel = "Match Found"
+        override val widgetRecognitionSongNotFound = "Recognized track not found"
 
         override val recognitionTileLabel = "Identify"
         override val recognitionProgressChannelName = "Song Recognition Progress"
@@ -651,5 +741,6 @@ object EnStrings : MelodiaStrings {
         override fun lanLinkConnectedText(peerName: String) = "Connected to $peerName"
 
         override fun widgetHeartModeStarted(songName: String) = "Heartbeat Mode started from \"$songName\""
+        override fun widgetRecognitionLast(songText: String) = "Last: $songText"
     }
 }

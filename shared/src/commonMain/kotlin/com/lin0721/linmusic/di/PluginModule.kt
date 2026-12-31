@@ -31,6 +31,8 @@ import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.source.AudioSourceProvider
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.source.SourcePreferences
+import com.lin0721.linmusic.feature.cloud.data.CloudApi
+import com.lin0721.linmusic.feature.cloud.data.fetchCloudFile
 import kotlinx.coroutines.flow.first
 import org.koin.core.module.Module
 import org.koin.core.qualifier.named
@@ -110,11 +112,7 @@ fun pluginModule(directory: Scope.() -> File): Module = module {
                 }
             },
             isPlatformEnabled = { platform ->
-                if (platform == MusicPlatform.KUGOU) {
-                    scope.getOrNull<SettingsPreferences>()?.kugouPlatformEnabled?.first() ?: true
-                } else {
-                    true
-                }
+                scope.getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()?.isEnabled(platform) ?: true
             },
             playerUrlFallback = { id, level ->
                 runCatching {
@@ -124,7 +122,8 @@ fun pluginModule(directory: Scope.() -> File): Module = module {
             },
             downgradeFallbackEnabled = {
                 scope.getOrNull<SettingsPreferences>()?.downloadFallbackHighestQuality?.first() ?: false
-            }
+            },
+            cloudFile = { songId, cloudFileId -> scope.get<CloudApi>().fetchCloudFile(songId, cloudFileId) }
         )
     }
     single {

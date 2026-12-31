@@ -74,10 +74,11 @@ internal fun Workspace(
     val edgeHover = remember { EdgeHoverState() }
     BoxWithConstraints(modifier.trackEdgeHover(edgeHover)) {
         val available = maxWidth - DesktopDimens.PaneGap * 2
-        // 无曲目时下载面板、歌单评论与设备面板也要能打开，右侧栏只承载它们
+        // 无曲目时下载面板、歌单/单曲评论与设备面板也要能打开，右侧栏只承载它们
         val hasTrack = hasNowPlaying ||
             dockOverlay == DockOverlay.Downloads ||
             dockOverlay == DockOverlay.PlaylistComments ||
+            dockOverlay == DockOverlay.SongComments ||
             dockOverlay == DockOverlay.Devices
         // 收起的侧栏完全让出空间，指针贴近边缘时才浮出拉手
         val dockShown = hasTrack && (dockOpen || dockOverlay != null)
@@ -124,14 +125,15 @@ internal fun Workspace(
                         }
                     },
                     viewMode = pane.libraryViewMode,
-                    onViewModeChange = state::setLibraryViewMode,
-                    onFilterToggle = state::toggleLibraryFilter,
+                    expandedViewMode = pane.libraryExpandedViewMode,
+                    onViewModeChange = { targetMode, viewMode -> state.setLibraryViewMode(viewMode, targetMode) },
+                    onFilterSelect = state::selectLibraryFilter,
                     onSortOrderChange = state::setLibrarySortOrder,
                     extras = LibraryExtrasEntry(
                         localProvider = { deps.localMusic },
                         cloudProvider = { deps.cloudMusic },
                         selected = state.libraryExtra,
-                        onToggle = state::toggleLibraryExtra,
+                        onSelect = state::selectLibraryExtra,
                         onOpenLocal = state::openLocalPlaylist,
                         onOpenCloud = state::openCloud
                     ),
@@ -177,7 +179,9 @@ internal fun Workspace(
                     onCloseOverlay = state::closeOverlay,
                     onOpenComments = { state.toggleOverlay(DockOverlay.Comments) },
                     playlistComments = state.playlistComments,
+                    songComments = state.songCommentsHost,
                     onOpenLyricsView = state::openLyricsView,
+                    onOpenLyricsGuide = state::openLyricsGuide,
                     onOpenLyricsFullscreen = state::openLyricsFullscreen,
                     onOpenChange = state::setDockOpen,
                     controller = deps.playbackController,
@@ -188,7 +192,9 @@ internal fun Workspace(
                     onResizeEnd = pane::endDockDrag,
                     lanLink = deps.lanLink,
                     remoteCoordinator = deps.remoteCoordinator,
-                    dlnaCastManager = deps.dlnaCastManager
+                    dlnaCastManager = deps.dlnaCastManager,
+                    aiGuideViewModel = deps.aiGuideViewModel,
+                    aiGuideConfigStore = deps.aiGuideConfigStore
                 )
             }
         }
@@ -207,7 +213,9 @@ internal fun Workspace(
             settingsPreferences = deps.settingsPreferences,
             desktopPreferences = deps.desktopPreferences,
             isFullscreen = isFullscreen,
-            onClose = state::closeLyricsView
+            onClose = state::closeLyricsView,
+            aiGuideViewModel = deps.aiGuideViewModel,
+            aiGuideConfigStore = deps.aiGuideConfigStore
         )
         // 全屏歌词盖住了右侧栏，队列、设备等面板在它之上浮出
         if (lyricsView.isOpen && dockOpen && dockOverlay != null) {
@@ -217,6 +225,7 @@ internal fun Workspace(
                 playerViewModel = deps.playerViewModel,
                 songActions = deps.songActions,
                 playlistComments = state.playlistComments,
+                songComments = state.songCommentsHost,
                 audioOutput = audioOutput,
                 downloader = deps.downloader,
                 onClose = state::closeOverlay,

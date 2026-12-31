@@ -67,8 +67,6 @@ class RemotePlaybackController(
     private val _queue = MutableStateFlow<List<QueueItem>>(emptyList())
     override val queue: StateFlow<List<QueueItem>> = _queue.asStateFlow()
 
-    override val intelligencePreferred: StateFlow<Boolean> = MutableStateFlow(false)
-
     override val currentQueueItem: StateFlow<QueueItem?> =
         combine(_queue, _currentIndex) { items, index ->
             if (index in items.indices) items[index] else null
@@ -241,7 +239,7 @@ class RemotePlaybackController(
                 items = kept.map { it.second },
                 startIndex = mappedStart,
                 playContext = playContext,
-                source = source,
+                source = source?.sanitizedForLanLink(),
                 startPositionMs = startPositionMs
             )
         )
@@ -432,7 +430,13 @@ class RemotePlaybackController(
     }
 
     override fun switchPersonalFmMode(mode: PersonalFmMode) {
-        sendCommand(LanLinkMessage.RemoteCommand(RemoteCommandAction.SWITCH_FM_MODE, personalFmMode = mode))
+        val cmd = if (mode.platform == MusicPlatform.NETEASE) {
+            LanLinkMessage.RemoteCommand(RemoteCommandAction.SWITCH_FM_MODE, personalFmMode = mode)
+        } else {
+            // 非网易模式走字符串键，避免旧版本解码新枚举值报错
+            LanLinkMessage.RemoteCommand(RemoteCommandAction.SWITCH_FM_MODE, personalFmMode = null, fmModeKey = mode.key)
+        }
+        sendCommand(cmd)
     }
 
     override fun switchPersonalFmPlatform(platform: MusicPlatform) {

@@ -64,6 +64,7 @@ interface LibraryStrings {
     val recentPlaySubtitle: String
     val toastPlaylistCreated: String
     val toastKugouDisabled: String
+    val toastQqDisabled: String
     val toastPlatformCreatePlaylistUnsupported: String
     val toastLoginSyncingLibrary: String
     val toastPlaylistOrderSaved: String
@@ -101,5 +102,6 @@ interface LibraryStrings {
     fun kugouCollectedPlaylistSubtitle(owner: String): String
     fun kugouPlaylistSubtitle(owner: String): String
     fun toastPinned(title: String): String
+    fun toastPinnedLocalOnly(title: String): String
     fun toastUnpinned(title: String): String
 }

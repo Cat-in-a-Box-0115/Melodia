@@ -30,7 +30,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -88,11 +91,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
+import com.lin0721.linmusic.core.aiguide.AiGuideConfig
+import com.lin0721.linmusic.core.aiguide.AiGuideConfigStore
+import com.lin0721.linmusic.core.aiguide.toAiGuideTrack
 import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.desktop.ui.settings.SettingsCategory
 import com.lin0721.linmusic.core.model.Album
 import com.lin0721.linmusic.core.model.Artist
 import com.lin0721.linmusic.core.player.NowPlaying
@@ -155,6 +164,7 @@ import com.lin0721.linmusic.feature.player.presentation.lyricsPlaceholder
 import com.lin0721.linmusic.feature.player.presentation.secondaryText
 import com.lin0721.linmusic.feature.player.ui.PlayerViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flowOf
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
@@ -163,6 +173,7 @@ import com.lin0721.linmusic.core.ui.icons.CloseFullscreen
 import com.lin0721.linmusic.core.ui.icons.Fullscreen
 import com.lin0721.linmusic.core.ui.icons.FullscreenExit
 import com.lin0721.linmusic.core.ui.icons.Share
+import com.lin0721.linmusic.core.ui.icons.Sparkle
 import com.lin0721.linmusic.core.ui.icons.Tune
 
 internal const val LYRICS_OVERLAY_SLIDE_MS = 300
@@ -176,15 +187,15 @@ internal const val CHROME_ANIM_MS = 250
 private const val MOVE_THRESHOLD_PX = 2f
 private const val BLUR_FULL_DISTANCE = 3
 
-// 当前行落在视口自上而下的这个比例处
-private const val ANCHOR_FRACTION = 0.38f
-
 // 歌词列占整体宽度的比例，居中
 private const val COLUMN_WIDTH_FRACTION = 0.72f
 private val EdgeFade = 48.dp
+private val UpperEdgeFade = 24.dp
 private val LightTopTintHeight = 360.dp
 private val HeaderButtonSize = 32.dp
 private val HeaderTopPadding = 16.dp
+// 封面随窗口连续变化，固定请求尺寸避免反复换缩略图
+private val LyricsCoverRequest = 640.dp
 // 歌名行底边：阴影到此为止，歌词区也从这里起算（与顶栏下半部分重叠）
 private val HeaderTitleRowBottom = HeaderTopPadding + HeaderButtonSize
 private val InactiveColor: Color @Composable @ReadOnlyComposable get() = LocalImmersiveColors.current.let { if (it.onLight) it.inactive else it.content.copy(alpha = 0.55f) }
@@ -199,8 +210,18 @@ fun LyricsViewOverlay(
     desktopPreferences: DesktopPreferences,
     isFullscreen: Boolean,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    aiGuideViewModel: AiGuideViewModel? = null,
+    aiGuideConfigStore: AiGuideConfigStore? = null
 ) {
+    val aiGuideConfig by (aiGuideConfigStore?.config ?: remember { flowOf(AiGuideConfig()) }).collectAsState(initial = null)
+    val isAiGuideConfigured = aiGuideConfig?.isConfigured == true
+    LaunchedEffect(aiGuideConfig, state.guideMode) {
+        val config = aiGuideConfig
+        if (config != null && !config.isConfigured && state.guideMode) {
+            state.guideMode = false
+        }
+    }
     AnimatedVisibility(
         visible = state.isOpen,
         modifier = modifier,
@@ -218,7 +239,15 @@ fun LyricsViewOverlay(
         // 详情属于当前曲目时才可跳转，切歌瞬间的旧详情不能指向上一首的专辑
         val ownDetail = detail.songDetail?.takeIf { it.id == track.songId }
         val album = ownDetail?.al?.takeIf { it.id > 0 && it.name.isNotBlank() }
-        val artists = if (ownDetail != null) detail.artists.map { Artist(id = it.artistId, name = it.artistName) } else emptyList()
+        // QQ 曲目没有网易云详情，歌手与专辑改用规范 id 跳转
+        val ownsEntities = detail.songId == track.songId
+        val albumEntityId = detail.albumEntityId?.takeIf { ownsEntities }
+        val artistEntityIds = if (ownsEntities) detail.artistEntityIds else emptyMap()
+        val artists = if (ownDetail != null || artistEntityIds.isNotEmpty()) {
+            detail.artists.map { Artist(id = it.artistId, name = it.artistName) }
+        } else {
+            emptyList()
+        }
         val (settings, actions) = rememberLyricsViewSettings(settingsPreferences, desktopPreferences)
         val pluginSpec = LocalPlayerLayouts.current[PlayerLayoutArea.DESKTOP_LYRICS_VIEW]
         val plugin = pluginSpec?.let { LyricsPlugin(it, rememberPlaybackParts(controller, playerViewModel)) }
@@ -239,6 +268,7 @@ fun LyricsViewOverlay(
             currentIndex = currentIndex,
             lines = detail.lyrics,
             isLoading = detail.isLyricsLoading,
+            lyricsSettled = detail.areLyricsSettledFor(track.songId),
             primaryIndex = primaryIndex,
             activeIndices = activeIndices,
             settings = settings,
@@ -251,12 +281,18 @@ fun LyricsViewOverlay(
             pointerInWindow = state.pointerInWindow,
             album = album,
             artists = artists,
+            albumEntityId = albumEntityId,
+            artistEntityIds = artistEntityIds,
             volume = volume,
             lastAudibleVolume = lastAudibleVolume,
             onVolumeChange = { desktopController?.setVolume(it) },
             onSeek = playerViewModel::seekToTime,
             onToggleFullscreen = state::toggleFullscreen,
-            onClose = onClose
+            onClose = onClose,
+            guideMode = state.guideMode,
+            onGuideModeChange = { state.guideMode = it },
+            aiGuideViewModel = aiGuideViewModel,
+            isAiGuideConfigured = isAiGuideConfigured
         )
     }
 }
@@ -295,13 +331,20 @@ private fun LyricsViewContent(
     pointerInWindow: Boolean,
     album: Album?,
     artists: List<Artist>,
+    albumEntityId: String?,
+    artistEntityIds: Map<Long, String>,
     onSeek: (Long) -> Unit,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
     plugin: LyricsPlugin? = null,
     volume: Int? = null,
     lastAudibleVolume: Int = 0,
-    onVolumeChange: (Int) -> Unit = {}
+    onVolumeChange: (Int) -> Unit = {},
+    lyricsSettled: Boolean = false,
+    guideMode: Boolean = false,
+    onGuideModeChange: (Boolean) -> Unit = {},
+    aiGuideViewModel: AiGuideViewModel? = null,
+    isAiGuideConfigured: Boolean = false
 ) {
     // 深色与移动端全屏歌词同一配方；浅色下封面浅调铺底配深字
     val base = rememberCoverBase(track.artworkUri)
@@ -322,10 +365,39 @@ private fun LyricsViewContent(
         }
     }
 
+    val podcast by playerViewModel.podcastState.collectAsState()
     var settingsOpen by remember { mutableStateOf(false) }
+    val isCurrentPodcast = (currentQueueItem?.radioId ?: 0L) > 0L ||
+        (currentQueueItem?.songId == track.songId && podcast.isPodcast)
+    val guideTrack = remember(currentQueueItem, isCurrentPodcast) {
+        currentQueueItem?.toAiGuideTrack()?.takeIf { !isCurrentPodcast }
+    }
+    val showGuideButton = aiGuideViewModel != null && isAiGuideConfigured && guideTrack != null
+    LaunchedEffect(guideTrack, guideMode) {
+        if (guideMode && guideTrack == null) {
+            onGuideModeChange(false)
+        }
+    }
+    val latestGuideTrack by rememberUpdatedState(guideTrack)
+    // 队列先于播放信息更新，两者一致时歌词状态才属于当前曲目
+    val guideLyricsSettled = lyricsSettled && currentQueueItem?.songId == track.songId
+    LaunchedEffect(aiGuideViewModel, guideMode, showGuideButton, guideTrack, guideLyricsSettled) {
+        aiGuideViewModel?.setSlotVisible(
+            slot = AiGuideSlot.LYRICS_VIEW,
+            visible = guideMode && showGuideButton,
+            track = guideTrack,
+            lyricsSettled = guideLyricsSettled
+        )
+    }
+    DisposableEffect(aiGuideViewModel) {
+        onDispose {
+            aiGuideViewModel?.setSlotVisible(AiGuideSlot.LYRICS_VIEW, visible = false, track = latestGuideTrack)
+        }
+    }
+    val guideUiState = aiGuideViewModel?.uiState?.collectAsState()?.value
     // 右键更多菜单的窗口坐标
     var moreMenuAnchor by remember { mutableStateOf<Offset?>(null) }
-    val keepControlsVisible = settingsOpen || moreMenuAnchor != null
+    val keepControlsVisible = settingsOpen || moreMenuAnchor != null || guideMode
     var moveTick by remember { mutableIntStateOf(0) }
     // 点击空白处手动收起后，鼠标移动不再唤出，只能再点一次
     var manuallyHidden by remember { mutableStateOf(false) }
@@ -403,28 +475,45 @@ private fun LyricsViewContent(
                 }
         ) {
             val motion = LocalUiMotion.current
-            val renderLyricsBody: @Composable (LyricsPage, Boolean, Modifier) -> Unit = { shown, isCurrentPage, bodyModifier ->
-                Box(bodyModifier) {
-                    when (lyricsPlaceholder(shown.lines, shown.isLoading)) {
-                        LyricsPlaceholder.Loading -> CircularProgressIndicator(
-                            color = LocalImmersiveColors.current.content,
-                            modifier = Modifier.align(Alignment.Center).size(28.dp),
-                            strokeWidth = 2.dp
-                        )
-                        LyricsPlaceholder.Empty -> Placeholder(S.player.lyrics.noLyrics)
-                        LyricsPlaceholder.PureMusic -> Placeholder(S.player.lyrics.pureMusicEnjoy)
-                        null -> LyricsList(
-                            lines = shown.lines,
-                            primaryIndex = if (isCurrentPage) primaryIndex else -1,
-                            activeIndices = if (isCurrentPage) activeIndices else emptySet(),
-                            settings = settings,
-                            isPlaying = isPlaying,
-                            clock = clock,
-                            onSeek = onSeek,
-                            frozen = !isCurrentPage,
-                            onScrolledUnderHeaderChange = { listScrolledUnderHeader = it },
-                            lyricsStyle = plugin?.spec?.frame?.lyricsStyle
-                        )
+            val navigator = LocalDesktopNavigator.current
+            val renderGuideBody: @Composable (Modifier, Dp) -> Unit = { bodyModifier, topInset ->
+                if (aiGuideViewModel != null && guideUiState != null) {
+                    AiGuideContent(
+                        uiState = guideUiState,
+                        onGenerate = { aiGuideViewModel.generate(force = false) },
+                        onRegenerate = { aiGuideViewModel.generate(force = true) },
+                        onOpenSettings = { navigator.openSettings(SettingsCategory.AiGuide.name) },
+                        topInset = topInset,
+                        modifier = bodyModifier
+                    )
+                }
+            }
+            val renderLyricsBody: @Composable (LyricsPage, Boolean, Modifier, Dp) -> Unit = { shown, isCurrentPage, bodyModifier, guideTopInset ->
+                if (guideMode && showGuideButton) {
+                    renderGuideBody(bodyModifier, guideTopInset)
+                } else {
+                    Box(bodyModifier) {
+                        when (lyricsPlaceholder(shown.lines, shown.isLoading)) {
+                            LyricsPlaceholder.Loading -> CircularProgressIndicator(
+                                color = LocalImmersiveColors.current.content,
+                                modifier = Modifier.align(Alignment.Center).size(28.dp),
+                                strokeWidth = 2.dp
+                            )
+                            LyricsPlaceholder.Empty -> Placeholder(S.player.lyrics.noLyrics)
+                            LyricsPlaceholder.PureMusic -> Placeholder(S.player.lyrics.pureMusicEnjoy)
+                            null -> LyricsList(
+                                lines = shown.lines,
+                                primaryIndex = if (isCurrentPage) primaryIndex else -1,
+                                activeIndices = if (isCurrentPage) activeIndices else emptySet(),
+                                settings = settings,
+                                isPlaying = isPlaying,
+                                clock = clock,
+                                onSeek = onSeek,
+                                frozen = !isCurrentPage,
+                                onScrolledUnderHeaderChange = { listScrolledUnderHeader = it },
+                                lyricsStyle = plugin?.spec?.frame?.lyricsStyle
+                            )
+                        }
                     }
                 }
             }
@@ -455,13 +544,22 @@ private fun LyricsViewContent(
                     // 非当前曲目的页（滑出中或等待新歌词）不跟随新歌进度，也不提供专辑/歌手跳转
                     val isCurrentPage = shown.trackKey == currentTrackKey
                     if (!standalonePage) {
-                        renderLyricsBody(shown, isCurrentPage, Modifier.fillMaxSize())
+                        renderLyricsBody(shown, isCurrentPage, Modifier.fillMaxSize(), 0.dp)
                     } else {
                         val pageBase = rememberCoverBase(shown.track.artworkUri)
                         val pageImmersive = rememberLyricsViewColors(pageBase)
                         ImmersiveSurface(pageImmersive) {
                             Box(Modifier.fillMaxSize().immersiveBackdrop(pageImmersive)) {
-                                renderLyricsBody(shown, isCurrentPage, Modifier.fillMaxSize().padding(top = headerInset))
+                                // 导听正文避让整个顶栏（含歌手与来源行），歌词仍允许从顶栏下半部穿过
+                                var headerHeightPx by remember { mutableIntStateOf(0) }
+                                val headerHeight = with(LocalDensity.current) { headerHeightPx.toDp() }
+                                val showingGuide = guideMode && showGuideButton
+                                renderLyricsBody(
+                                    shown,
+                                    isCurrentPage,
+                                    Modifier.fillMaxSize().padding(top = if (showingGuide) 0.dp else headerInset),
+                                    if (controlsHidden) 0.dp else maxOf(headerHeight, HeaderTitleRowBottom)
+                                )
                                 AnimatedVisibility(
                                     visible = !controlsHidden,
                                     modifier = Modifier.align(Alignment.TopCenter),
@@ -472,10 +570,13 @@ private fun LyricsViewContent(
                                         track = shown.track,
                                         album = if (isCurrentPage) album else null,
                                         artists = if (isCurrentPage) artists else emptyList(),
+                                        albumEntityId = if (isCurrentPage) albumEntityId else null,
+                                        artistEntityIds = artistEntityIds,
                                         sourceDestination = if (isCurrentPage) sourceDestination else null,
+                                        actionCount = if (showGuideButton) 5 else 4,
                                         onClose = onClose,
-                                        modifier = Modifier.drawBehind {
-                                            if (headerShadowAlpha <= 0f) return@drawBehind
+                                        modifier = Modifier.onSizeChanged { headerHeightPx = it.height }.drawBehind {
+                                            if (guideMode || headerShadowAlpha <= 0f) return@drawBehind
                                             // 阴影从顶边压到歌名行底部，越靠近顶边越深；歌词滚到顶栏下方才出现
                                             drawRect(
                                                 Brush.verticalGradient(
@@ -520,6 +621,9 @@ private fun LyricsViewContent(
                         settingsOpen = settingsOpen,
                         onSettingsOpenChange = { settingsOpen = it },
                         settingsContent = { LyricsSettingsPanel(settings, actions, hasTranslation, hasRoma) },
+                        showGuideButton = showGuideButton,
+                        guideMode = guideMode,
+                        onToggleGuideMode = { onGuideModeChange(!guideMode) },
                         onShowMoreMenu = onShowMoreMenu,
                         onToggleFullscreen = onToggleFullscreen,
                         onClose = onClose,
@@ -542,6 +646,9 @@ private fun LyricsViewContent(
                         settingsOpen = settingsOpen,
                         onSettingsOpenChange = { settingsOpen = it },
                         settingsContent = { LyricsSettingsPanel(settings, actions, hasTranslation, hasRoma) },
+                        showGuideButton = showGuideButton,
+                        guideMode = guideMode,
+                        onToggleGuideMode = { onGuideModeChange(!guideMode) },
                         onShowMoreMenu = onShowMoreMenu,
                         onToggleFullscreen = onToggleFullscreen,
                         onClose = onClose
@@ -579,20 +686,24 @@ private fun HeaderTrackInfo(
     track: NowPlaying,
     album: Album?,
     artists: List<Artist>,
+    albumEntityId: String?,
+    artistEntityIds: Map<Long, String>,
     sourceDestination: QueueSourceDestination?,
+    actionCount: Int,
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val navigator = LocalDesktopNavigator.current
     Row(
-        modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp + HeaderButtonSize * 4, top = HeaderTopPadding, bottom = 8.dp),
+        modifier.fillMaxWidth().padding(start = 32.dp, end = 16.dp + HeaderButtonSize * actionCount, top = HeaderTopPadding, bottom = 8.dp),
         verticalAlignment = Alignment.Top
     ) {
         // 按钮顶对齐，与首行歌名垂直居中对齐；跳转后歌词界面收起，露出目标页
         Column(Modifier.weight(1f).padding(end = 16.dp)) {
             Box(Modifier.height(HeaderButtonSize), contentAlignment = Alignment.CenterStart) {
-                TitleLink(track.title, album) {
-                    navigator.openAlbum(it.id, it.name)
+                TitleLink(track.title, enabled = album != null || albumEntityId != null) {
+                    if (albumEntityId != null) navigator.openPlaylistEntity(albumEntityId, track.title, true)
+                    else album?.let { navigator.openAlbum(it.id, it.name) }
                     onClose()
                 }
             }
@@ -600,10 +711,15 @@ private fun HeaderTrackInfo(
                 Text(track.artist, color = LocalImmersiveColors.current.content.copy(alpha = 0.7f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             } else {
                 Text(
-                    artistLinks(artists) { id, name ->
-                        navigator.openArtist(id, name)
-                        onClose()
-                    },
+                    artistLinks(
+                        artists = artists,
+                        onClick = { id, name ->
+                            val entityId = artistEntityIds[id]
+                            if (entityId != null) navigator.openArtistEntity(entityId, name) else navigator.openArtist(id, name)
+                            onClose()
+                        },
+                        clickableIds = artistEntityIds.keys
+                    ),
                     color = LocalImmersiveColors.current.content.copy(alpha = 0.7f),
                     fontSize = 13.sp,
                     maxLines = 1,
@@ -661,6 +777,9 @@ private fun HeaderActions(
     settingsOpen: Boolean,
     onSettingsOpenChange: (Boolean) -> Unit,
     settingsContent: @Composable () -> Unit,
+    showGuideButton: Boolean,
+    guideMode: Boolean,
+    onToggleGuideMode: () -> Unit,
     onShowMoreMenu: (Offset) -> Unit,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
@@ -673,6 +792,15 @@ private fun HeaderActions(
         modifier.padding(end = 16.dp, top = HeaderTopPadding, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (showGuideButton) {
+            HeaderButton(
+                MelodiaIcons.Sparkle,
+                S.player.aiGuide.buttonTitle,
+                onShowMoreMenu,
+                selected = guideMode,
+                onClick = onToggleGuideMode
+            )
+        }
         HeaderButton(MelodiaIcons.Share, S.player.lyrics.shareLyricsDesc, onShowMoreMenu) { navigator.openShareCard(ShareCardKind.LYRIC) }
         Box {
             HeaderButton(MelodiaIcons.Tune, S.player.lyrics.lyricSettingsDesc, onShowMoreMenu) { onSettingsOpenChange(!settingsOpen) }
@@ -689,15 +817,15 @@ private fun HeaderActions(
             if (isFullscreen) MelodiaIcons.FullscreenExit else MelodiaIcons.Fullscreen,
             if (isFullscreen) S.desktop.lyricsViewExitFullscreenDesc else S.desktop.lyricsViewFullscreenDesc,
             onShowMoreMenu,
-            onToggleFullscreen
+            onClick = onToggleFullscreen
         )
-        HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClose)
+        HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClick = onClose)
     }
 }
 
 // 歌名：有所属专辑时可点跳转，悬停加下划线
 @Composable
-private fun TitleLink(title: String, album: Album?, onOpenAlbum: (Album) -> Unit) {
+private fun TitleLink(title: String, enabled: Boolean, onClick: () -> Unit) {
     val hoverSource = remember { MutableInteractionSource() }
     val hovered by hoverSource.collectIsHoveredAsState()
     Text(
@@ -707,10 +835,10 @@ private fun TitleLink(title: String, album: Album?, onOpenAlbum: (Album) -> Unit
         fontSize = 16.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        textDecoration = if (album != null && hovered) TextDecoration.Underline else TextDecoration.None,
-        modifier = if (album != null) {
+        textDecoration = if (enabled && hovered) TextDecoration.Underline else TextDecoration.None,
+        modifier = if (enabled) {
             Modifier.clip(RoundedCornerShape(4.dp)).hoverable(hoverSource).pointerHoverIcon(PointerIcon.Hand)
-                .clickable { onOpenAlbum(album) }
+                .clickable(onClick = onClick)
         } else {
             Modifier
         }
@@ -723,9 +851,11 @@ private fun HeaderButton(
     icon: ImageVector,
     description: String,
     onSecondaryPress: (windowPosition: Offset) -> Unit,
+    selected: Boolean = false,
     onClick: () -> Unit
 ) {
     var buttonOrigin by remember { mutableStateOf(Offset.Zero) }
+    val contentColor = LocalImmersiveColors.current.content
     DesktopTooltip(description) {
         Box(
             Modifier
@@ -736,8 +866,16 @@ private fun HeaderButton(
                     onSecondaryPress(buttonOrigin + pos)
                 }
         ) {
-            IconButton(onClick = onClick, modifier = Modifier.size(HeaderButtonSize)) {
-                Icon(icon, description, tint = LocalImmersiveColors.current.content.copy(alpha = 0.85f), modifier = Modifier.size(22.dp))
+            IconButton(
+                onClick = onClick,
+                modifier = Modifier.size(HeaderButtonSize)
+            ) {
+                Icon(
+                    icon,
+                    description,
+                    tint = if (selected) DesktopColors.Accent else contentColor.copy(alpha = 0.85f),
+                    modifier = Modifier.size(22.dp)
+                )
             }
         }
     }
@@ -767,11 +905,17 @@ private fun LyricsList(
         val listState = rememberLazyListState()
         var following by remember { mutableStateOf(true) }
         var interactionTick by remember { mutableIntStateOf(0) }
+        val rows = remember(lines) { lines.withIndex().filter { it.value.text.isNotBlank() } }
+        val targetIndex = remember(rows, primaryIndex) {
+            rows.indexOfLast { it.index <= primaryIndex }.coerceAtLeast(0)
+        }
         val sidePadding = maxWidth * ((1f - COLUMN_WIDTH_FRACTION) / 2f)
-        val topPadding = maxHeight * ANCHOR_FRACTION
-        val bottomPadding = maxHeight * (1f - ANCHOR_FRACTION)
+        val topPadding = maxHeight / 2
+        val bottomPadding = if (settings.playNearTop) (maxHeight - UpperEdgeFade).coerceAtLeast(0.dp) else topPadding
+        val topFade = if (settings.playNearTop && following) UpperEdgeFade else EdgeFade
         val density = LocalDensity.current
         val edgeFadePx = with(density) { EdgeFade.toPx() }
+        val topFadePx = with(density) { topFade.toPx() }
         val fontScale = lyricsStyle?.fontScale ?: 1f
         val lineSpacingDp = (settings.lineSpacing.coerceAtLeast(0) * (lyricsStyle?.lineSpacing ?: 1f)).dp
         val lineSpacingPx = with(density) { lineSpacingDp.toPx() }
@@ -847,45 +991,82 @@ private fun LyricsList(
                 following = true
             }
         }
-        // 内容区顶部留出锚点高度，滚到某行即让它落在锚点处
-        LaunchedEffect(primaryIndex, following, lines, frozen, motionEnabled, springEnabled) {
+        LaunchedEffect(settings.playNearTop) {
+            following = true
+        }
+        LaunchedEffect(
+            primaryIndex, following, lines, frozen, motionEnabled, springEnabled, settings.playNearTop,
+            maxHeight, maxWidth, settings.fontSize, settings.secondaryMode, settings.secondarySpacing,
+            lineSpacingPx, fontScale, topFadePx, edgeFadePx, activeScale
+        ) {
             if (frozen || !following) return@LaunchedEffect
             val linesChanged = lines !== previousLines
             if (linesChanged) {
                 previousLines = lines
                 resetSpring()
             }
-            // 新歌前奏或歌词重载时当前行尚未开始：回到顶部，否则停在上一首的位置
-            val targetIndex = when {
-                primaryIndex < 0 -> if (lines.isNotEmpty()) 0 else -1
-                primaryIndex in lines.indices -> primaryIndex
-                else -> -1
+            if (rows.isEmpty() || primaryIndex >= lines.size) return@LaunchedEffect
+            // 纯音乐占位行不计入可见歌词行。前奏期间对齐第一句。
+            val precedingIndex = targetIndex - 1
+            val computeDelta: (Float, Float, LazyListLayoutInfo) -> Float = { offset, height, info ->
+                val viewportHeight = info.viewportSize.height.toFloat()
+                val desiredTop = if (settings.playNearTop) {
+                    val precedingHeight = info.visibleItemsInfo.firstOrNull { it.index == precedingIndex }
+                        ?.size?.toFloat()
+                    upperLyricTop(viewportHeight, topFadePx, edgeFadePx, precedingHeight, height, lineSpacingPx, activeScale)
+                } else {
+                    (viewportHeight - height) / 2f
+                }
+                offset - (info.viewportStartOffset + desiredTop)
             }
-            if (targetIndex < 0) return@LaunchedEffect
-
-            if (!linesChanged && springEnabled) {
+            val scrollToLyrics: suspend () -> Unit = {
+                var info = listState.layoutInfo
+                var target = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                val previousOffscreen = settings.playNearTop && precedingIndex >= 0 &&
+                    info.visibleItemsInfo.none { it.index == precedingIndex }
+                if (target == null || previousOffscreen) {
+                    // 先把目标及上一句带入测量区，再根据实际行高调整。
+                    val viewportHeight = info.viewportSize.height.toFloat()
+                    val seedTop = if (settings.playNearTop) {
+                        (topFadePx + lineSpacingPx).coerceAtMost(viewportHeight / 2f)
+                    } else {
+                        viewportHeight / 2f
+                    }
+                    listState.scrollToItem(targetIndex, (info.beforeContentPadding - seedTop).roundToInt())
+                    info = listState.layoutInfo
+                    target = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+                }
+                if (target != null) {
+                    val delta = computeDelta(target.offset.toFloat(), target.size.toFloat(), info)
+                    if (abs(delta) > 0.5f) {
+                        if (motionEnabled) listState.animateScrollBy(delta) else listState.scrollBy(delta)
+                    }
+                }
+            }
+            val measured = listState.layoutInfo.visibleItemsInfo
+            val upperRowsMeasured = !settings.playNearTop ||
+                (measured.any { it.index == targetIndex } &&
+                    (precedingIndex < 0 || measured.any { it.index == precedingIndex }))
+            if (!linesChanged && springEnabled && upperRowsMeasured) {
                 listState.springShiftScroll(
                     targetIndex = targetIndex,
                     lineSpacingPx = lineSpacingPx,
                     springEngine = springEngine,
                     onResetSpring = resetSpring,
                     onSpringStarted = startSpring,
-                    fallbackScroll = { listState.animateScrollToItem(targetIndex) }
+                    computeDelta = computeDelta,
+                    fallbackScroll = scrollToLyrics
                 )
             } else {
                 resetSpring()
-                if (motionEnabled) {
-                    listState.animateScrollToItem(targetIndex)
-                } else {
-                    motion.scrollToItem(listState, targetIndex)
-                }
+                scrollToLyrics()
             }
         }
 
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize()
-                .verticalEdgeFade(top = EdgeFade, bottom = EdgeFade)
+                .verticalEdgeFade(top = topFade, bottom = EdgeFade)
                 .onPointerEvent(PointerEventType.Scroll) {
                     following = false
                     interactionTick++
@@ -894,14 +1075,12 @@ private fun LyricsList(
             verticalArrangement = Arrangement.spacedBy(lineSpacingDp),
             contentPadding = PaddingValues(start = sidePadding, end = sidePadding, top = topPadding, bottom = bottomPadding)
         ) {
-            itemsIndexed(lines, key = { index, line -> lyricLineKey(index, line) }) { index, line ->
-                // 纯音乐段的空白占位行不占用位置
-                if (line.text.isBlank()) return@itemsIndexed
-                val springOffsetProvider = remember(index, springEngine) {
+            itemsIndexed(rows, key = { _, row -> lyricLineKey(row.index, row.value) }) { rowIndex, (index, line) ->
+                val springOffsetProvider = remember(rowIndex, springEngine) {
                     {
                         @Suppress("UNUSED_VARIABLE")
                         val tick = springFrameTick
-                        springEngine.offsetOf(index)
+                        springEngine.offsetOf(rowIndex)
                     }
                 }
                 val active = isActiveLine(index, primaryIndex, activeIndices)
@@ -922,6 +1101,7 @@ private fun LyricsList(
                     fontScale = fontScale,
                     alignmentKey = effectiveAlignment,
                     activeScale = activeScale,
+                    hiddenAbovePlayback = settings.playNearTop && following && !frozen && rowIndex < targetIndex - 1,
                     blurDp = rowBlurDp,
                     onClick = {
                         resetSpring()
@@ -934,6 +1114,26 @@ private fun LyricsList(
     }
 }
 
+// 以上一句的实测高度预留第一行；两句放不下时优先让当前句避开渐隐。
+internal fun upperLyricTop(
+    viewportHeight: Float,
+    topFade: Float,
+    bottomFade: Float,
+    precedingHeight: Float?,
+    rowHeight: Float,
+    lineSpacing: Float,
+    activeScale: Float
+): Float {
+    val scaleOverflow = (activeScale - 1f).coerceAtLeast(0f) / 2f
+    val topInset = topFade.coerceAtMost(viewportHeight / 2f)
+    val bottomInset = bottomFade.coerceAtMost(viewportHeight / 2f)
+    val minimumTop = topInset + rowHeight * scaleOverflow
+    val maximumTop = (viewportHeight - bottomInset - rowHeight * (1f + scaleOverflow))
+        .coerceAtLeast(minimumTop)
+    val secondRowTop = precedingHeight?.let { topInset + it * (1f + scaleOverflow) + lineSpacing }
+    return (secondRowTop ?: minimumTop).coerceIn(minimumTop, maximumTop)
+}
+
 // 合理跨度内瞬时滚动列表，并交给弹簧物理引擎按行错峰弹性归位；大跨度跳转回退常规滚动
 private suspend fun LazyListState.springShiftScroll(
     targetIndex: Int,
@@ -941,6 +1141,7 @@ private suspend fun LazyListState.springShiftScroll(
     springEngine: LyricSpringEngine,
     onResetSpring: () -> Unit,
     onSpringStarted: () -> Unit,
+    computeDelta: (Float, Float, LazyListLayoutInfo) -> Float,
     fallbackScroll: suspend () -> Unit
 ) {
     val layoutInfo = this.layoutInfo
@@ -955,13 +1156,13 @@ private suspend fun LazyListState.springShiftScroll(
 
     val visibleItem = visibleItems.find { it.index == targetIndex }
     val initialDelta = if (visibleItem != null) {
-        visibleItem.offset.toFloat()
+        computeDelta(visibleItem.offset.toFloat(), visibleItem.size.toFloat(), layoutInfo)
     } else {
         val first = visibleItems.first()
         val last = visibleItems.last()
         when (targetIndex) {
-            last.index + 1 -> last.offset + last.size + lineSpacingPx
-            first.index - 1 -> first.offset - first.size - lineSpacingPx
+            last.index + 1 -> computeDelta(last.offset + last.size + lineSpacingPx, last.size.toFloat(), layoutInfo)
+            first.index - 1 -> computeDelta(first.offset - first.size - lineSpacingPx, first.size.toFloat(), layoutInfo)
             else -> null
         }
     }
@@ -980,9 +1181,10 @@ private suspend fun LazyListState.springShiftScroll(
         totalConsumed += scrollBy(initialDelta)
         // 目标行刚进入视口时按真实尺寸补一次微调，避免行高估算偏差导致未对齐锚点
         if (visibleItem == null) {
-            val landed = this@springShiftScroll.layoutInfo.visibleItemsInfo.find { it.index == targetIndex }
+            val info = this@springShiftScroll.layoutInfo
+            val landed = info.visibleItemsInfo.find { it.index == targetIndex }
             if (landed != null) {
-                val fineDelta = landed.offset.toFloat()
+                val fineDelta = computeDelta(landed.offset.toFloat(), landed.size.toFloat(), info)
                 if (abs(fineDelta) > 1f) {
                     totalConsumed += scrollBy(fineDelta)
                 }
@@ -1019,6 +1221,7 @@ private fun LyricsRow(
     fontScale: Float = 1f,
     alignmentKey: String = settings.alignment,
     activeScale: Float = 1f,
+    hiddenAbovePlayback: Boolean = false,
     blurDp: Float = 0f,
     onClick: () -> Unit
 ) {
@@ -1043,6 +1246,11 @@ private fun LyricsRow(
         animationSpec = uiTween(250),
         label = "lyricsRowBlur"
     )
+    val rowAlpha by animateFloatAsState(
+        targetValue = if (hiddenAbovePlayback) 0f else 1f,
+        animationSpec = uiTween(200),
+        label = "lyricsRowAlpha"
+    )
     val density = LocalDensity.current.density
     val alignment = effectiveAlignment(alignmentKey, line.alignment)
     val scaleOriginX = when (alignment) {
@@ -1056,6 +1264,7 @@ private fun LyricsRow(
         Modifier
             .fillMaxWidth()
             .graphicsLayer {
+                alpha = rowAlpha
                 translationY = springOffsetProvider()
                 scaleX = animatedScale
                 scaleY = animatedScale
@@ -1066,9 +1275,14 @@ private fun LyricsRow(
                 }
             }
             .clip(RoundedCornerShape(8.dp))
-            .hoverable(hoverSource)
-            .pointerHoverIcon(PointerIcon.Hand)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+            .hoverable(hoverSource, enabled = !hiddenAbovePlayback)
+            .pointerHoverIcon(if (hiddenAbovePlayback) PointerIcon.Default else PointerIcon.Hand)
+            .clickable(
+                enabled = !hiddenAbovePlayback,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
         horizontalAlignment = alignment.horizontal
     ) {
         val lyricFont = LocalMelodiaFonts.current.lyrics
@@ -1190,6 +1404,9 @@ private fun PluginLyricsContent(
     settingsOpen: Boolean,
     onSettingsOpenChange: (Boolean) -> Unit,
     settingsContent: @Composable () -> Unit,
+    showGuideButton: Boolean,
+    guideMode: Boolean,
+    onToggleGuideMode: () -> Unit,
     onShowMoreMenu: (Offset) -> Unit,
     onToggleFullscreen: () -> Unit,
     onClose: () -> Unit,
@@ -1260,7 +1477,7 @@ private fun PluginLyricsContent(
                             size,
                             modifier = coverModifier,
                             shape = shape,
-                            requestSize = DesktopDimens.NowPlayingMaxWidth,
+                            requestSize = LyricsCoverRequest,
                             holdPrevious = true,
                             onClick = track.artworkUri?.takeIf { it.isNotBlank() }?.let { url ->
                                 { bounds -> navigator.openCoverPreview(url, track.title, bounds) }
@@ -1268,26 +1485,37 @@ private fun PluginLyricsContent(
                         )
                     }
                     LayoutNodeType.LYRICS_VIEW -> lyricsArea(modifier)
-                    LayoutNodeType.COLLAPSE_BUTTON -> Box(modifier) { HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClose) }
+                    LayoutNodeType.COLLAPSE_BUTTON -> Box(modifier) { HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClick = onClose) }
                     LayoutNodeType.ACTIONS -> Row(modifier, verticalAlignment = Alignment.CenterVertically) {
                         node.buttons.forEach { button ->
                             when (button) {
-                                LYRICS_SETTINGS -> Box {
-                                    HeaderButton(MelodiaIcons.Tune, S.player.lyrics.lyricSettingsDesc, onShowMoreMenu) { onSettingsOpenChange(!settingsOpen) }
-                                    if (settingsOpen) {
-                                        Popup(
-                                            alignment = Alignment.TopEnd,
-                                            offset = popupOffset,
-                                            onDismissRequest = { onSettingsOpenChange(false) },
-                                            properties = PopupProperties(focusable = true)
-                                        ) { settingsContent() }
+                                LYRICS_SETTINGS -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (showGuideButton) {
+                                        HeaderButton(
+                                            MelodiaIcons.Sparkle,
+                                            S.player.aiGuide.buttonTitle,
+                                            onShowMoreMenu,
+                                            selected = guideMode,
+                                            onClick = onToggleGuideMode
+                                        )
+                                    }
+                                    Box {
+                                        HeaderButton(MelodiaIcons.Tune, S.player.lyrics.lyricSettingsDesc, onShowMoreMenu) { onSettingsOpenChange(!settingsOpen) }
+                                        if (settingsOpen) {
+                                            Popup(
+                                                alignment = Alignment.TopEnd,
+                                                offset = popupOffset,
+                                                onDismissRequest = { onSettingsOpenChange(false) },
+                                                properties = PopupProperties(focusable = true)
+                                            ) { settingsContent() }
+                                        }
                                     }
                                 }
                                 "fullscreen" -> HeaderButton(
                                     if (isFullscreen) MelodiaIcons.FullscreenExit else MelodiaIcons.Fullscreen,
                                     if (isFullscreen) S.desktop.lyricsViewExitFullscreenDesc else S.desktop.lyricsViewFullscreenDesc,
                                     onShowMoreMenu,
-                                    onToggleFullscreen
+                                    onClick = onToggleFullscreen
                                 )
                                 "share" -> HeaderButton(MelodiaIcons.Share, S.player.lyrics.shareLyricsDesc, onShowMoreMenu) { navigator.openShareCard(ShareCardKind.LYRIC) }
                                 "volume" -> if (volume != null) VolumeControl(volume, lastAudibleVolume, onVolumeChange, Modifier.weight(1f), fillWidth = true)
@@ -1300,7 +1528,7 @@ private fun PluginLyricsContent(
         }
         // 布局里没有一定看得见的收起按钮时由宿主补上，保证随时能关闭歌词页
         if (!root.reliablyShows { it.type == LayoutNodeType.COLLAPSE_BUTTON }) {
-            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClose) }
+            Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { HeaderButton(MelodiaIcons.CloseFullscreen, S.common.collapse, onShowMoreMenu, onClick = onClose) }
         }
     }
 }

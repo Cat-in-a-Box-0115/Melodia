@@ -2,6 +2,8 @@ package com.lin0721.linmusic
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,6 +34,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -42,14 +45,21 @@ import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.ui.components.CustomToast
 import com.lin0721.linmusic.core.ui.components.MelodiaNavigationBar
 import com.lin0721.linmusic.core.ui.components.MiniPlayerCard
+import com.lin0721.linmusic.core.ui.components.ShortMiniPlayerGap
+import com.lin0721.linmusic.core.ui.components.ShortMiniPlayerHeight
+import com.lin0721.linmusic.core.ui.components.ShortNavRailWidth
 import com.lin0721.linmusic.core.ui.components.SwipeQueueTarget
 import com.lin0721.linmusic.core.ui.components.MiniPlayerLikeMode
+import com.lin0721.linmusic.core.ui.components.resolveShortMiniPlayerStartPadding
+import com.lin0721.linmusic.core.ui.theme.LocalMelodiaShortHeight
+import com.lin0721.linmusic.core.ui.theme.MelodiaShortSideInsets
+import com.lin0721.linmusic.core.ui.theme.TabColorDurationMs
+import com.lin0721.linmusic.core.ui.theme.rememberMelodiaShortPaneWidth
 import com.lin0721.linmusic.core.ui.theme.uiEnter
 import com.lin0721.linmusic.core.ui.theme.uiExit
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.player.ui.FullPlayerScreen
 import com.lin0721.linmusic.feature.settings.ui.UpdateBanner
-import dev.chrisbanes.haze.HazeState
 import com.lin0721.linmusic.core.preferences.BottomBarItemSetting
 import com.lin0721.linmusic.core.preferences.BottomBarLayout
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -116,7 +126,6 @@ fun MelodiaBottomOverlay(
     isPlaying: Boolean,
     currentPositionProvider: () -> Long,
     duration: Long,
-    hazeState: HazeState,
     onTogglePlay: () -> Unit,
     onNext: () -> Unit,
     onMiniPlayerClick: () -> Unit,
@@ -148,6 +157,7 @@ fun MelodiaBottomOverlay(
     ) {
         // 悬浮播放卡片 + 导航栏：实际占用高度上报出去，供页面内容计算底部留白
         val windowSizeClass = LocalMelodiaWindowSizeClass.current
+        val isShortHeight = LocalMelodiaShortHeight.current
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -163,13 +173,102 @@ fun MelodiaBottomOverlay(
                     exit = uiExit(shrinkVertically() + fadeOut()),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        UpdateBanner(modifier = Modifier.fillMaxWidth())
-                        DownloadProgressBanner(modifier = Modifier.fillMaxWidth())
+                    if (isShortHeight) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(MelodiaShortSideInsets.only(WindowInsetsSides.End))
+                                .padding(end = 12.dp),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Column(modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
+                                UpdateBanner(modifier = Modifier.fillMaxWidth())
+                                DownloadProgressBanner(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            UpdateBanner(modifier = Modifier.fillMaxWidth())
+                            DownloadProgressBanner(modifier = Modifier.fillMaxWidth())
+                        }
                     }
                 }
 
-                if (windowSizeClass == MelodiaWindowSizeClass.Expanded) {
+                if (isShortHeight) {
+                    val layoutDirection = LocalLayoutDirection.current
+                    val leftInsetDp = with(density) {
+                        MelodiaShortSideInsets.getLeft(density, layoutDirection).toDp()
+                    }
+                    val paneWidth = rememberMelodiaShortPaneWidth()
+                    val targetStartPadding = resolveShortMiniPlayerStartPadding(
+                        railTotalWidthDp = (ShortNavRailWidth + leftInsetDp).value,
+                        paneWidthDp = paneWidth.value,
+                        usesShortSplitLayout = currentScreen.usesShortSplitLayout
+                    ).dp
+                    val animatedStartPadding by animateDpAsState(
+                        targetValue = targetStartPadding,
+                        animationSpec = uiTween(TabColorDurationMs),
+                        label = "short_mini_start"
+                    )
+                    val isMiniPlayerVisible = currentTrack != null && !isLoginScreenVisible && !isMiniPlayerHidden
+                    val scrimAlpha by animateFloatAsState(
+                        targetValue = if (isMiniPlayerVisible) 1f else 0f,
+                        animationSpec = uiTween(TabColorDurationMs),
+                        label = "short_mini_scrim"
+                    )
+                    // 列表内容在播放条与手势条之间淡出，不在条下露出半行字
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .then(
+                                if (MelodiaColors.HasBackdrop) {
+                                    Modifier
+                                } else {
+                                    Modifier.bottomBarGradient(
+                                        color = MelodiaColors.Background,
+                                        startInset = { animatedStartPadding - ShortMiniPlayerGap },
+                                        alpha = { scrimAlpha }
+                                    )
+                                }
+                            )
+                    ) {
+                        AnimatedVisibility(
+                            visible = isMiniPlayerVisible,
+                            enter = uiEnter(slideInVertically(initialOffsetY = { it }) + expandVertically() + fadeIn()),
+                            exit = uiExit(slideOutVertically(targetOffsetY = { it }) + shrinkVertically() + fadeOut()),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            MiniPlayerCard(
+                                currentTrack = currentTrack,
+                                isPlaying = isPlaying,
+                                currentPositionProvider = currentPositionProvider,
+                                duration = duration,
+                                onTogglePlay = onTogglePlay,
+                                onNext = onNext,
+                                onClick = onMiniPlayerClick,
+                                onDrag = onMiniPlayerDrag,
+                                onDragEnd = onMiniPlayerDragEnd,
+                                previousQueueItem = previousQueueItem,
+                                nextQueueItem = nextQueueItem,
+                                queueTarget = queueTarget,
+                                onPrevious = onMiniPlayerPrevious,
+                                onCancelPendingSkip = onCancelPendingSkip,
+                                isLiked = isMiniPlayerLiked,
+                                onLikeClick = onMiniPlayerLikeClick,
+                                likeMode = miniPlayerLikeMode,
+                                compactShort = true,
+                                remoteDeviceName = remoteDeviceName,
+                                onDeviceClick = onDeviceClick,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(MelodiaShortSideInsets.only(WindowInsetsSides.End))
+                                    .padding(start = animatedStartPadding, end = 12.dp)
+                                    .height(ShortMiniPlayerHeight)
+                            )
+                        }
+                        Spacer(modifier = Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+                    }
+                } else if (windowSizeClass == MelodiaWindowSizeClass.Expanded) {
                     // 平板宽屏：Tab 组件 + 迷你播放组件左右并排，两个独立悬浮卡片，
                     // 都不贴屏幕边缘；系统手势条避让在这一层统一处理一次。迷你条跟随播放面板停靠的一侧
                     val isPanelAtStart = LocalMelodiaPlayerPanelAtStart.current
@@ -217,7 +316,6 @@ fun MelodiaBottomOverlay(
                                 modifier = Modifier.fillMaxHeight()
                             ) {
                                 MiniPlayerCard(
-                                    hazeState = hazeState,
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     currentPositionProvider = currentPositionProvider,
@@ -285,7 +383,6 @@ fun MelodiaBottomOverlay(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             MiniPlayerCard(
-                                hazeState = hazeState,
                                 currentTrack = currentTrack,
                                 isPlaying = isPlaying,
                                 currentPositionProvider = currentPositionProvider,
@@ -337,9 +434,14 @@ fun MelodiaBottomOverlay(
 private val BottomBarGradientExtra = 28.dp
 
 // 向上越出自身边界 BottomBarGradientExtra，中段适度加深，底部不透明
-private fun Modifier.bottomBarGradient(color: Color): Modifier = drawBehind {
+private fun Modifier.bottomBarGradient(
+    color: Color,
+    startInset: () -> Dp = { 0.dp },
+    alpha: () -> Float = { 1f }
+): Modifier = drawBehind {
     if (size.height <= 0f) return@drawBehind
     val extra = BottomBarGradientExtra.toPx()
+    val start = startInset().toPx()
     drawRect(
         brush = Brush.verticalGradient(
             0f to color.copy(alpha = 0f),
@@ -348,8 +450,9 @@ private fun Modifier.bottomBarGradient(color: Color): Modifier = drawBehind {
             startY = -extra,
             endY = size.height
         ),
-        topLeft = Offset(0f, -extra),
-        size = Size(size.width, size.height + extra)
+        topLeft = Offset(start, -extra),
+        size = Size(size.width - start, size.height + extra),
+        alpha = alpha()
     )
 }
 private val PlayerDragTopCornerShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -384,6 +487,7 @@ fun MelodiaFullPlayerOverlay(
     onRadioClick: (Long) -> Unit = {},
     onNavigateToProfile: (Long) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {},
+    onOpenAiGuideSettings: () -> Unit = {},
     onLyricsFullScreenChange: (Boolean) -> Unit = {},
     onLyricsControlsVisibilityChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
@@ -438,6 +542,7 @@ fun MelodiaFullPlayerOverlay(
                 onRadioClick = onRadioClick,
                 onNavigateToProfile = onNavigateToProfile,
                 onNavigateToPrivateChat = onNavigateToPrivateChat,
+                onOpenAiGuideSettings = onOpenAiGuideSettings,
                 fitCoverAboveNavigationBar = true,
                 onLyricsFullScreenChange = onLyricsFullScreenChange,
                 onLyricsControlsVisibilityChange = onLyricsControlsVisibilityChange
@@ -467,7 +572,7 @@ fun MelodiaToastHost(toastMessage: String?, modifier: Modifier = Modifier) {
             ) + fadeOut(uiTween(200)),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 120.dp) // 位于底部浮岛上方
+                .padding(bottom = if (LocalMelodiaShortHeight.current) 76.dp else 120.dp)
                 .zIndex(999f)
         ) {
             toastMessage?.let { msg ->

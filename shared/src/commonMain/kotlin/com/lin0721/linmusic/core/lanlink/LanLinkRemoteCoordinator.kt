@@ -2,6 +2,7 @@ package com.lin0721.linmusic.core.lanlink
 
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
 import kotlinx.coroutines.CoroutineDispatcher
@@ -108,6 +109,13 @@ class LanLinkRemoteCoordinator(
 
     private val queueVersionCounter = AtomicLong(0L)
     private val modeMutex = Mutex()
+    private val resumeStateLock = Any()
+
+    // 仅在进程内记录独立模式下异常断线前的遥控目标，绝不在锁内挂起或发消息
+    private var connectionEpoch = 0L
+    private var byeHandledEpoch = -1L
+    private var lastConnectedPeerId: String? = null
+    private var independentResumePeerId: String? = null
 
     @Volatile
     private var started = false
@@ -229,9 +237,25 @@ class LanLinkRemoteCoordinator(
                 transport.sessionSequence
             ) { enabled, peer, seq ->
                 Triple(if (enabled) peer else null, seq, enabled)
-            }.distinctUntilChanged().collect { (peer, _, _) ->
+            }.distinctUntilChanged().collect { (peer, _, enabled) ->
                 pendingAutoRemotePeer = null
                 if (peer == null) {
+                    val mode = ensureModeInitialized().mode
+                    val currentTarget = _activeTarget.value
+                    synchronized(resumeStateLock) {
+                        if (!enabled) {
+                            independentResumePeerId = null
+                        } else {
+                            val remotePeer = (currentTarget as? PlaybackTarget.Remote)?.peer
+                            if (mode == LanLinkPlaybackMode.INDEPENDENT &&
+                                remotePeer != null &&
+                                byeHandledEpoch != connectionEpoch
+                            ) {
+                                independentResumePeerId = remotePeer.deviceId
+                            }
+                        }
+                        lastConnectedPeerId = null
+                    }
                     stopHeartbeat()
                     currentEpoch = 0L
                     lastDeclaredActiveDeviceId = null
@@ -245,6 +269,25 @@ class LanLinkRemoteCoordinator(
                     remoteController.reset()
                     hadPeer = false
                 } else {
+                    val mode = ensureModeInitialized().mode
+                    val currentTarget = _activeTarget.value
+                    synchronized(resumeStateLock) {
+                        if (lastConnectedPeerId != null) {
+                            val remotePeer = (currentTarget as? PlaybackTarget.Remote)?.peer
+                            if (mode == LanLinkPlaybackMode.INDEPENDENT &&
+                                remotePeer != null &&
+                                remotePeer.deviceId == peer.deviceId &&
+                                byeHandledEpoch != connectionEpoch
+                            ) {
+                                independentResumePeerId = remotePeer.deviceId
+                            }
+                        }
+                        if (independentResumePeerId != null && independentResumePeerId != peer.deviceId) {
+                            independentResumePeerId = null
+                        }
+                        connectionEpoch += 1L
+                        lastConnectedPeerId = peer.deviceId
+                    }
                     hadPeer = true
                     stopHeartbeat()
                     currentEpoch = 0L
@@ -282,6 +325,9 @@ class LanLinkRemoteCoordinator(
                     lastLocalActiveAtMs = clockMs()
                 }
                 if (prev == false && nowPlayingOrReady && clockMs() >= ignoreLocalPlayUntilMs) {
+                    synchronized(resumeStateLock) {
+                        independentResumePeerId = null
+                    }
                     val mode = ensureModeInitialized().mode
                     if (mode == LanLinkPlaybackMode.INDEPENDENT) {
                         if (_activeTarget.value is PlaybackTarget.Remote) {
@@ -318,7 +364,7 @@ class LanLinkRemoteCoordinator(
                             items = items.map { it.copy(localUri = null) },
                             currentIndex = index,
                             playContext = ctx,
-                            playSource = source
+                            playSource = source?.sanitizedForLanLink()
                         )
                     )
                     pushStateSnapshot(force = true)
@@ -367,7 +413,7 @@ class LanLinkRemoteCoordinator(
                     durationMs = meta.duration,
                     playMode = meta.playMode,
                     playContext = tail.playContext,
-                    playSource = tail.playSource,
+                    playSource = tail.playSource?.sanitizedForLanLink(),
                     currentIndex = tail.currentIndex,
                     volumePercent = tail.volumePercent,
                     queueVersion = currentQueueVersion
@@ -414,6 +460,9 @@ class LanLinkRemoteCoordinator(
 
     fun switchToRemote(): Boolean {
         pendingAutoRemotePeer = null
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
+        }
         val peer = transport.connectedDevice.value
         if (!transport.enabled.value || peer == null) {
             _messages.tryEmit(AppI18n.current.connectivity.lanLinkConnectDeviceFirst)
@@ -473,12 +522,18 @@ class LanLinkRemoteCoordinator(
     // 退出遥控回到本机：不接力远端歌曲，也不发送抢占消息，远端继续自己的播放
     fun detachRemoteControl() {
         pendingAutoRemotePeer = null
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
+        }
         if (_activeTarget.value is PlaybackTarget.Local) return
         _activeTarget.value = PlaybackTarget.Local
     }
 
     fun switchToLocal(): Boolean {
         pendingAutoRemotePeer = null
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
+        }
         val currentTarget = _activeTarget.value
         if (currentTarget is PlaybackTarget.Local) return true
         val peer = (currentTarget as? PlaybackTarget.Remote)?.peer ?: transport.connectedDevice.value
@@ -617,6 +672,9 @@ class LanLinkRemoteCoordinator(
         peer: ConnectedPeerInfo?
     ) {
         if (oldMode == newMode) return
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
+        }
         when (newMode) {
             LanLinkPlaybackMode.INDEPENDENT -> {
                 // 单一播放设备 -> 各自独立播放：两端均恢复为本机控制目标，互不暂停
@@ -639,6 +697,17 @@ class LanLinkRemoteCoordinator(
 
     private suspend fun handleIncomingMessage(peer: ConnectedPeerInfo, message: LanLinkMessage) {
         when (message) {
+            is LanLinkMessage.Bye -> {
+                synchronized(resumeStateLock) {
+                    if (lastConnectedPeerId == null || lastConnectedPeerId == peer.deviceId) {
+                        byeHandledEpoch = connectionEpoch
+                    }
+                    if (independentResumePeerId == peer.deviceId) {
+                        independentResumePeerId = null
+                    }
+                }
+            }
+
             is LanLinkMessage.RemotePlaybackState -> {
                 remoteController.onPlaybackState(message)
             }
@@ -741,7 +810,29 @@ class LanLinkRemoteCoordinator(
         peerIsHost = msg.isHost
         reconcileRemoteMode(peer, msg.playbackMode, msg.playbackModeUpdatedAtMs, fromHello = true)
         if (ensureModeInitialized().mode == LanLinkPlaybackMode.INDEPENDENT) {
+            if (!transport.enabled.value || transport.connectedDevice.value?.deviceId != peer.deviceId) {
+                return
+            }
+            val shouldResume = synchronized(resumeStateLock) {
+                if (independentResumePeerId == peer.deviceId) {
+                    independentResumePeerId = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldResume &&
+                _activeTarget.value is PlaybackTarget.Local &&
+                !localController.isPlaying.value &&
+                !localController.playWhenReady.value
+            ) {
+                _activeTarget.value = PlaybackTarget.Remote(peer)
+                enqueueOutbound(LanLinkMessage.RemoteRequestSync)
+            }
             return
+        }
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
         }
         val localPlaying = localController.isPlaying.value || localController.playWhenReady.value
         val peerPlaying = msg.isPlaying || msg.playWhenReady
@@ -847,6 +938,9 @@ class LanLinkRemoteCoordinator(
         if (msg.targetDeviceId != transport.localDeviceId) return
         val isIndependent = ensureModeInitialized().mode == LanLinkPlaybackMode.INDEPENDENT
         if (!isIndependent && msg.epoch < currentEpoch) return
+        synchronized(resumeStateLock) {
+            independentResumePeerId = null
+        }
         currentEpoch = maxOf(currentEpoch, msg.epoch)
         if (!isIndependent) {
             lastDeclaredActiveDeviceId = transport.localDeviceId
@@ -896,8 +990,13 @@ class LanLinkRemoteCoordinator(
                     RemoteCommandAction.DISABLE_INTELLIGENCE -> localController.disableIntelligence()
                     RemoteCommandAction.DISABLE_PERSONAL_FM -> localController.disablePersonalFm()
                     RemoteCommandAction.TRASH_FM -> localController.trashCurrentFmSong()
-                    RemoteCommandAction.SWITCH_FM_MODE -> cmd.personalFmMode?.let {
-                        localController.switchPersonalFmMode(it)
+                    RemoteCommandAction.SWITCH_FM_MODE -> {
+                        val targetMode = if (cmd.fmModeKey != null) {
+                            PersonalFmMode.findByKey(cmd.fmModeKey)
+                        } else {
+                            cmd.personalFmMode
+                        }
+                        targetMode?.let { localController.switchPersonalFmMode(it) }
                     }
                 }
             }.onFailure {
@@ -949,7 +1048,7 @@ class LanLinkRemoteCoordinator(
                 items = localController.queue.value.map { it.copy(localUri = null) },
                 currentIndex = localController.currentIndex.value,
                 playContext = localController.playContext.value,
-                playSource = localController.playSource.value
+                playSource = localController.playSource.value?.sanitizedForLanLink()
             )
         )
     }
@@ -966,7 +1065,7 @@ class LanLinkRemoteCoordinator(
         val dur = localController.duration.value
         val mode = localController.playMode.value
         val ctx = localController.playContext.value
-        val source = localController.playSource.value
+        val source = localController.playSource.value?.sanitizedForLanLink()
         val index = localController.currentIndex.value
         val vol = volumeBridge.volume.value.coerceIn(0, 100)
         val qVer = currentQueueVersion

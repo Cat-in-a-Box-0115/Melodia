@@ -3,6 +3,9 @@ package com.lin0721.linmusic.core.librarystore
 import com.lin0721.linmusic.core.cache.MetadataCache
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.network.OnlineStateProvider
+import com.lin0721.linmusic.core.platform.AccountId
+import com.lin0721.linmusic.core.platform.PlatformCapabilities
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.platform.repository.PlatformCloudRouter
 import com.lin0721.linmusic.core.platform.repository.UnifiedCloudQuota
 import com.lin0721.linmusic.core.platform.repository.UnifiedCloudTrack
@@ -100,6 +103,7 @@ class CloudStore(
         serializer = CloudContent.serializer(),
         // v2：CloudSong 新增歌手、专辑 id，旧缓存的分页尾部刷新不到，换键弃用
         diskKey = { key -> "cloud_v2_${key.diskSuffix}" },
+        diskScope = { key -> accountCacheScope(key.platform, AccountId.parseOrNull(key.accountKey)) },
         fetcher = ::fetchCloud,
         merge = ::mergeCloudContent,
         metadataCache = metadataCache,
@@ -166,9 +170,16 @@ class CloudStore(
         accountKey: String,
         tracks: List<UnifiedCloudTrack>,
         remoteCall: suspend () -> Result<Unit>
+    ): Result<Unit> = deletePlatformTracks(MusicPlatform.KUGOU, accountKey, tracks, remoteCall)
+
+    suspend fun deletePlatformTracks(
+        platform: MusicPlatform,
+        accountKey: String,
+        tracks: List<UnifiedCloudTrack>,
+        remoteCall: suspend () -> Result<Unit>
     ): Result<Unit> {
         if (tracks.isEmpty()) return Result.success(Unit)
-        val key = CloudStoreKey(MusicPlatform.KUGOU, accountKey)
+        val key = CloudStoreKey(platform, accountKey)
         val deleteKeys = tracks.mapTo(HashSet()) { it.deleteKey }
         val canonicalIds = tracks.mapTo(HashSet()) { it.track.id.canonical }
         val removedBytes = tracks.sumOf { it.fileSizeBytes.coerceAtLeast(0L) }
@@ -219,8 +230,17 @@ class CloudStore(
         quota: UnifiedCloudQuota,
         page: Int,
         hasMore: Boolean
+    ) = appendPlatformPage(MusicPlatform.KUGOU, accountKey, newTracks, quota, page, hasMore)
+
+    fun appendPlatformPage(
+        platform: MusicPlatform,
+        accountKey: String,
+        newTracks: List<UnifiedCloudTrack>,
+        quota: UnifiedCloudQuota,
+        page: Int,
+        hasMore: Boolean
     ) {
-        val key = CloudStoreKey(MusicPlatform.KUGOU, accountKey)
+        val key = CloudStoreKey(platform, accountKey)
         store.updateIfPresent(key) { content ->
             val existingKeys = content.kugouTracks.mapTo(HashSet()) { it.track.id.canonical }
             val merged = content.kugouTracks + newTracks.filter { it.track.id.canonical !in existingKeys }
@@ -262,8 +282,8 @@ class CloudStore(
         }
     }
 
-    private suspend fun fetchCloud(key: CloudStoreKey): Result<CloudContent> = when (key.platform) {
-        MusicPlatform.NETEASE -> {
+    private suspend fun fetchCloud(key: CloudStoreKey): Result<CloudContent> = when {
+        key.platform == MusicPlatform.NETEASE -> {
             val repo = cloudRepository
                 ?: return Result.failure(IllegalStateException("网易云盘仓储未注入"))
             repo.getCloudSongs(limit = pageSize, offset = 0).first().map { page ->
@@ -276,10 +296,10 @@ class CloudStore(
                 )
             }
         }
-        MusicPlatform.KUGOU -> {
+        key.platform.usesPlatformRepository && PlatformCapabilities.of(key.platform).supportsCloudDisk -> {
             val router = platformCloudRouter
-                ?: return Result.failure(IllegalStateException("酷狗云盘路由未注入"))
-            router.getCloudTracks(MusicPlatform.KUGOU, page = 1, pageSize = pageSize).first().map { page ->
+                ?: return Result.failure(IllegalStateException("${key.platform.shortName}云盘路由未注入"))
+            router.getCloudTracks(key.platform, page = 1, pageSize = pageSize).first().map { page ->
                 CloudContent(
                     platform = page.platform,
                     kugouTracks = page.tracks,

@@ -12,10 +12,12 @@ import com.lin0721.linmusic.desktop.ui.library.LibraryExtraFilter
 import com.lin0721.linmusic.desktop.ui.lyricsview.LyricsViewState
 import com.lin0721.linmusic.desktop.ui.navigation.DesktopRoute
 import com.lin0721.linmusic.desktop.ui.nowplaying.DockOverlay
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.library.ui.LibraryFilter
 import com.lin0721.linmusic.feature.library.ui.LibraryItem
 import com.lin0721.linmusic.feature.library.ui.LibraryItemType
 import com.lin0721.linmusic.feature.library.ui.LibrarySortOrder
+import com.lin0721.linmusic.feature.music.ui.PlatformHomePage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -31,18 +33,15 @@ class DesktopAppStateTest {
             modes += mode
         }
         override fun saveLibraryViewMode(mode: LibraryViewMode) = Unit
+        override fun saveLibraryExpandedViewMode(mode: LibraryViewMode) = Unit
         override fun saveLibraryWidth(widthDp: Float) = Unit
         override fun saveDockWidth(widthDp: Float) = Unit
     }
 
     private class FakeLibrary : LibraryViewControl {
-        override var filter: LibraryFilter? = null
+        override var filter: LibraryFilter? = LibraryFilter.PLAYLIST
         override var extra: LibraryExtraFilter? = null
         override var sortOrder: LibrarySortOrder = LibrarySortOrder.RECENTLY_PLAYED
-        override fun toggleFilter(filter: LibraryFilter) {
-            extra = null
-            this.filter = if (this.filter == filter) null else filter
-        }
         override fun selectFilter(filter: LibraryFilter?) {
             extra = null
             this.filter = filter
@@ -177,22 +176,37 @@ class DesktopAppStateTest {
     @Test
     fun libraryModeAndViewModeAreRestoredAndPersisted() {
         val state = create()
+        state.setLibraryViewMode(LibraryViewMode.COMPACT_LIST, LibraryMode.DEFAULT)
         state.setLibraryMode(LibraryMode.EXPANDED)
         state.setLibraryViewMode(LibraryViewMode.LARGE_GRID)
 
         state.navigateBack()
-        assertEquals(LibraryViewMode.LIST, state.pane.libraryViewMode)
+        assertEquals(LibraryViewMode.LIST, state.pane.libraryExpandedViewMode)
+        assertEquals(LibraryViewMode.COMPACT_LIST, state.pane.libraryViewMode)
         assertEquals(LibraryMode.EXPANDED, state.pane.libraryMode)
 
         state.navigateBack()
         assertEquals(LibraryMode.DEFAULT, state.pane.libraryMode)
-        assertEquals(listOf(LibraryMode.EXPANDED, LibraryMode.DEFAULT), persistence.modes)
+        assertEquals(LibraryViewMode.COMPACT_LIST, state.pane.libraryViewMode)
+        assertEquals(LibraryViewMode.LIST, state.pane.libraryExpandedViewMode)
+
+        state.navigateBack()
+        assertEquals(LibraryViewMode.LIST, state.pane.libraryViewMode)
+        assertEquals(LibraryViewMode.LIST, state.pane.libraryExpandedViewMode)
+
+        state.navigateForward()
+        state.navigateForward()
+        state.navigateForward()
+        assertEquals(LibraryMode.EXPANDED, state.pane.libraryMode)
+        assertEquals(LibraryViewMode.COMPACT_LIST, state.pane.libraryViewMode)
+        assertEquals(LibraryViewMode.LARGE_GRID, state.pane.libraryExpandedViewMode)
+        assertEquals(listOf(LibraryMode.EXPANDED, LibraryMode.DEFAULT, LibraryMode.EXPANDED), persistence.modes)
     }
 
     @Test
     fun libraryFilterAndSortAreRestored() {
         val state = create()
-        state.toggleLibraryFilter(LibraryFilter.ALBUM)
+        state.selectLibraryFilter(LibraryFilter.ALBUM)
         state.setLibrarySortOrder(LibrarySortOrder.NAME)
 
         state.navigateBack()
@@ -200,7 +214,7 @@ class DesktopAppStateTest {
         assertEquals(LibraryFilter.ALBUM, library.filter)
 
         state.navigateBack()
-        assertNull(library.filter)
+        assertEquals(LibraryFilter.PLAYLIST, library.filter)
 
         state.navigateForward()
         state.navigateForward()
@@ -211,11 +225,11 @@ class DesktopAppStateTest {
     @Test
     fun extraLibraryChipsAreRestoredWithHistory() {
         val state = create()
-        state.toggleLibraryFilter(LibraryFilter.ALBUM)
-        state.toggleLibraryExtra(LibraryExtraFilter.LOCAL)
+        state.selectLibraryFilter(LibraryFilter.ALBUM)
+        state.selectLibraryExtra(LibraryExtraFilter.LOCAL)
         assertEquals(LibraryExtraFilter.LOCAL, library.extra)
         assertNull(library.filter)
-        state.toggleLibraryExtra(LibraryExtraFilter.CLOUD)
+        state.selectLibraryExtra(LibraryExtraFilter.CLOUD)
         assertEquals(LibraryExtraFilter.CLOUD, library.extra)
 
         state.navigateBack()
@@ -227,8 +241,21 @@ class DesktopAppStateTest {
         state.navigateForward()
         state.navigateForward()
         assertEquals(LibraryExtraFilter.CLOUD, library.extra)
-        state.toggleLibraryExtra(LibraryExtraFilter.CLOUD)
-        assertNull(library.extra)
+    }
+
+    @Test
+    fun selectingActiveLibraryChipKeepsItWithoutHistoryStep() {
+        val state = create()
+        state.selectLibraryFilter(LibraryFilter.PLAYLIST)
+        assertEquals(LibraryFilter.PLAYLIST, library.filter)
+        assertFalse(state.canGoBack)
+
+        state.selectLibraryExtra(LibraryExtraFilter.CLOUD)
+        state.selectLibraryExtra(LibraryExtraFilter.CLOUD)
+        assertEquals(LibraryExtraFilter.CLOUD, library.extra)
+        state.navigateBack()
+        assertEquals(LibraryFilter.PLAYLIST, library.filter)
+        assertFalse(state.canGoBack)
     }
 
     @Test
@@ -289,13 +316,13 @@ class DesktopAppStateTest {
         val state = create()
         state.navigate(DesktopRoute.Playlist(1, "歌单"))
         state.setLibraryViewMode(LibraryViewMode.SMALL_GRID)
-        state.toggleLibraryFilter(LibraryFilter.PLAYLIST)
+        state.selectLibraryFilter(LibraryFilter.ALBUM)
 
         state.popBack()
 
         assertEquals(DesktopRoute.Home, state.backStack.current)
         assertEquals(LibraryViewMode.LIST, state.pane.libraryViewMode)
-        assertNull(library.filter)
+        assertEquals(LibraryFilter.PLAYLIST, library.filter)
     }
 
     @Test
@@ -434,6 +461,15 @@ class DesktopAppStateTest {
     }
 
     @Test
+    fun listenRankLibraryItemOpensPlaylistRoute() {
+        val state = create()
+
+        state.openLibraryItem(LibraryItem("-2", "听歌排行的歌单", "", "", LibraryItemType.PLAYLIST, entityId = "-2"))
+
+        assertEquals(DesktopRoute.Playlist(-2L, "听歌排行的歌单"), state.backStack.current)
+    }
+
+    @Test
     fun libraryItemWithInvalidIdDoesNotNavigate() {
         val state = create()
 
@@ -469,5 +505,52 @@ class DesktopAppStateTest {
         assertEquals(target, state.shareCardTarget)
         state.shareCardTarget = null
         assertNull(state.shareCardTarget)
+    }
+
+    @Test
+    fun externalPlatformFourTabsNavigateAndKeepHistory() {
+        val state = create()
+        state.syncHomePlatform(MusicPlatform.KUGOU)
+        assertEquals(HOME_TAB_ALL, state.homeTab)
+        assertTrue(state.isHomeAll)
+
+        state.selectHomeTab(PlatformHomePage.RANK.ordinal)
+        state.selectHomeTab(PlatformHomePage.NEW.ordinal)
+        state.selectHomeTab(PlatformHomePage.CATEGORY.ordinal)
+        assertEquals(PlatformHomePage.CATEGORY.ordinal, state.homeTab)
+        assertFalse(state.isHomeAll)
+
+        // 外部平台四个胶囊平级，重复点第二个胶囊不会回到全部也不会重复压栈
+        state.selectHomeTab(PlatformHomePage.RANK.ordinal)
+        state.selectHomeTab(PlatformHomePage.RANK.ordinal)
+        assertEquals(PlatformHomePage.RANK.ordinal, state.homeTab)
+
+        state.navigateBack()
+        assertEquals(PlatformHomePage.CATEGORY.ordinal, state.homeTab)
+        state.navigateBack()
+        assertEquals(PlatformHomePage.NEW.ordinal, state.homeTab)
+        state.navigateBack()
+        assertEquals(PlatformHomePage.RANK.ordinal, state.homeTab)
+        state.navigateBack()
+        assertEquals(PlatformHomePage.RECOMMEND.ordinal, state.homeTab)
+
+        state.navigateForward()
+        assertEquals(PlatformHomePage.RANK.ordinal, state.homeTab)
+    }
+
+    @Test
+    fun switchingPlatformResetsHomeTabAndClampsOutOfRange() {
+        val state = create()
+        state.syncHomePlatform(MusicPlatform.KUGOU)
+        state.selectHomeTab(PlatformHomePage.CATEGORY.ordinal)
+        assertEquals(PlatformHomePage.CATEGORY.ordinal, state.homeTab)
+
+        state.syncHomePlatform(MusicPlatform.QQ)
+        assertEquals(HOME_TAB_ALL, state.homeTab)
+        assertFalse(state.showNewWorks)
+
+        // 越界 tab 自动归零
+        state.selectHomeTab(99)
+        assertEquals(HOME_TAB_ALL, state.homeTab)
     }
 }

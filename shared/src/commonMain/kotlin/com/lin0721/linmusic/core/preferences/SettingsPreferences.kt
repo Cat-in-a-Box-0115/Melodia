@@ -11,12 +11,14 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.lin0721.linmusic.core.AppEnvironment
 import com.lin0721.linmusic.core.auth.UserPreferences
+import com.lin0721.linmusic.core.comment.CommentBlockStore
 import com.lin0721.linmusic.core.i18n.AppLanguage
 import com.lin0721.linmusic.core.kugou.KugouClientMode
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackMode
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackModeState
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackModeStore
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.model.PlatformQualityOptions
 import com.lin0721.linmusic.core.player.CrossfadePolicy
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PodcastSpeedPolicy
@@ -28,6 +30,12 @@ import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricShadow
 import com.lin0721.linmusic.core.player.floatinglyric.FloatingLyricStyle
 import com.lin0721.linmusic.core.player.domain.LyricFilterConfig
 import com.lin0721.linmusic.core.player.domain.LyricFilterRules
+import com.lin0721.linmusic.core.player.equalizer.EqualizerConfig
+import com.lin0721.linmusic.core.player.equalizer.EqualizerJson
+import com.lin0721.linmusic.core.player.equalizer.EqualizerPreset
+import com.lin0721.linmusic.core.player.equalizer.EqualizerProfile
+import com.lin0721.linmusic.core.player.equalizer.EqualizerProfilesPayload
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.ui.font.FONT_ID_FOLLOW
 import com.lin0721.linmusic.core.ui.font.FONT_ID_SKIN
 import com.lin0721.linmusic.core.ui.font.FontRole
@@ -44,6 +52,7 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 private const val TAG = "SettingsPreferences"
@@ -56,15 +65,24 @@ class SettingsPreferences(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) : LanLinkPlaybackModeStore {
 
+    val commentBlockStore = CommentBlockStore(dataStore)
+
     companion object {
-        // Wi-Fi 播放音质 KEY，默认 "lossless"
+        // 旧全局音质键仅作首次迁移回退，不再写入
         private val KEY_WIFI_QUALITY = stringPreferencesKey("wifi_quality")
-        // 移动网络播放音质 KEY，默认 "standard"
         private val KEY_MOBILE_QUALITY = stringPreferencesKey("mobile_quality")
         // 播客专属记忆倍速，默认 1.0x
         private val KEY_PODCAST_SPEED = floatPreferencesKey("podcast_speed")
-        // 默认下载音质 KEY，默认 "lossless"
         private val KEY_DOWNLOAD_QUALITY = stringPreferencesKey("download_quality")
+
+        private fun wifiQualityKeyFor(platform: MusicPlatform) =
+            stringPreferencesKey("wifi_quality_${PlatformQualityOptions.normalizePlatform(platform).key}")
+
+        private fun mobileQualityKeyFor(platform: MusicPlatform) =
+            stringPreferencesKey("mobile_quality_${PlatformQualityOptions.normalizePlatform(platform).key}")
+
+        private fun downloadQualityKeyFor(platform: MusicPlatform) =
+            stringPreferencesKey("download_quality_${PlatformQualityOptions.normalizePlatform(platform).key}")
         // 下载前是否每次弹出音质选择，默认 true（保持原有询问行为）
         private val KEY_ASK_DOWNLOAD_QUALITY = booleanPreferencesKey("ask_download_quality")
         // 所选下载音质不可用时，是否自动匹配可用最高音质下载，默认 false（保持原有高音质校验/换源行为）
@@ -139,6 +157,9 @@ class SettingsPreferences(
         private val KEY_PLAYER_PAGE_MODE = stringPreferencesKey("player_page_mode")
         private val KEY_SIDE_PLAYER_PINNED = booleanPreferencesKey("side_player_pinned")
         private val KEY_SIDE_PLAYER_POSITION = stringPreferencesKey("side_player_position")
+        // 平板全屏播放页样式，横竖屏分开记，默认都是整幅封面
+        private val KEY_TABLET_LANDSCAPE_STYLE = stringPreferencesKey("tablet_landscape_style")
+        private val KEY_TABLET_PORTRAIT_STYLE = stringPreferencesKey("tablet_portrait_style")
         // 平板全局沉浸，默认 false
         private val KEY_TABLET_IMMERSIVE_MODE = booleanPreferencesKey("tablet_immersive_mode")
         // 平板双卡片延伸至手势条，默认 false
@@ -217,6 +238,9 @@ class SettingsPreferences(
         private val KEY_LYRIC_FILTER_LOCAL = booleanPreferencesKey("lyric_filter_local")
         // 用户规则 JSON，格式见 LyricFilterRules；不存在时使用内置规则
         private val KEY_LYRIC_FILTER_RULES = stringPreferencesKey("lyric_filter_rules")
+        private val KEY_EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        private val KEY_EQ_CUSTOM_PRESETS = stringPreferencesKey("eq_custom_presets")
+        private val KEY_EQ_PROFILES = stringPreferencesKey("eq_profiles")
         private val KEY_SEARCH_DEFAULT_KEYWORD_ENABLED = booleanPreferencesKey("search_default_keyword_enabled")
         private val KEY_HOT_SEARCH_ENABLED = booleanPreferencesKey("hot_search_enabled")
         private val KEY_PLAYLIST_TAGS_ENABLED = booleanPreferencesKey("playlist_tags_enabled")
@@ -232,6 +256,7 @@ class SettingsPreferences(
         // 全屏歌词自动隐藏控制组件，默认 false
         private val KEY_FULL_SCREEN_LYRIC_AUTO_HIDE_CONTROLS = booleanPreferencesKey("full_screen_lyric_auto_hide_controls")
         private val KEY_FULL_SCREEN_LYRIC_CENTER_FIRST_LINE = booleanPreferencesKey("full_screen_lyric_center_first_line")
+        private val KEY_FULL_SCREEN_LYRIC_PLAY_NEAR_TOP = booleanPreferencesKey("full_screen_lyric_play_near_top")
         // 歌词界面播放时保持屏幕常亮，默认 false
         private val KEY_FULL_SCREEN_LYRIC_KEEP_SCREEN_ON = booleanPreferencesKey("full_screen_lyric_keep_screen_on")
         // 全屏播放页信息卡片顺序与显隐，格式见 FullPlayerCardLayout
@@ -260,6 +285,8 @@ class SettingsPreferences(
         private val KEY_FLYME_STATUS_BAR_LYRIC_ENABLED = booleanPreferencesKey("flyme_status_bar_lyric_enabled")
         // 播放页小歌词显隐，默认 true
         private val KEY_SHOW_MINI_LYRIC = booleanPreferencesKey("show_mini_lyric")
+        // 播放页首屏撑满，默认 false
+        private val KEY_FILL_PLAYER_FIRST_SCREEN = booleanPreferencesKey("fill_player_first_screen")
         // 播放页动态封面开关，默认 false
         private val KEY_DYNAMIC_COVER_ENABLED = booleanPreferencesKey("dynamic_cover_enabled")
         // 播放页 MV 背景开关，默认 false
@@ -287,12 +314,14 @@ class SettingsPreferences(
         private val KEY_SHOW_SONG_MAX_QUALITY = booleanPreferencesKey("show_song_max_quality")
         // 歌曲列表显示 VIP 徽标，默认 true
         private val KEY_SHOW_SONG_VIP_BADGE = booleanPreferencesKey("show_song_vip_badge")
+        private val KEY_SHOW_SONG_TRANSLATION = booleanPreferencesKey("show_song_translation")
         // 自动识别剪贴板中的网易云链接，默认 true
         private val KEY_CLIPBOARD_LINK_ENABLED = booleanPreferencesKey("clipboard_link_enabled")
         // 上次已提示或应用内自己复制的剪贴板链接原文，避免反复打扰
         private val KEY_LAST_HANDLED_CLIPBOARD_LINK = stringPreferencesKey("last_handled_clipboard_link")
         // 上次选择的私人FM模式，默认 DEFAULT（未注入 UserPreferences 时使用旧全局键）
         private val KEY_PERSONAL_FM_MODE = stringPreferencesKey("personal_fm_mode")
+        private val KEY_KUGOU_PERSONAL_FM_MODE = stringPreferencesKey("kugou_personal_fm_mode")
         // 歌曲列表是否常驻显示已喜欢标记，默认 true
         val KEY_ALWAYS_SHOW_LIKED_BADGE = booleanPreferencesKey("always_show_liked_badge")
         // 局域网联动开关，默认 false
@@ -305,6 +334,10 @@ class SettingsPreferences(
         // 酷狗音乐平台启用开关（默认开启）与客户端模式（默认概念版 LITE）
         private val KEY_KUGOU_PLATFORM_ENABLED = booleanPreferencesKey("kugou_platform_enabled")
         private val KEY_KUGOU_CLIENT_MODE = stringPreferencesKey("kugou_client_mode")
+        // QQ 音乐平台启用开关（默认关闭）
+        private val KEY_QQ_PLATFORM_ENABLED = booleanPreferencesKey("qq_platform_enabled")
+        // 是否不再弹窗提示下载加密音频解码组件，默认 false
+        private val KEY_DECRYPT_COMPONENT_PROMPT_SUPPRESSED = booleanPreferencesKey("decrypt_component_prompt_suppressed")
         // 分享图片时是否附带歌曲链接，默认 false
         private val KEY_SHARE_IMAGE_WITH_LINK = booleanPreferencesKey("share_image_with_link")
         // 应用语言偏好，默认跟随系统
@@ -314,25 +347,37 @@ class SettingsPreferences(
             stringPreferencesKey(if (uid != null) "personal_fm_mode_$uid" else "personal_fm_mode_anon")
     }
 
-    // Wi-Fi 音质设置 Flow
-    val wifiQuality: Flow<String> = dataStore.data.map { prefs ->
-        prefs[KEY_WIFI_QUALITY] ?: "lossless"
+    fun wifiQuality(platform: MusicPlatform): Flow<String> {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val key = wifiQualityKeyFor(target)
+        return dataStore.data.map { prefs ->
+            val raw = prefs[key] ?: prefs[KEY_WIFI_QUALITY]
+            PlatformQualityOptions.normalize(target, raw, PlatformQualityOptions.DEFAULT_WIFI_QUALITY)
+        }.distinctUntilChanged()
     }
 
-    suspend fun saveWifiQuality(quality: String) {
+    suspend fun saveWifiQuality(platform: MusicPlatform, quality: String) {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val normalized = PlatformQualityOptions.normalize(target, quality, PlatformQualityOptions.DEFAULT_WIFI_QUALITY)
         dataStore.edit { prefs ->
-            prefs[KEY_WIFI_QUALITY] = quality
+            prefs[wifiQualityKeyFor(target)] = normalized
         }
     }
 
-    // 移动网络音质设置 Flow
-    val mobileQuality: Flow<String> = dataStore.data.map { prefs ->
-        prefs[KEY_MOBILE_QUALITY] ?: "standard"
+    fun mobileQuality(platform: MusicPlatform): Flow<String> {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val key = mobileQualityKeyFor(target)
+        return dataStore.data.map { prefs ->
+            val raw = prefs[key] ?: prefs[KEY_MOBILE_QUALITY]
+            PlatformQualityOptions.normalize(target, raw, PlatformQualityOptions.DEFAULT_MOBILE_QUALITY)
+        }.distinctUntilChanged()
     }
 
-    suspend fun saveMobileQuality(quality: String) {
+    suspend fun saveMobileQuality(platform: MusicPlatform, quality: String) {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val normalized = PlatformQualityOptions.normalize(target, quality, PlatformQualityOptions.DEFAULT_MOBILE_QUALITY)
         dataStore.edit { prefs ->
-            prefs[KEY_MOBILE_QUALITY] = quality
+            prefs[mobileQualityKeyFor(target)] = normalized
         }
     }
 
@@ -348,14 +393,20 @@ class SettingsPreferences(
         }
     }
 
-    // 默认下载音质设置 Flow
-    val downloadQuality: Flow<String> = dataStore.data.map { prefs ->
-        prefs[KEY_DOWNLOAD_QUALITY] ?: "lossless"
-    }.distinctUntilChanged()
+    fun downloadQuality(platform: MusicPlatform): Flow<String> {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val key = downloadQualityKeyFor(target)
+        return dataStore.data.map { prefs ->
+            val raw = prefs[key] ?: prefs[KEY_DOWNLOAD_QUALITY]
+            PlatformQualityOptions.normalize(target, raw, PlatformQualityOptions.DEFAULT_DOWNLOAD_QUALITY)
+        }.distinctUntilChanged()
+    }
 
-    suspend fun saveDownloadQuality(quality: String) {
+    suspend fun saveDownloadQuality(platform: MusicPlatform, quality: String) {
+        val target = PlatformQualityOptions.normalizePlatform(platform)
+        val normalized = PlatformQualityOptions.normalize(target, quality, PlatformQualityOptions.DEFAULT_DOWNLOAD_QUALITY)
         dataStore.edit { prefs ->
-            prefs[KEY_DOWNLOAD_QUALITY] = quality
+            prefs[downloadQualityKeyFor(target)] = normalized
         }
     }
 
@@ -782,6 +833,26 @@ class SettingsPreferences(
     suspend fun saveSidePlayerPosition(position: String) {
         dataStore.edit { prefs ->
             prefs[KEY_SIDE_PLAYER_POSITION] = position
+        }
+    }
+
+    val tabletLandscapeStyle: Flow<TabletLandscapeStyle> = dataStore.data.map { prefs ->
+        TabletLandscapeStyle.fromKey(prefs[KEY_TABLET_LANDSCAPE_STYLE])
+    }
+
+    suspend fun saveTabletLandscapeStyle(style: TabletLandscapeStyle) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TABLET_LANDSCAPE_STYLE] = style.key
+        }
+    }
+
+    val tabletPortraitStyle: Flow<TabletPortraitStyle> = dataStore.data.map { prefs ->
+        TabletPortraitStyle.fromKey(prefs[KEY_TABLET_PORTRAIT_STYLE])
+    }
+
+    suspend fun saveTabletPortraitStyle(style: TabletPortraitStyle) {
+        dataStore.edit { prefs ->
+            prefs[KEY_TABLET_PORTRAIT_STYLE] = style.key
         }
     }
 
@@ -1265,6 +1336,16 @@ class SettingsPreferences(
         }
     }
 
+    val fullScreenLyricPlayNearTop: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_FULL_SCREEN_LYRIC_PLAY_NEAR_TOP] ?: false
+    }
+
+    suspend fun saveFullScreenLyricPlayNearTop(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FULL_SCREEN_LYRIC_PLAY_NEAR_TOP] = enabled
+        }
+    }
+
     // 歌词界面播放时保持屏幕常亮 Flow（默认关闭）
     val fullScreenLyricKeepScreenOn: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[KEY_FULL_SCREEN_LYRIC_KEEP_SCREEN_ON] ?: false
@@ -1372,6 +1453,17 @@ class SettingsPreferences(
         }
     }
 
+    // 播放页首屏撑满 Flow，默认关闭
+    val fillPlayerFirstScreen: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_FILL_PLAYER_FIRST_SCREEN] ?: false
+    }
+
+    suspend fun saveFillPlayerFirstScreen(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FILL_PLAYER_FIRST_SCREEN] = enabled
+        }
+    }
+
     // 播放页动态封面开关 Flow，默认关闭
     val dynamicCoverEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
         prefs[KEY_DYNAMIC_COVER_ENABLED] ?: false
@@ -1459,6 +1551,17 @@ class SettingsPreferences(
     suspend fun saveShowSongVipBadge(show: Boolean) {
         dataStore.edit { prefs ->
             prefs[KEY_SHOW_SONG_VIP_BADGE] = show
+        }
+    }
+
+    // 歌名翻译显隐 Flow
+    val showSongTranslation: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_SHOW_SONG_TRANSLATION] ?: true
+    }
+
+    suspend fun saveShowSongTranslation(show: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_SHOW_SONG_TRANSLATION] = show
         }
     }
 
@@ -1571,7 +1674,23 @@ class SettingsPreferences(
             .distinctUntilChanged()
     }
 
+    fun personalFmModeOf(platform: MusicPlatform): Flow<PersonalFmMode> = when (platform) {
+        MusicPlatform.NETEASE -> personalFmMode.map { mode ->
+            if (mode.platform == MusicPlatform.NETEASE) mode else PersonalFmMode.DEFAULT
+        }.distinctUntilChanged()
+        MusicPlatform.KUGOU -> dataStore.data.map { prefs ->
+            PersonalFmMode.fromKeyForPlatform(MusicPlatform.KUGOU, prefs[KEY_KUGOU_PERSONAL_FM_MODE])
+        }.distinctUntilChanged()
+        else -> flowOf(PersonalFmMode.defaultOf(platform))
+    }
+
     suspend fun savePersonalFmMode(mode: PersonalFmMode) {
+        if (mode.platform == MusicPlatform.KUGOU) {
+            dataStore.edit { prefs ->
+                prefs[KEY_KUGOU_PERSONAL_FM_MODE] = mode.key
+            }
+            return
+        }
         val uid = userPreferences?.activeUid?.first()
         dataStore.edit { prefs ->
             val key = activePersonalFmKeyInTransaction(prefs, uid)
@@ -1616,6 +1735,31 @@ class SettingsPreferences(
         }
         if (!enabled) {
             SongCollectDelegate.clearKugouCache()
+        }
+    }
+
+    // QQ 音乐平台总开关
+    val qqPlatformEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_QQ_PLATFORM_ENABLED] ?: true
+    }.distinctUntilChanged()
+
+    suspend fun saveQqPlatformEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_QQ_PLATFORM_ENABLED] = enabled
+        }
+        if (!enabled) {
+            SongCollectDelegate.clearPlatformCache(MusicPlatform.QQ)
+        }
+    }
+
+    // 是否不再弹窗提示下载加密音频解码组件，默认 false
+    val decryptComponentPromptSuppressed: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_DECRYPT_COMPONENT_PROMPT_SUPPRESSED] ?: false
+    }.distinctUntilChanged()
+
+    suspend fun setDecryptComponentPromptSuppressed(suppressed: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DECRYPT_COMPONENT_PROMPT_SUPPRESSED] = suppressed
         }
     }
 
@@ -1682,6 +1826,93 @@ class SettingsPreferences(
     suspend fun setAppLanguage(language: AppLanguage) {
         dataStore.edit { prefs ->
             prefs[KEY_APP_LANGUAGE] = language.storageKey
+        }
+    }
+
+    val eqEnabled: Flow<Boolean> = dataStore.data.map { prefs ->
+        prefs[KEY_EQ_ENABLED] ?: false
+    }.distinctUntilChanged()
+
+    // 先按原始字符串去重，避免其他设置项变动时重复解析均衡器 JSON
+    val eqConfig: Flow<EqualizerConfig> = dataStore.data.map { prefs ->
+        RawEqualizerConfig(
+            enabled = prefs[KEY_EQ_ENABLED] ?: false,
+            customPresetsJson = prefs[KEY_EQ_CUSTOM_PRESETS],
+            profilesJson = prefs[KEY_EQ_PROFILES]
+        )
+    }.distinctUntilChanged().map { raw ->
+        val customPresets = raw.customPresetsJson?.let { json ->
+            EqualizerJson.decodeCustomPresetsOrNull(json).also {
+                if (it == null) AppLogger.w(TAG, "均衡器自定义预设解析失败，回退默认")
+            }
+        } ?: emptyList()
+        val payload = raw.profilesJson?.let { json ->
+            EqualizerJson.decodeProfilesPayloadOrNull(json).also {
+                if (it == null) AppLogger.w(TAG, "均衡器设备配置解析失败，回退默认")
+            }
+        } ?: EqualizerProfilesPayload()
+        EqualizerConfig(
+            enabled = raw.enabled,
+            customPresets = customPresets,
+            profiles = payload.profiles,
+            defaultProfile = payload.defaultProfile
+        )
+    }
+
+    private data class RawEqualizerConfig(
+        val enabled: Boolean,
+        val customPresetsJson: String?,
+        val profilesJson: String?
+    )
+
+    suspend fun saveEqEnabled(enabled: Boolean) {
+        dataStore.edit { prefs ->
+            prefs[KEY_EQ_ENABLED] = enabled
+        }
+    }
+
+    suspend fun saveEqCustomPresets(presets: List<EqualizerPreset>) {
+        dataStore.edit { prefs ->
+            if (presets.isEmpty()) {
+                prefs.remove(KEY_EQ_CUSTOM_PRESETS)
+            } else {
+                prefs[KEY_EQ_CUSTOM_PRESETS] = EqualizerJson.encodeCustomPresets(presets)
+            }
+        }
+    }
+
+    suspend fun saveEqProfiles(
+        defaultProfile: EqualizerProfile,
+        profiles: Map<String, EqualizerProfile>
+    ) {
+        dataStore.edit { prefs -> writeEqProfiles(prefs, defaultProfile, profiles) }
+    }
+
+    // 预设与设备配置同一次写入，界面不会观察到中间态
+    suspend fun saveEqPresetsAndProfiles(
+        presets: List<EqualizerPreset>,
+        defaultProfile: EqualizerProfile,
+        profiles: Map<String, EqualizerProfile>
+    ) {
+        dataStore.edit { prefs ->
+            if (presets.isEmpty()) {
+                prefs.remove(KEY_EQ_CUSTOM_PRESETS)
+            } else {
+                prefs[KEY_EQ_CUSTOM_PRESETS] = EqualizerJson.encodeCustomPresets(presets)
+            }
+            writeEqProfiles(prefs, defaultProfile, profiles)
+        }
+    }
+
+    private fun writeEqProfiles(
+        prefs: MutablePreferences,
+        defaultProfile: EqualizerProfile,
+        profiles: Map<String, EqualizerProfile>
+    ) {
+        if (profiles.isEmpty() && defaultProfile == EqualizerProfile()) {
+            prefs.remove(KEY_EQ_PROFILES)
+        } else {
+            prefs[KEY_EQ_PROFILES] = EqualizerJson.encodeProfilesPayload(defaultProfile, profiles)
         }
     }
 }

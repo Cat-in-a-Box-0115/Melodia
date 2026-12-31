@@ -19,7 +19,6 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val typePlaylist = "歌单"
     override val typeAlbum = "专辑"
     override val loadFailed = "加载失败"
-    override val madeForYouLabel = "为你打造"
     override val recordStatsSubtitle = "个人听歌记录统计"
     override val expandDescriptionDesc = "展开完整介绍"
     override val subscribeDesc = "收藏"
@@ -31,6 +30,9 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val shufflePlay = "随机播放"
     override val playDesc = "播放"
     override val pauseDesc = "暂停"
+    override val playWorkDesc = "播放这部作品"
+    override val expandAllWorks = "全部展开"
+    override val collapseAllWorks = "全部收起"
     override val locatePlayingDesc = "定位到正在播放的歌曲"
     override val doneAction = "完成"
     override val reorderSongsTitle = "调整歌曲顺序"
@@ -57,10 +59,12 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val recordAllTime = "所有时间"
     override val dailyRecommendTitle = "每日推荐"
     override val kugouDailyDescription = "酷狗每日精选推荐"
+    override val qqDailyDescription = "QQ 音乐每日精选推荐"
     override val neteaseDailyDescription = "为您量身定制的每日歌曲"
     override val listenRankTitle = "听歌排行的歌单"
     override val listenRankDescription = "根据您的听歌记录统计"
     override val kugouRankDefaultName = "酷狗排行榜"
+    override val qqRankDefaultName = "QQ 音乐排行榜"
 
     override val recommendedSongsTitle = "推荐歌曲"
     override val addSongToPlaylistDesc = "添加歌曲到歌单"
@@ -113,7 +117,9 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val toastNoDownloadablePlaylistTracks = "该歌单没有可下载的歌曲"
     override val toastPlaylistSubscribed = "已收藏歌单"
     override val toastKugouDisabled = "酷狗音乐平台已关闭"
+    override val toastQqDisabled = "QQ 音乐平台已关闭"
     override val toastLoginKugouFirst = "请先登录酷狗账号"
+    override val toastLoginQqFirst = "请先登录 QQ 音乐账号"
     override val toastLoginRequired = "请先登录账号"
     override val toastLoginFirst = "请先登录"
     override val toastSongNotFound = "找不到该歌曲信息"
@@ -155,6 +161,10 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
         PlaylistSortKey.ADDED -> sortKeyAdded
         PlaylistSortKey.DURATION -> sortKeyDuration
     }
+
+    // 服务端下发的角色名本就是中文
+    override fun workRoleLabel(role: String): String = role
+    override fun workMovementCount(count: Int): String = "$count 个乐章"
 
     override fun totalDurationHoursMinutes(hours: Long, minutes: Long) = "$hours 小时 $minutes 分钟"
     override fun totalDurationMinutes(minutes: Long) = "$minutes 分钟"
@@ -211,6 +221,20 @@ internal val ZhCnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
 
     override fun toastNameUpdatedDescFailed(reason: String) = "歌单名称已更新，简介修改失败: $reason"
     override fun toastDescUpdatedNameFailed(reason: String) = "简介已更新，歌单名称修改失败: $reason"
+    override val rankFilterAll = "全部"
+    override val rankFilterRecentYear = "近一年"
+    override val rankFilterNewEntry = "新上榜"
+    override val rankPeriodEmptyError = "这一期没有数据"
+    override fun rankPeriodIssue(issue: Int) = "第 $issue 期"
+    override fun rankPeriodWeek(week: Int) = "第 $week 周"
+    override fun rankDaysOnChart(days: Int) = "在榜 $days 天"
+    override fun rankDaysShort(days: Int) = "$days 天"
+    override val rankTrendNewShort = "新"
+    override val categorySortHot = "热门"
+    override val categorySortFeatured = "精品"
+    override val categorySortRecommended = "推荐"
+    override val categorySortHottest = "最热"
+    override val categorySortNewest = "最新"
 }
 
 internal val ZhCnArtistStrings: ArtistStrings = object : ArtistStrings {
@@ -245,6 +269,7 @@ internal val ZhCnArtistStrings: ArtistStrings = object : ArtistStrings {
     override val toastArtistBlocked = "已屏蔽该艺人所有歌曲"
     override val toastArtistUnblocked = "已取消屏蔽该艺人所有歌曲"
     override val errorKugouDisabled = "酷狗音乐平台已关闭"
+    override val errorQqDisabled = "QQ 音乐平台已关闭"
     override val errorUnsupportedPlatform = "暂不支持该平台歌手详情"
     override val errorRouterNotReady = "歌手路由未就绪"
     override val toastLoginKugouFirst = "请先登录酷狗账号"
@@ -290,6 +315,11 @@ internal val ZhCnPodcastStrings: PodcastStrings = object : PodcastStrings {
     override val finishedLabel = "已听完"
     override val playDesc = "播放"
     override val podcastFallbackName = "播客"
+    override val episodeIntroTitle = "节目简介"
+    override val radioIntroTitle = "电台介绍"
+    override val moreEpisodesTitle = "更多节目"
+    override val expandLabel = "展开"
+    override val collapseLabel = "收起"
 
     override val toplistTitle = "播客榜单"
     override val tabRadioToplist = "电台榜"

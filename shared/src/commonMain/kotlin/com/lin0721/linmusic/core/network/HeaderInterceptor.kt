@@ -28,7 +28,7 @@ class HeaderInterceptor(
     companion object {
         // 内部控制头：标记请求不读取也不附带本地已保存的账户 Cookie（供二维码扫码等无状态登录接口使用）
         const val HEADER_NO_SESSION_COOKIE = "X-No-Session-Cookie"
-        // 内部控制头：临时覆盖本次请求使用的账户 Cookie（供添加/验证新账户时避免污染当前活跃会话）
+        // 内部控制头：指定本次请求使用的账户 Cookie
         const val HEADER_OVERRIDE_SESSION_COOKIE = "X-Override-Session-Cookie"
     }
 
@@ -52,7 +52,6 @@ class HeaderInterceptor(
         val noSessionCookie = originalRequest.header(HEADER_NO_SESSION_COOKIE)
             ?.equals("true", ignoreCase = true) == true
         val overrideCookie = originalRequest.header(HEADER_OVERRIDE_SESSION_COOKIE)
-            ?.takeIf { it.isNotBlank() }
 
         // 先剥离内部控制头，避免泄露给远端或加密层
         val newRequestBuilder = originalRequest.newBuilder()
@@ -62,7 +61,8 @@ class HeaderInterceptor(
         // DataStore 读取异常时降级为安全默认值，避免单次读取失败拖垮所有网络请求
         val sessionCookies = when {
             noSessionCookie -> null
-            overrideCookie != null -> overrideCookie
+            // 指定了账号就不退回当前账号，空白按游客处理
+            overrideCookie != null -> overrideCookie.takeIf { it.isNotBlank() }
             else -> try {
                 runBlocking { userPreferences.cookies.first() }
             } catch (e: Exception) {
@@ -79,11 +79,15 @@ class HeaderInterceptor(
 
         // 域名白名单控制；二维码或无会话登录接口保持纯净直连，不注入伪装 IP 避免鉴权风控
         val isCleanLoginRequest = noSessionCookie || urlString.contains("/login/qrcode/")
+        val shouldDisguise = !isCleanLoginRequest && url.host.contains(NeteaseEndpoints.DOMAIN_SUFFIX)
         val ipAddress = realIpProvider.resolveIp(realIp.enabled, realIp.customIp)
-        if (!isCleanLoginRequest && ipAddress != null && url.host.contains(NeteaseEndpoints.DOMAIN_SUFFIX)) {
+        if (shouldDisguise && ipAddress != null) {
             newRequestBuilder.header("X-Real-IP", ipAddress)
             newRequestBuilder.header("X-Forwarded-For", ipAddress)
         }
+        val deviceId = NeteaseDeviceId.current()
+        // 海外出口缺少 deviceId 时，歌手专辑等接口会返回 -460
+        val deviceIdCookie = if (shouldDisguise) "deviceId=$deviceId" else null
 
         if (urlString.contains("/eapi/")) {
             val newUrl = url.newBuilder()
@@ -97,6 +101,7 @@ class HeaderInterceptor(
 
             val requestCookies = originalRequest.headers("Cookie").toMutableList()
             if (sessionCookies != null) requestCookies.add(sessionCookies)
+            if (deviceIdCookie != null) requestCookies.add(deviceIdCookie)
 
             val cookiesStr = requestCookies.joinToString("; ")
             val filteredCookies = cookiesStr.split("; ").filterNot { it.trim().startsWith("os=") }.joinToString("; ")
@@ -113,7 +118,6 @@ class HeaderInterceptor(
                 .build()
             newRequestBuilder.url(newUrl)
 
-            val deviceId = com.lin0721.linmusic.core.network.NeteaseDeviceId.current()
             val osVer = DeviceInfo.osRelease
             val appVer = "9.5.61"
             val buildVer = System.currentTimeMillis().toString().substring(0, 10)
@@ -155,6 +159,7 @@ class HeaderInterceptor(
             val requestCookies = originalRequest.headers("Cookie").toMutableList()
             // 二维码与无会话登录接口隔离历史 Cookie，避免失效或旧账户凭据污染新会话
             if (!isCleanLoginRequest && sessionCookies != null) requestCookies.add(sessionCookies)
+            if (deviceIdCookie != null) requestCookies.add(deviceIdCookie)
 
             val cookiesStr = requestCookies.joinToString("; ")
             if (!cookiesStr.contains("os=")) {

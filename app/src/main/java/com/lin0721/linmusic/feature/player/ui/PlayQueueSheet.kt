@@ -3,6 +3,7 @@ package com.lin0721.linmusic.feature.player.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -45,8 +47,10 @@ import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.playSourceText
+import com.lin0721.linmusic.core.player.queueContextLabel
 import com.lin0721.linmusic.core.player.resolveQueueSourceDestination
 import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.songavailability.availabilityLookupId
 import com.lin0721.linmusic.core.songquality.qualitySongId
 import com.lin0721.linmusic.core.player.formatSleepTimerRemaining
 import com.lin0721.linmusic.core.player.rememberQueueItemCoverUrl
@@ -61,6 +65,7 @@ import com.lin0721.linmusic.core.ui.components.SwipeDeleteBackground
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import kotlin.math.max
 import kotlin.math.min
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -80,6 +85,32 @@ import com.lin0721.linmusic.core.ui.icons.Sparkle
 // 有效屏幕高度低于该值（dp）视为低高度屏幕
 private const val SHORT_SCREEN_HEIGHT_DP = 480
 private const val FULL_HEIGHT_SCREEN_DP = 720
+
+// 拖拽行位移超过该比例的行高即与相邻行换位；略大于 0.5 留出回滞带，避免手指在中线附近抖动时来回换位
+private const val SWAP_THRESHOLD_RATIO = 0.55f
+
+// 拖完后本地顺序等待上游追平的最长时间，上游拒绝了移动时靠它回退
+private const val LOCAL_ORDER_SETTLE_TIMEOUT_MS = 500L
+
+private fun sameSongOrder(a: List<QueueItem>, b: List<QueueItem>): Boolean =
+    a.size == b.size && a.indices.all { a[it].songId == b[it].songId }
+
+// 本地顺序仍可沿用：歌曲集合与"已播放+当前"前缀都与上游一致，仅"接下来播放"段顺序不同
+private fun isLocalOrderCompatible(local: List<QueueItem>, upstream: List<QueueItem>, prefixSize: Int): Boolean {
+    if (local.size != upstream.size) return false
+    val safePrefix = prefixSize.coerceIn(0, upstream.size)
+    for (i in 0 until safePrefix) {
+        if (local[i].songId != upstream[i].songId) return false
+    }
+    val counts = HashMap<Long, Int>()
+    for (item in upstream) counts[item.songId] = (counts[item.songId] ?: 0) + 1
+    for (item in local) {
+        val left = (counts[item.songId] ?: return false) - 1
+        if (left < 0) return false
+        counts[item.songId] = left
+    }
+    return true
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -105,6 +136,7 @@ fun PlayQueueSheet(
     onDisableRoaming: () -> Unit,
     onDisableIntelligence: () -> Unit,
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    showFmMode: Boolean = true,
     onDisablePersonalFm: () -> Unit = {},
     onPersonalFmModeClick: () -> Unit = {},
     onShowTimerClick: () -> Unit,
@@ -116,6 +148,8 @@ fun PlayQueueSheet(
     val isRoaming = playContext == "similar_roaming"
     val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
     val isPodcastContext = playContext == PlaybackController.CONTEXT_PODCAST
+    // 拖动期间的乐观顺序：上游队列晚一两帧才回流，直接用它渲染会让拖拽行在换位瞬间回跳
+    var localQueue by remember { mutableStateOf<List<QueueItem>?>(null) }
     // 拖拽状态
     var draggedIndex by remember { mutableIntStateOf(-1) }
     var dragOffset by remember { mutableFloatStateOf(0f) }
@@ -137,7 +171,31 @@ fun PlayQueueSheet(
         draggedIndex = -1
         settlingIndex = -1
         dragOffset = 0f
+        localQueue = null
         listRevision++
+    }
+    val upcomingStart = currentIndex + 1
+    val localCandidate = localQueue
+    val isLocalCompatible = remember(queue, localCandidate, upcomingStart) {
+        localCandidate != null && isLocalOrderCompatible(localCandidate, queue, upcomingStart)
+    }
+    val usableLocal = localCandidate.takeIf { isLocalCompatible }
+    // 歌曲集合变了，或拖拽行因切歌落到"接下来播放"段之外，本地顺序与拖拽状态作废
+    if ((localCandidate != null && usableLocal == null) || draggedIndex in 0 until upcomingStart) {
+        localQueue = null
+        draggedIndex = -1
+        settlingIndex = -1
+        dragOffset = 0f
+    }
+    val displayQueue = usableLocal ?: queue
+    if (usableLocal != null && draggedIndex < 0 && sameSongOrder(usableLocal, queue)) {
+        localQueue = null
+    }
+    LaunchedEffect(localQueue, isDraggingActive) {
+        if (localQueue != null && !isDraggingActive) {
+            delay(LOCAL_ORDER_SETTLE_TIMEOUT_MS)
+            localQueue = null
+        }
     }
     val listState = remember(listRevision) { LazyListState() }
 
@@ -152,11 +210,9 @@ fun PlayQueueSheet(
     }
 
     // 只有"接下来播放"段可拖，越界判定全部以这段的首尾为准
-    val upcomingStart = currentIndex + 1
-
-    val upcomingKeys = remember(queue, upcomingStart) {
+    val upcomingKeys = remember(displayQueue, upcomingStart) {
         val seen = mutableMapOf<Long, Int>()
-        queue.drop(upcomingStart).map { item ->
+        displayQueue.drop(upcomingStart).map { item ->
             val occurrence = seen.getOrElse(item.songId) { 0 }
             seen[item.songId] = occurrence + 1
             "upcoming_${item.songId}_$occurrence"
@@ -165,7 +221,7 @@ fun PlayQueueSheet(
 
     // 边缘检测和 composed range 都取自 layoutInfo，必须先换算
     val playedBlockCount = if (!isRoaming && !isPersonalFm && currentIndex > 0) 1 + currentIndex else 0
-    val currentBlockCount = if (currentIndex in queue.indices) 2 else 0
+    val currentBlockCount = if (currentIndex in displayQueue.indices) 2 else 0
     val upcomingFirstLazyIndex = playedBlockCount + currentBlockCount + 1
     fun lazyIndexOf(queueIndex: Int): Int = upcomingFirstLazyIndex + (queueIndex - upcomingStart)
     fun queueIndexOf(lazyIndex: Int): Int = upcomingStart + (lazyIndex - upcomingFirstLazyIndex)
@@ -178,24 +234,24 @@ fun PlayQueueSheet(
     // 滚出组合范围的行会被销毁并杀死其手势协程，因此不能把 draggedIndex 换到尚未组合出来的位置
     fun maxComposedQueueIndex(): Int =
         listState.layoutInfo.visibleItemsInfo.maxOfOrNull { it.index }
-            ?.let { queueIndexOf(it) } ?: queue.lastIndex
+            ?.let { queueIndexOf(it) } ?: displayQueue.lastIndex
     fun minComposedQueueIndex(): Int =
         listState.layoutInfo.visibleItemsInfo.minOfOrNull { it.index }
             ?.let { queueIndexOf(it) } ?: upcomingStart
 
-    // 上限取一整行高，与下面的交换阈值一致：更小会在触边瞬间把 dragOffset 夹断产生可见回跳
+    // 上限取一整行高，须不小于换位阈值：更小会在触边瞬间把 dragOffset 夹断产生可见回跳
     fun clampDragOffset(offset: Float): Float {
         val itemHeight = draggedItemHeight()
         return when {
             (draggedIndex <= upcomingStart || draggedIndex <= minComposedQueueIndex()) && offset < 0f ->
                 max(offset, -itemHeight)
-            (draggedIndex >= queue.lastIndex || draggedIndex >= maxComposedQueueIndex()) && offset > 0f ->
+            (draggedIndex >= displayQueue.lastIndex || draggedIndex >= maxComposedQueueIndex()) && offset > 0f ->
                 min(offset, itemHeight)
             else -> offset
         }
     }
 
-    // 手势与自动滚屏共用的交换推进：dragOffset 每越过一整行就与相邻行换位并扣掉一行高，
+    // 手势与自动滚屏共用的交换推进：拖拽行中线越过相邻行中线即换位，并把 dragOffset 扣掉一整行高，
     // 使拖拽行的视觉位置在换位前后保持连续
     // LazyColumn 记的是视口首项的 key，重排后会让锚点跟着这个 key 跑到新 index，视口便整体
     // 跳一行，把拖拽行顶出组合范围直接销毁掉，手势协程随之被杀而断触。
@@ -207,19 +263,28 @@ fun PlayQueueSheet(
         listState.requestScrollToItem(anchor, listState.firstVisibleItemScrollOffset)
     }
 
+    // 列表顺序、draggedIndex、dragOffset 必须在同一帧一起更新，因此先改本地顺序再通知上游
+    fun moveLocal(from: Int, to: Int) {
+        val reordered = (localQueue ?: displayQueue).toMutableList()
+        reordered.add(to, reordered.removeAt(from))
+        localQueue = reordered
+        onMoveItem(from, to)
+    }
+
     fun advanceSwaps() {
         var swapped = false
         val itemHeight = draggedItemHeight()
-        while (dragOffset > itemHeight && draggedIndex < queue.lastIndex && draggedIndex < maxComposedQueueIndex()) {
+        val swapThreshold = itemHeight * SWAP_THRESHOLD_RATIO
+        while (dragOffset > swapThreshold && draggedIndex < displayQueue.lastIndex && draggedIndex < maxComposedQueueIndex()) {
             neutralizeAnchorShift(draggedIndex, draggedIndex + 1)
-            onMoveItem(draggedIndex, draggedIndex + 1)
+            moveLocal(draggedIndex, draggedIndex + 1)
             draggedIndex += 1
             dragOffset = clampDragOffset(dragOffset - itemHeight)
             swapped = true
         }
-        while (dragOffset < -itemHeight && draggedIndex > upcomingStart && draggedIndex > minComposedQueueIndex()) {
+        while (dragOffset < -swapThreshold && draggedIndex > upcomingStart && draggedIndex > minComposedQueueIndex()) {
             neutralizeAnchorShift(draggedIndex, draggedIndex - 1)
-            onMoveItem(draggedIndex, draggedIndex - 1)
+            moveLocal(draggedIndex, draggedIndex - 1)
             draggedIndex -= 1
             dragOffset = clampDragOffset(dragOffset + itemHeight)
             swapped = true
@@ -255,7 +320,7 @@ fun PlayQueueSheet(
             val viewportEnd = layoutInfo.viewportEndOffset
 
             val isNearTop = currentTop < topEdgeThreshold && draggedIndex > upcomingStart
-            val isNearBottom = currentBottom > (viewportEnd - bottomEdgeThreshold) && draggedIndex < queue.lastIndex
+            val isNearBottom = currentBottom > (viewportEnd - bottomEdgeThreshold) && draggedIndex < displayQueue.lastIndex
             if (!isNearTop && !isNearBottom) {
                 edgeDurationMs = 0f
                 continue
@@ -337,6 +402,7 @@ fun PlayQueueSheet(
                 showClearButton = !isPersonalFm && displayQueueSize > 1,
                 compact = isShortScreen,
                 onReverseClick = {
+                    localQueue = null
                     draggedIndex = -1
                     settlingIndex = -1
                     dragOffset = 0f
@@ -353,7 +419,7 @@ fun PlayQueueSheet(
                 resolveQueueSourceDestination(playSource, playContext, currentItem)
             }
             val sourceLabel = sourceDestination?.label
-                ?: playContext?.takeIf { it != PlaybackController.CONTEXT_PODCAST }
+                ?: queueContextLabel(playContext)?.takeIf { it != PlaybackController.CONTEXT_PODCAST }
 
             PlayModeInfoRow(
                 playMode = playMode,
@@ -371,6 +437,7 @@ fun PlayQueueSheet(
                     null
                 },
                 personalFmMode = personalFmMode,
+                showFmMode = showFmMode,
                 compact = isShortScreen,
                 onToggleShuffle = onToggleShuffle,
                 onDisableRoaming = onDisableRoaming,
@@ -508,7 +575,7 @@ fun PlayQueueSheet(
 
                 // 3. "接下来播放" (仅在非漫游且非私人FM模式下显示)
                 if (!isRoaming && !isPersonalFm) {
-                    if (upcomingStart < queue.size) {
+                    if (upcomingStart < displayQueue.size) {
                         item(key = "header_upcoming") {
                             SectionLabel(
                                 if (playMode == PlayMode.SHUFFLE) {
@@ -519,7 +586,7 @@ fun PlayQueueSheet(
                             )
                         }
                         itemsIndexed(
-                            items = queue.subList(upcomingStart, queue.size),
+                            items = displayQueue.subList(upcomingStart, displayQueue.size),
                             key = { idx, item -> upcomingKeys.getOrElse(idx) { "upcoming_${item.songId}_$idx" } }
                         ) { idx, item ->
                             val actualIndex = upcomingStart + idx
@@ -534,7 +601,19 @@ fun PlayQueueSheet(
                             )
                             Box(
                                 // 抬起中的行自己负责位移，交给 animateItem 会和手动 translationY 打架
-                                modifier = if (isDragging || isSettling) Modifier.zIndex(1f) else if (LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier
+                                modifier = if (isDragging || isSettling) {
+                                    Modifier.zIndex(1f)
+                                } else if (LocalUiMotion.current.enabled) {
+                                    // 让位动画比默认弹簧更紧，跟得上换位节奏
+                                    Modifier.animateItem(
+                                        placementSpec = motion.spring(
+                                            stiffness = Spring.StiffnessMedium,
+                                            visibilityThreshold = IntOffset.VisibilityThreshold
+                                        )
+                                    )
+                                } else {
+                                    Modifier
+                                }
                             ) {
                                 SwipeToDismissBox(
                                     state = dismissState,
@@ -696,6 +775,7 @@ private fun PlayModeInfoRow(
     sourceLabel: String? = playContext,
     onSourceClick: (() -> Unit)? = null,
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    showFmMode: Boolean = true,
     compact: Boolean,
     onToggleShuffle: () -> Unit,
     onDisableRoaming: () -> Unit,
@@ -714,7 +794,8 @@ private fun PlayModeInfoRow(
         val isIntelligence = playContext == "intelligence"
         val isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM
         val (icon, label) = when {
-            isPersonalFm -> MelodiaIcons.Radio to queueStrings.queueModePersonalFm(queueStrings.fmModeName(personalFmMode))
+            isPersonalFm && showFmMode -> MelodiaIcons.Radio to queueStrings.queueModePersonalFm(queueStrings.fmModeName(personalFmMode))
+            isPersonalFm -> MelodiaIcons.Radio to S.home.personalFmTitle
             isRoaming -> MelodiaIcons.Infinity to queueStrings.queueModeRoaming
             isIntelligence -> MelodiaIcons.Sparkle to queueStrings.queueModeHeart
             playMode == PlayMode.LIST_LOOP -> MelodiaIcons.Repeat to coreStrings.playModeListLoop
@@ -725,14 +806,20 @@ private fun PlayModeInfoRow(
             modifier = Modifier
                 .clip(RoundedCornerShape(10.dp))
                 .background(MelodiaColors.Surface)
-                .clickable {
-                    when {
-                        isPersonalFm -> onPersonalFmModeClick()
-                        isRoaming -> onDisableRoaming()
-                        isIntelligence -> onDisableIntelligence()
-                        else -> onToggleShuffle()
+                .then(
+                    if (isPersonalFm && !showFmMode) {
+                        Modifier
+                    } else {
+                        Modifier.clickable {
+                            when {
+                                isPersonalFm -> onPersonalFmModeClick()
+                                isRoaming -> onDisableRoaming()
+                                isIntelligence -> onDisableIntelligence()
+                                else -> onToggleShuffle()
+                            }
+                        }
                     }
-                }
+                )
                 .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -902,6 +989,7 @@ private fun rememberQueueSongRowData(
         coverUrl = rememberQueueItemCoverUrl(item.coverUrl, item.songId, item.localUri),
         platform = item.effectivePlatform.takeIf { it != MusicPlatform.NETEASE },
         qualitySongId = if (isPodcastItem) null else item.qualitySongId(),
+        checkAvailability = item.availabilityLookupId() != null && !isPodcastItem,
         subtitleSuffix = podcastMetaText
     )
 }

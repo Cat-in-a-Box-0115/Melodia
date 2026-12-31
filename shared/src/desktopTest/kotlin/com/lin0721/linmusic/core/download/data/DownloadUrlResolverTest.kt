@@ -10,6 +10,7 @@ import com.lin0721.linmusic.core.player.data.SongUrlItem
 import com.lin0721.linmusic.core.plugin.PluginDownloadLink
 import com.lin0721.linmusic.core.plugin.PluginTrackQuery
 import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.feature.cloud.data.CloudFileResponse
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,7 +26,8 @@ class DownloadUrlResolverTest {
         private val fallback: Boolean = true,
         private val link: PluginDownloadLink? = null,
         private val pluginThrows: Boolean = false,
-        private val platformInfo: SongPlaybackInfo? = null
+        private val platformInfo: SongPlaybackInfo? = null,
+        private val cloudFile: CloudFileResponse = CloudFileResponse(code = 404)
     ) {
         var pluginCalls = 0
             private set
@@ -41,7 +43,8 @@ class DownloadUrlResolverTest {
                 if (pluginThrows) throw IllegalStateException("插件出错")
                 link
             },
-            platformResolver = { _, _, _, _ -> platformInfo }
+            platformResolver = { _, _, _, _ -> platformInfo },
+            cloudFile = { _, _ -> cloudFile }
         )
     }
 
@@ -141,8 +144,12 @@ class DownloadUrlResolverTest {
 
     @Test
     fun `云盘原文件为压缩格式时直接下载且不询问插件`() = runBlocking {
-        val fixture = Fixture(official("https://music.126.net/a.mp3", encodeType = "mp3", level = null), link = link())
-        val download = ready(fixture.resolver.resolve(900, CLOUD_ORIGINAL_LEVEL, query, cloudOriginal = true))
+        val fixture = Fixture(
+            official(null),
+            link = link(),
+            cloudFile = CloudFileResponse(code = 200, name = "歌手 - 歌.mp3", size = 4096, url = "https://music.126.net/a")
+        )
+        val download = ready(fixture.resolver.resolve(186016, CLOUD_ORIGINAL_LEVEL, query, cloudFileId = 900))
         assertEquals("mp3", download.encodeType)
         assertEquals("exhigh", download.level)
         assertFalse(download.fromPlugin)
@@ -150,9 +157,9 @@ class DownloadUrlResolverTest {
     }
 
     @Test
-    fun `云盘原文件无链接时按官方原因失败且不询问插件`() = runBlocking {
-        val fixture = Fixture(SongDownloadUrlResponse(code = -1), link = link())
-        rejected(fixture.resolver.resolve(900, CLOUD_ORIGINAL_LEVEL, query, cloudOriginal = true))
+    fun `云盘原文件不存在时失败，不改用官方链接也不询问插件`() = runBlocking {
+        val fixture = Fixture(official("https://music.126.net/a.mp3"), link = link())
+        rejected(fixture.resolver.resolve(186016, CLOUD_ORIGINAL_LEVEL, query, cloudFileId = 900))
         assertEquals(0, fixture.pluginCalls)
     }
 
@@ -553,5 +560,39 @@ class DownloadUrlResolverTest {
             "获取下载链接失败",
             rejected(Fixture(SongDownloadUrlResponse(code = 500, data = null), fallback = false).resolver.resolve(1L, "exhigh", query))
         )
+    }
+
+    @Test
+    fun `QQ 平台关闭时跳过官方解析并回退插件下载`() = runBlocking {
+        var officialCalled = false
+        var pluginCalls = 0
+        val resolver = DownloadUrlResolver(
+            official = { _, _ -> SongDownloadUrlResponse(code = -1) },
+            fallbackEnabled = { true },
+            plugins = { _, _ ->
+                pluginCalls++
+                link(url = "https://plugin.example.com/qq.mp3", quality = "exhigh")
+            },
+            platformResolver = { _, _, _, _ ->
+                officialCalled = true
+                SongPlaybackInfo(url = "https://official.qq.example/a.mp3", level = "lossless")
+            },
+            isPlatformEnabled = { it != MusicPlatform.QQ }
+        )
+
+        val qqQuery = PluginTrackQuery("0039MnYb0qxYhV", "晴天", "周杰伦", "叶惠美", 269_000L, MusicPlatform.QQ)
+        val download = ready(resolver.resolvePlatform(TrackId.qq("0039MnYb0qxYhV"), "lossless", qqQuery))
+        assertFalse(officialCalled)
+        assertEquals(1, pluginCalls)
+        assertTrue(download.fromPlugin)
+        assertEquals("https://plugin.example.com/qq.mp3", download.url)
+    }
+
+    @Test
+    fun `QQ 官方直链取不到时回退插件下载源`() = runBlocking {
+        val fixture = Fixture(official(null), link = link())
+        val outcome = ready(fixture.resolver.resolvePlatform(TrackId.qq("SONG_MID"), "exhigh", query))
+        assertTrue(outcome.fromPlugin)
+        assertEquals(1, fixture.pluginCalls)
     }
 }

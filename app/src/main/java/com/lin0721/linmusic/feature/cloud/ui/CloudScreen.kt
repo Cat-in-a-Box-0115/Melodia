@@ -33,6 +33,8 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import com.lin0721.linmusic.LocalOpenSongComments
+import com.lin0721.linmusic.core.comment.domain.SongCommentRequests
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -62,6 +64,7 @@ import com.lin0721.linmusic.core.ui.components.ArtistPickerEntry
 import com.lin0721.linmusic.core.ui.components.ArtistPickerSheet
 import com.lin0721.linmusic.core.ui.components.EmptyState
 import com.lin0721.linmusic.core.ui.components.ErrorState
+import com.lin0721.linmusic.core.ui.components.LoadMoreError
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectSheet
 import com.lin0721.linmusic.core.ui.components.SearchResultRowSkeleton
@@ -248,9 +251,9 @@ fun CloudScreen(
                 is CloudUiState.Success -> {
                     val displaySongs = if (state.isSearchActive) state.filteredSongs else state.songs
                     val listState = rememberLazyListState()
-                    val shouldLoadMore by remember(state.hasMore, state.isLoadingMore, state.isSearchActive) {
+                    val shouldLoadMore by remember(state.hasMore, state.isLoadingMore, state.loadMoreError, state.isSearchActive) {
                         derivedStateOf {
-                            if (state.isSearchActive) return@derivedStateOf false
+                            if (state.isSearchActive || state.loadMoreError != null) return@derivedStateOf false
                             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                             lastVisible >= state.songs.size - 3 + HERO_ITEM_OFFSET && state.hasMore && !state.isLoadingMore
                         }
@@ -337,6 +340,11 @@ fun CloudScreen(
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         }
+                                    }
+                                }
+                                if (!state.isSearchActive) {
+                                    state.loadMoreError?.let { message ->
+                                        item(key = "load_more_error") { LoadMoreError(message, viewModel::loadMore) }
                                     }
                                 }
                             }
@@ -468,8 +476,12 @@ fun CloudScreen(
         CloudOverlay.Hidden -> Unit
 
         is CloudOverlay.Options -> {
+            val openSongComments = LocalOpenSongComments.current
             val song = current.song
             val track = remember(song) { song.toTrack() }
+            val commentRequest = remember(song, track) {
+                if (!song.isUnmatched && song.playSongId > 0L) SongCommentRequests.fromTrack(track) else null
+            }
             PlaylistSongOptionsSheet(
                 track = track,
                 isLiked = song.playSongId in likedSongIds,
@@ -489,6 +501,7 @@ fun CloudScreen(
                 onPickArtists = { artists ->
                     artistPickerEntries = artists.map { ArtistPickerEntry(id = it.id, name = it.name) }
                 },
+                onCommentsClick = commentRequest?.let { req -> { openSongComments(req) } },
                 onShareClick = if (!song.isUnmatched) {
                     { shareTarget = it }
                 } else null,
@@ -689,10 +702,10 @@ private fun KugouCloudContent(
                 return
             }
             val listState = rememberLazyListState()
-            val shouldLoadMore by remember(uiState.hasMore, uiState.isLoadingMore, tracks.size) {
+            val shouldLoadMore by remember(uiState.hasMore, uiState.isLoadingMore, uiState.loadMoreError, tracks.size) {
                 derivedStateOf {
                     val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    uiState.hasMore && !uiState.isLoadingMore && lastVisible >= tracks.size - 3 + HERO_ITEM_OFFSET
+                    uiState.hasMore && !uiState.isLoadingMore && uiState.loadMoreError == null && lastVisible >= tracks.size - 3 + HERO_ITEM_OFFSET
                 }
             }
             LaunchedEffect(shouldLoadMore) {
@@ -719,7 +732,8 @@ private fun KugouCloudContent(
                             title = display.name,
                             artist = display.ar.joinToString(" / ") { ar -> ar.name },
                             coverUrl = display.al.picUrl,
-                            platform = MusicPlatform.KUGOU
+                            platform = MusicPlatform.KUGOU,
+                            checkAvailability = false
                         ),
                         isActive = currentTrackId == display.id.toString(),
                         isPlaying = isPlaying,
@@ -759,6 +773,9 @@ private fun KugouCloudContent(
                             )
                         }
                     }
+                }
+                uiState.loadMoreError?.let { message ->
+                    item(key = "kugou_load_more_error") { LoadMoreError(message, onLoadMore) }
                 }
             }
         }

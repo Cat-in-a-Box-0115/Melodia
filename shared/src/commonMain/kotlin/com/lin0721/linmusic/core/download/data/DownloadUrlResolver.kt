@@ -13,6 +13,7 @@ import com.lin0721.linmusic.core.player.data.isTrialAudio
 import com.lin0721.linmusic.core.plugin.PluginDownloadLink
 import com.lin0721.linmusic.core.plugin.PluginTrackQuery
 import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.feature.cloud.data.CloudFileResponse
 import kotlinx.coroutines.CancellationException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -41,8 +42,17 @@ data class ResolvedDownload(
     val size: Long,
     val level: String,
     val headers: Map<String, String>,
-    val fromPlugin: Boolean
-)
+    val fromPlugin: Boolean,
+    val encrypted: Boolean = false,
+    val ekey: String? = null,
+    val encryptedFileSize: Long? = null,
+    val audioLength: Long? = null
+) {
+    override fun toString(): String =
+        "ResolvedDownload(url=$url, encodeType=$encodeType, size=$size, level=$level, " +
+            "headers=$headers, fromPlugin=$fromPlugin, encrypted=$encrypted, " +
+            "ekey=${ekey?.let { "***" }}, encryptedFileSize=$encryptedFileSize, audioLength=$audioLength)"
+}
 
 val PLUGIN_NOT_BETTER: String
     get() = AppI18n.current.download.errorPluginNotBetter
@@ -66,7 +76,8 @@ class DownloadUrlResolver(
     // 部分声音/播客节目的 mainSong 在 download/url/v1 无直链，可回退到 player/url/v1
     private val playerUrlFallback: (suspend (songId: Long, level: String) -> SongUrlItem?)? = null,
     // 所选音质不可用时是否自动向下匹配实际可用的最高音质
-    private val downgradeFallbackEnabled: suspend () -> Boolean = { false }
+    private val downgradeFallbackEnabled: suspend () -> Boolean = { false },
+    private val cloudFile: (suspend (songId: Long, cloudFileId: Long) -> CloudFileResponse)? = null
 ) {
 
     suspend fun resolve(
@@ -74,9 +85,9 @@ class DownloadUrlResolver(
         level: String,
         query: PluginTrackQuery,
         preferPlayerFallback: Boolean = false,
-        cloudOriginal: Boolean = false
+        cloudFileId: Long? = null
     ): DownloadUrlOutcome {
-        if (cloudOriginal) return resolveCloudOriginal(songId)
+        if (cloudFileId != null) return resolveCloudOriginal(songId, cloudFileId)
         val allowDowngrade = downgradeFallbackEnabled()
         val response = official(songId, level)
         val item = response.data
@@ -139,21 +150,18 @@ class DownloadUrlResolver(
         return resolveFromPlugins(reason, level, query, logKey = "songId=$songId")
     }
 
-    // 云盘原文件不做音质校验和插件换源，音质按实际返回的格式记录
-    private suspend fun resolveCloudOriginal(cloudFileId: Long): DownloadUrlOutcome {
-        val response = official(cloudFileId, CLOUD_ORIGINAL_LEVEL)
-        val item = response.data
-        val url = item?.url
-        if (!response.isSuccess || item == null || url.isNullOrBlank()) {
-            AppLogger.w(TAG, "云盘原文件下载链接不可用 cloudFileId=$cloudFileId code=${response.code} itemCode=${item?.code}")
-            return DownloadUrlOutcome.Rejected(resolveNoUrlReason(response))
+    // 云盘原文件不做音质校验和插件换源，音质按文件格式记录
+    private suspend fun resolveCloudOriginal(songId: Long, cloudFileId: Long): DownloadUrlOutcome {
+        val file = cloudFile?.invoke(songId, cloudFileId)
+        val url = file?.url
+        if (file == null || !file.isSuccess || url == null) {
+            AppLogger.w(TAG, "云盘原文件下载链接不可用 songId=$songId cloudFileId=$cloudFileId code=${file?.code} msg=${file?.msg}")
+            return DownloadUrlOutcome.Rejected(NO_URL)
         }
-        val rawLevel = item.level?.lowercase()?.takeIf { qualityRank(it) >= 0 }
-        val encodeType = (item.type ?: item.encodeType)?.lowercase()?.takeIf { it in FILE_TYPES }
-            ?: inferEncodeTypeFromUrl(url, rawLevel ?: CLOUD_ORIGINAL_LEVEL)
-        val level = rawLevel ?: if (encodeType in COMPRESSED_ENCODE_TYPES) "exhigh" else "lossless"
-        AppLogger.i(TAG, "云盘原文件 cloudFileId=$cloudFileId level=${item.level} type=$encodeType size=${item.size}")
-        return DownloadUrlOutcome.Ready(ResolvedDownload(url, encodeType, item.size, level, emptyMap(), fromPlugin = false))
+        val encodeType = file.extension.takeIf { it in FILE_TYPES } ?: inferEncodeTypeFromUrl(url, CLOUD_ORIGINAL_LEVEL)
+        val level = if (encodeType in COMPRESSED_ENCODE_TYPES) "exhigh" else "lossless"
+        AppLogger.i(TAG, "云盘原文件 songId=$songId cloudFileId=$cloudFileId type=$encodeType size=${file.size}")
+        return DownloadUrlOutcome.Ready(ResolvedDownload(url, encodeType, file.size, level, emptyMap(), fromPlugin = false))
     }
 
     private fun resolveNoUrlReason(response: SongDownloadUrlResponse): String {
@@ -261,6 +269,27 @@ class DownloadUrlResolver(
         val officialUrl = officialInfo?.url?.takeIf { it.isNotBlank() && it.toHttpUrlOrNull() != null }
         if (officialInfo != null && officialUrl != null && !officialInfo.isFreeTrial) {
             val resolvedLevel = officialInfo.level?.lowercase()?.takeIf { qualityRank(it) >= 0 } ?: level
+            if (officialInfo.encrypted) {
+                val ekey = officialInfo.ekey?.takeIf { it.isNotBlank() }
+                val audioLength = officialInfo.audioLength?.takeIf { it > 0L }
+                if (ekey == null || audioLength == null) {
+                    AppLogger.w(TAG, "加密下载直链缺少 ekey 或音频长度 trackId=$trackId")
+                    return null to NO_URL
+                }
+                val encodeType = inferEncryptedEncodeType(officialUrl, resolvedLevel)
+                return ResolvedDownload(
+                    url = officialUrl,
+                    encodeType = encodeType,
+                    size = audioLength,
+                    level = resolvedLevel,
+                    headers = emptyMap(),
+                    fromPlugin = false,
+                    encrypted = true,
+                    ekey = ekey,
+                    encryptedFileSize = officialInfo.encryptedFileSize,
+                    audioLength = audioLength
+                ) to ""
+            }
             val encodeType = inferEncodeTypeFromUrl(officialUrl, resolvedLevel)
             return ResolvedDownload(
                 url = officialUrl,
@@ -307,6 +336,15 @@ class DownloadUrlResolver(
             headers = sanitizeHeaders(link.headers),
             fromPlugin = true
         )
+    }
+
+    private fun inferEncryptedEncodeType(url: String, level: String): String {
+        val file = url.substringBefore('?').substringBefore('#').substringAfterLast('/')
+        return when (file.substringAfterLast('.', "").lowercase()) {
+            "mflac", "flac" -> "flac"
+            "mgg", "ogg" -> "ogg"
+            else -> if (level in LOSSLESS_AND_ABOVE) "flac" else "ogg"
+        }
     }
 
     private fun inferEncodeTypeFromUrl(url: String, level: String): String {

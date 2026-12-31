@@ -1,9 +1,14 @@
+import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.compose.desktop.application.tasks.AbstractJPackageTask
+import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
 import java.security.MessageDigest
+import java.util.jar.Attributes
+import java.util.jar.JarOutputStream
+import java.util.jar.Manifest
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
@@ -317,11 +322,20 @@ sourceSets.main {
     resources.srcDir(generateAppInfo)
 }
 
-// jpackage 需要 JDK 17+ 完整版，由工具链自动下载，不影响日常编译所用 JDK
+// 打包与内置运行时所用 JDK，由工具链自动下载，不影响日常编译；AOT 缓存换安装目录后仍有效需要 25
 val packagingJavaHome = javaToolchains.launcherFor {
+    languageVersion.set(JavaLanguageVersion.of(25))
+    vendor.set(JvmVendorSpec.ADOPTIUM)
+}.map { it.metadata.installationPath.asFile.absolutePath }
+
+// 新版 JDK 不再附带 jmods，ProGuard 要靠它读取 JDK 类层次，单独沿用 21
+val proguardJavaHome = javaToolchains.launcherFor {
     languageVersion.set(JavaLanguageVersion.of(21))
     vendor.set(JvmVendorSpec.ADOPTIUM)
 }.map { it.metadata.installationPath.asFile.absolutePath }
+
+// AOT 缓存逐个核对 jar 的修改时间，统一为 2020-01-01T00:00:00Z，安装后才能还原；取偶数秒兼容 zip 的 2 秒精度
+val aotJarTime = 1_577_836_800L
 
 compose.desktop {
     application {
@@ -336,11 +350,17 @@ compose.desktop {
             "-XX:MinHeapFreeRatio=15",
             "-XX:MaxHeapFreeRatio=40",
             "-XX:+UseStringDeduplication",
-            "-XX:G1PeriodicGCInterval=30000",
-            "-Xshare:auto"
+            "-XX:G1PeriodicGCInterval=30000"
         )
+        // AOT 缓存按固定地址映射，内存页按需载入且可回收；默认的重定位会把整份缓存变成私有内存
+        jvmArgs("-XX:+UnlockDiagnosticVMOptions", "-XX:ArchiveRelocationMode=0", "-Dmelodia.aot.jarTime=$aotJarTime")
+        buildTypes.release.aot {
+            mode = AotMode.AotPrebuild
+        }
         // GC 与 JIT 线程默认按核数开，多核机器上白占线程栈与编译内存
         jvmArgs("-XX:ParallelGCThreads=4", "-XX:ConcGCThreads=1", "-XX:CICompilerCount=4")
+        // glibc 不主动归还已释放的原生内存，每 3 分钟归还一次
+        if (isLinux) jvmArgs("-XX:TrimNativeHeapInterval=180000")
         // 主窗口销毁后需反射清理 AWT 残留的焦点窗口引用
         jvmArgs("--add-opens=java.desktop/java.awt=ALL-UNNAMED")
         // 启动时反射设置 X11 WM_CLASS；Windows 版 JDK 无此包
@@ -400,7 +420,7 @@ compose.desktop {
 }
 
 // Compose 1.10.3 内置的 AbstractJLinkTask 仅支持旧版 --compress 2 且属性为 internal，
-// 这里改用 JDK 21 jlink 的 --compress=zip-0 消除运行时类加载解压开销，并尝试生成 CDS 归档、清理无用可执行文件与 lib/jvm.lib
+// 这里直接调用打包 JDK 的 jlink，用 --compress=zip-0 消除运行时类加载解压开销，并尝试生成 CDS 归档、清理无用可执行文件与 lib/jvm.lib
 abstract class CompressedRuntimeImageTask @Inject constructor(
     private val execOps: ExecOperations
 ) : DefaultTask() {
@@ -467,7 +487,7 @@ abstract class CompressedRuntimeImageTask @Inject constructor(
             }
         }
 
-        // 生成 CDS 后清理冗余的命令行可执行文件，等效 --strip-native-commands
+        // 清理冗余的命令行可执行文件；java 留给训练运行拉起子进程生成 AOT 缓存
         val binDir = File(outDir, "bin")
         if (binDir.isDirectory) {
             binDir.listFiles()?.forEach { file ->
@@ -477,7 +497,7 @@ abstract class CompressedRuntimeImageTask @Inject constructor(
                 } else {
                     !file.name.contains('.')
                 }
-                if (isExec) file.delete()
+                if (isExec && file.nameWithoutExtension != "java") file.delete()
             }
         }
 
@@ -493,32 +513,92 @@ val createCompressedRuntimeImage by tasks.registering(CompressedRuntimeImageTask
     destinationDir.set(layout.buildDirectory.dir("compose/tmp/compressed-runtime"))
 }
 
+// 在独立 JVM 中链接 ProGuard 产出的全部类，字节码校验不过时中断打包
+abstract class VerifyReleaseJarsTask @Inject constructor(
+    private val execOps: ExecOperations
+) : DefaultTask() {
+    @get:Input
+    abstract val javaHome: Property<String>
+
+    @get:InputFile
+    abstract val verifierSource: RegularFileProperty
+
+    @get:InputDirectory
+    abstract val jarsDir: DirectoryProperty
+
+    @get:OutputFile
+    abstract val reportFile: RegularFileProperty
+
+    @TaskAction
+    fun verify() {
+        val jars = jarsDir.get().asFile.listFiles { f -> f.isFile && f.extension == "jar" }.orEmpty().sortedBy { it.name }
+        if (jars.isEmpty()) {
+            throw GradleException("未找到待校验的发布版 JAR：${jarsDir.get().asFile.absolutePath}")
+        }
+        val isWindows = System.getProperty("os.name").startsWith("Windows")
+        val java = File(javaHome.get(), if (isWindows) "bin/java.exe" else "bin/java")
+        if (!java.isFile) {
+            throw GradleException("未找到 java：${java.absolutePath}")
+        }
+
+        val log = ByteArrayOutputStream()
+        val result = execOps.exec {
+            commandLine(listOf(java.absolutePath, verifierSource.get().asFile.absolutePath) + jars.map { it.absolutePath })
+            standardOutput = log
+            errorOutput = log
+            isIgnoreExitValue = true
+        }
+        if (result.exitValue != 0) {
+            throw GradleException("发布版 JAR 字节码校验未通过（退出码 ${result.exitValue}）：\n$log")
+        }
+        reportFile.get().asFile.apply { parentFile?.mkdirs() }.writeText(log.toString())
+        logger.lifecycle(log.toString().trim())
+    }
+}
+
+val verifyReleaseJars by tasks.registering(VerifyReleaseJarsTask::class) {
+    dependsOn("proguardReleaseJars")
+    javaHome.set(packagingJavaHome)
+    verifierSource.set(layout.projectDirectory.file("tools/ReleaseJarVerifier.java"))
+    jarsDir.set(layout.buildDirectory.dir("compose/tmp/main-release/proguard"))
+    reportFile.set(layout.buildDirectory.file("compose/tmp/verify-release-jars/report.txt"))
+}
+
+// 以严格模式启动一次正式启动器，AOT 缓存不可用时中断打包
+val verifyReleaseAotCache by tasks.registering(Exec::class) {
+    dependsOn("createReleaseAotArchive")
+    val launcher = layout.buildDirectory.file(
+        "compose/binaries/main-release/app/" + when {
+            isMacOs -> "Melodia.app/Contents/MacOS/Melodia"
+            isWindows -> "Melodia/Melodia.exe"
+            else -> "Melodia/bin/Melodia"
+        }
+    )
+    environment("JAVA_TOOL_OPTIONS", "-XX:AOTMode=on")
+    commandLine(launcher.get().asFile.absolutePath, "--aot-probe")
+}
+
 // 运行与所有打包任务都先同步原生库，避免产物沿用旧版本
 afterEvaluate {
+    tasks.matching { it.name == "createReleaseDistributable" }.configureEach { dependsOn(verifyReleaseAotCache) }
+    tasks.withType<AbstractJPackageTask>().matching { it.name == "createReleaseDistributableImpl" }.configureEach {
+        doLast {
+            if (isLinux) collapseLauncherClasspath(destinationDir.get().asFile.resolve("Melodia/lib/app"))
+            destinationDir.get().asFile.walkTopDown().filter { it.extension == "jar" }.forEach { jar ->
+                if (!jar.setLastModified(aotJarTime * 1_000)) throw GradleException("无法设置修改时间：${jar.absolutePath}")
+            }
+        }
+    }
     // 由 createCompressedRuntimeImage 接管 jlink，避免默认任务重复生成未深度压缩的运行时
-    tasks.matching { it.name == "createRuntimeImage" }.configureEach { enabled = false }
+    tasks.matching { it.name == "createRuntimeImage" || it.name == "createReleaseRuntimeImage" }.configureEach { enabled = false }
 
     tasks.matching { task ->
         task.name == "run" || task.name == "prepareAppResources" ||
             task.name.startsWith("createDistributable") || task.name.startsWith("createReleaseDistributable") ||
             (task.name.startsWith("package") && task.name != "packageReleaseZip")
     }.configureEach { dependsOn(prepareNativeResources) }
-    // Windows 应用目录分发产物包含独立卸载程序
-    if (isWindows) {
-        tasks.matching { it.name.startsWith("createDistributable") || it.name.startsWith("createReleaseDistributable") }.configureEach {
-            dependsOn(buildUninstaller)
-            doLast {
-                val uninstallerSrc = layout.projectDirectory.file("native/uninstall.exe").asFile
-                if (uninstallerSrc.isFile) {
-                    listOf("main", "main-release").forEach { variant ->
-                        val melodiaDir = layout.buildDirectory.dir("compose/binaries/$variant/app/Melodia").get().asFile
-                        if (melodiaDir.isDirectory) {
-                            uninstallerSrc.copyTo(File(melodiaDir, "uninstall.exe"), overwrite = true)
-                        }
-                    }
-                }
-            }
-        }
+    tasks.withType<AbstractJPackageTask>().matching { it.name.contains("Release") }.configureEach {
+        dependsOn(verifyReleaseJars)
     }
     tasks.withType<AbstractJPackageTask>().configureEach {
         dependsOn(createCompressedRuntimeImage)
@@ -530,7 +610,7 @@ afterEvaluate {
             val uninstallerIco = layout.projectDirectory.file("icons/uninstall.ico")
             // 覆盖 jpackage 同名资源，英文系统下也用 936 代码页
             val englishStrings = layout.projectDirectory.file("packaging/windows/MsiInstallerStrings_en.wxl")
-            val targetDir = layout.buildDirectory.dir("compose/tmp/resources").get()
+            val targetDir = layout.buildDirectory.dir("compose/tmp/msi-resources").get()
             val customProvider = project.provider {
                 // 缺任何一项都会打出不带卸载程序的 MSI，直接失败
                 val missing = listOf(customWxs, uninstallerExe, uninstallerIco, englishStrings).map { it.asFile }.filterNot { it.isFile }
@@ -547,9 +627,8 @@ afterEvaluate {
                 englishStrings.asFile.copyTo(File(dir, englishStrings.asFile.name), overwrite = true)
                 targetDir
             }
-            val field = AbstractJPackageTask::class.java.getDeclaredField("jpackageResources")
-            field.isAccessible = true
-            field.set(this, customProvider)
+            // Compose 1.13 起打安装包时不再传 --resource-dir，改为显式追加
+            freeArgs.addAll(customProvider.map { listOf("--resource-dir", it.asFile.absolutePath) })
         }
         if (isLinux && targetFormat == TargetFormat.Deb) {
             // jpackage 参数文件不加引号，值里不能有空格
@@ -559,26 +638,35 @@ afterEvaluate {
             )
             // 覆盖 jpackage 默认桌面文件，启动时限制 glibc 内存池数量并补充 StartupWMClass
             val desktopTemplate = layout.projectDirectory.file("packaging/linux/Melodia.desktop")
+            // JDK 25 的 jpackage 打 deb 时忽略 --icon，需以同名资源覆盖默认图标
+            val desktopIcon = layout.projectDirectory.file("icons/melodia-256.png")
             val targetDir = layout.buildDirectory.dir("compose/tmp/deb-resources").get()
             val customProvider = project.provider {
-                val template = desktopTemplate.asFile
-                if (!template.isFile) {
-                    throw GradleException("打包 deb 缺少文件：${template.absolutePath}")
+                val missing = listOf(desktopTemplate, desktopIcon).map { it.asFile }.filterNot { it.isFile }
+                if (missing.isNotEmpty()) {
+                    throw GradleException("打包 deb 缺少文件：${missing.joinToString { it.absolutePath }}")
                 }
                 val dir = targetDir.asFile
                 dir.mkdirs()
-                template.copyTo(File(dir, template.name), overwrite = true)
+                desktopTemplate.asFile.copyTo(File(dir, "Melodia.desktop"), overwrite = true)
+                desktopIcon.asFile.copyTo(File(dir, "Melodia.png"), overwrite = true)
                 targetDir
             }
-            val field = AbstractJPackageTask::class.java.getDeclaredField("jpackageResources")
-            field.isAccessible = true
-            field.set(this, customProvider)
+            // Compose 1.13 起打安装包时不再传 --resource-dir，改为显式追加
+            freeArgs.addAll(customProvider.map { listOf("--resource-dir", it.asFile.absolutePath) })
         }
     }
     // ProGuard 改写类文件却保留签名清单会导致摘要校验失败，同时剔除纯元数据占位 JAR、非当前平台原生库与冷门 ICU 数据
-    tasks.matching { it.name == "proguardReleaseJars" }.configureEach {
+    tasks.withType<AbstractProguardTask>().matching { it.name == "proguardReleaseJars" }.configureEach {
+        javaHome.set(proguardJavaHome)
         val proguardOutDir = layout.buildDirectory.dir("compose/tmp/main-release/proguard")
+        val inputJars = inputFiles.plus(files(mainJar))
+        val projectBuildDirs = rootProject.allprojects.map { it.layout.buildDirectory }
         doLast {
+            // ProGuard 重算 Kotlin 2.4 产出的 StackMapTable 有误导致启动 VerifyError（#364）；本仓库模块的类本就全量 keep，直接换回编译产物
+            val buildDirs = projectBuildDirs.map { it.get().asFile }
+            val projectJars = inputJars.files.filter { jar -> buildDirs.any { jar.startsWith(it) } }
+            restoreUnprocessedJars(projectJars, proguardOutDir.get().asFile)
             val target = resolveNativeTarget()
             proguardOutDir.get().asFile.listFiles { f -> f.extension == "jar" }.orEmpty().forEach { jar ->
                 if (isEmptyStubJar(jar)) {
@@ -602,8 +690,12 @@ afterEvaluate {
 // 免安装版：把发布版程序目录打成 zip
 val packageReleaseZip by tasks.registering(Zip::class) {
     onlyIf { isWindows }
-    dependsOn("createReleaseDistributable")
+    dependsOn("createReleaseDistributable", buildUninstaller)
     from(layout.buildDirectory.dir("compose/binaries/main-release/app"))
+    // 卸载程序只放进免安装包；MSI 复用同一应用目录，由 main.wxs 单独安装
+    from(buildUninstaller.flatMap { it.outputBinary }) {
+        into("Melodia")
+    }
     // 保留真实修改时间
     isPreserveFileTimestamps = true
     archiveFileName.set("Melodia-v$desktopVersion-windows-x64.zip")
@@ -752,6 +844,22 @@ fun shouldDropIcuEntry(entryName: String): Boolean {
     }
 }
 
+// ProGuard 输出名为原名或“原名-哈希”，按此找回对应文件后用编译产物覆盖
+fun restoreUnprocessedJars(sourceJars: Collection<File>, proguardOutDir: File) {
+    if (sourceJars.isEmpty()) {
+        throw GradleException("ProGuard 输入中未找到本仓库模块的 JAR")
+    }
+    val outputs = proguardOutDir.listFiles { f -> f.isFile && f.extension == "jar" }.orEmpty()
+    sourceJars.forEach { source ->
+        val pattern = Regex("""${Regex.escape(source.nameWithoutExtension)}(-[0-9a-f]+)?\.jar""")
+        val matched = outputs.filter { pattern.matches(it.name) }
+        if (matched.size != 1) {
+            throw GradleException("无法在 ProGuard 输出中唯一定位 ${source.name}：${matched.map { it.name }}")
+        }
+        source.copyTo(matched.single(), overwrite = true)
+    }
+}
+
 // 剔除残留签名文件（无签名时 JarVerifier 不再校验逐条摘要），并按当前平台精简目标 JAR 数据
 fun processReleaseJar(jar: File, target: NativeTarget = resolveNativeTarget()) {
     val jarName = jar.name
@@ -781,4 +889,31 @@ fun processReleaseJar(jar: File, target: NativeTarget = resolveNativeTarget()) {
     if (!jar.delete() || !temp.renameTo(jar)) {
         throw GradleException("处理 release jar 失败：${jar.absolutePath}")
     }
+}
+
+// Linux 启动器经管道传递启动参数且只读一次，超过 4 KB 可能读不全而崩溃（JDK-8380085），类路径收进清单 jar 以缩短参数
+fun collapseLauncherClasspath(appDir: File) {
+    val cfg = File(appDir, "Melodia.cfg")
+    if (!cfg.isFile) throw GradleException("未找到启动配置：${cfg.absolutePath}")
+    val key = "app.classpath="
+    val (classpath, others) = cfg.readLines().partition { it.startsWith(key) }
+    val jars = classpath.map { it.removePrefix("$key\$APPDIR/") }
+    val missing = jars.filterNot { File(appDir, it).isFile }
+    if (jars.isEmpty() || missing.isNotEmpty()) {
+        throw GradleException("启动配置的类路径无法识别：${missing.ifEmpty { listOf(cfg.absolutePath) }}")
+    }
+
+    val manifest = Manifest().apply {
+        mainAttributes[Attributes.Name.MANIFEST_VERSION] = "1.0"
+        mainAttributes[Attributes.Name.CLASS_PATH] = jars.joinToString(" ")
+    }
+    JarOutputStream(File(appDir, "classpath.jar").outputStream(), manifest).close()
+    cfg.writeText(
+        others.joinToString("\n", postfix = "\n") {
+            if (it == "[Application]") "$it\n$key\$APPDIR/classpath.jar" else it
+        }
+    )
+
+    // 展开安装路径与指针开销后约翻倍，留足余量
+    if (cfg.length() > 2048) throw GradleException("Linux 启动参数过长（${cfg.length()} 字节），启动时可能崩溃")
 }

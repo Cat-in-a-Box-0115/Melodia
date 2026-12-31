@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.lanlink
 
+import com.lin0721.linmusic.core.aiguide.AiGuideSyncEntry
 import com.lin0721.linmusic.core.source.ExternalTrack
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.player.NowPlaying
@@ -23,6 +24,7 @@ object LanLinkConstants {
     const val PAIRING_MAX_ATTEMPTS = 5
     const val HEARTBEAT_INTERVAL_MS = 15_000L
     const val HEARTBEAT_TIMEOUT_MS = 45_000L
+    const val FOREGROUND_PROBE_TIMEOUT_MS = 3_000L
     const val SYNC_DEBOUNCE_MS = 1_000L
     const val DISCOVERY_LISTEN_MS = 2_200L
     const val REMOTE_STATE_THROTTLE_MS = 1_000L
@@ -177,7 +179,9 @@ sealed interface LanLinkMessage {
     @SerialName("account_exchange")
     data class AccountExchange(
         val uid: Long?,
-        val activeAccounts: Map<String, String> = emptyMap()
+        val activeAccounts: Map<String, String> = emptyMap(),
+        // 能力声明：旧端缺省为否，不向其发送导听消息
+        val aiGuideSync: Boolean = false
     ) : LanLinkMessage
 
     @Serializable
@@ -185,6 +189,19 @@ sealed interface LanLinkMessage {
     data class SyncSnapshot(
         val snapshot: PlaylistExternalSnapshot,
         val sentAtMs: Long
+    ) : LanLinkMessage
+
+    @Serializable
+    @SerialName("ai_guide_manifest")
+    data class AiGuideManifest(
+        // 缓存键到更新时间
+        val entries: Map<String, Long>
+    ) : LanLinkMessage
+
+    @Serializable
+    @SerialName("ai_guide_entries")
+    data class AiGuideEntries(
+        val entries: List<AiGuideSyncEntry>
     ) : LanLinkMessage
 
     @Serializable
@@ -272,6 +289,7 @@ sealed interface LanLinkMessage {
         val positionMs: Long = 0L,
         val volumePercent: Int = -1,
         val personalFmMode: PersonalFmMode? = null,
+        val fmModeKey: String? = null,
         val platform: MusicPlatform? = null
     ) : LanLinkMessage
 
@@ -426,6 +444,7 @@ fun LanLinkMessage.projectForProtocol(protocolVersion: Int): LanLinkMessage? {
     if (protocolVersion >= LanLinkConstants.PROTOCOL_VERSION) return this
     return when (this) {
         is LanLinkMessage.AccountExchange -> LanLinkMessage.AccountExchange(uid = uid)
+        is LanLinkMessage.AiGuideManifest, is LanLinkMessage.AiGuideEntries -> null
         is LanLinkMessage.SyncSnapshot -> copy(snapshot = snapshot.toV1Legacy())
         is LanLinkMessage.RemoteHandoffPlay -> copy(item = item.toV1Compat())
         is LanLinkMessage.RemotePlayQueue -> copy(items = items.map { it.toV1Compat() })

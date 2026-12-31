@@ -5,7 +5,9 @@ import android.app.NotificationManager
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.res.Configuration
+import android.os.Build
 import android.service.quicksettings.TileService
+import androidx.annotation.Keep
 import androidx.glance.appwidget.updateAll
 import androidx.work.Configuration as WorkConfiguration
 import androidx.work.WorkManager
@@ -28,6 +30,7 @@ import com.lin0721.linmusic.core.lanlink.LanLinkRemoteCoordinator
 import com.lin0721.linmusic.core.player.LanLinkMediaRouteCoordinator
 import com.lin0721.linmusic.core.player.MelodiaPlaybackService
 import com.lin0721.linmusic.core.player.PlayerManager
+import com.lin0721.linmusic.core.player.external.isFlymeDevice
 import com.lin0721.linmusic.core.player.ffmpeg.FfmpegComponentManager
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.ui.components.ToastManager
@@ -37,11 +40,15 @@ import com.lin0721.linmusic.core.vehicle.LeapmotorSteeringControl
 import com.lin0721.linmusic.core.widget.DailyWidget
 import com.lin0721.linmusic.core.widget.LyricWidget
 import com.lin0721.linmusic.core.widget.PlaybackWidget
+import com.lin0721.linmusic.core.widget.RecognitionWidget
+import com.lin0721.linmusic.core.widget.RecognitionWidgetUpdater
 import com.lin0721.linmusic.core.widget.WidgetAvailabilityController
 import com.lin0721.linmusic.core.widget.WidgetUpdateCoordinator
 import com.lin0721.linmusic.di.widgetModule
 import com.lin0721.linmusic.di.downloadModule
 import com.lin0721.linmusic.di.kugouModule
+import com.lin0721.linmusic.di.qqModule
+import com.lin0721.linmusic.di.platformRouterModule
 import com.lin0721.linmusic.di.localModule
 import com.lin0721.linmusic.di.localMusicModule
 import com.lin0721.linmusic.di.lxPluginModule
@@ -79,6 +86,12 @@ import java.util.Locale
 
 class MelodiaApplication : Application() {
 
+    // Flyme 11 在绘制前会再次处理已配色的 Compose 内容，即使 forceDarkAllowed 为 false。
+    // 系统通过这个同名方法询问应用是否自行配色，需保留 JVM 方法名和签名。
+    @Keep
+    fun mzNightModeUseOf(): Int =
+        flymeNightModePolicy(Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.BRAND)
+
     private val updateChecker: UpdateChecker by inject()
     private val downloadWorkerFactory: DownloadWorkerFactory by inject()
     private val localPlayerManager = inject<PlayerManager>()
@@ -92,6 +105,7 @@ class MelodiaApplication : Application() {
     private val dlnaCastManager: com.lin0721.linmusic.core.dlna.DlnaCastManager by inject()
     private val widgetAvailabilityController: WidgetAvailabilityController by inject()
     private val widgetUpdateCoordinator: WidgetUpdateCoordinator by inject()
+    private val recognitionWidgetUpdater: RecognitionWidgetUpdater by inject()
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @Volatile
@@ -132,7 +146,7 @@ class MelodiaApplication : Application() {
             androidLogger(if (BuildConfig.DEBUG) Level.DEBUG else Level.ERROR)
             androidContext(this@MelodiaApplication)
             modules(
-                networkModule, localModule, repositoryModule, kugouModule, sourceModule, lxPluginModule, viewModelModule, playerModule,
+                networkModule, localModule, repositoryModule, kugouModule, qqModule, platformRouterModule, sourceModule, lxPluginModule, viewModelModule, playerModule,
                 updateModule(BuildConfig.VERSION_CODE), downloadModule, localMusicModule, recognitionModule,
                 pluginModule { File(androidContext().filesDir, "plugins") },
                 listenTogetherModule(Dispatchers.Main), widgetModule
@@ -175,6 +189,7 @@ class MelodiaApplication : Application() {
 
         // 依赖 WorkManager，须在其初始化之后
         widgetAvailabilityController.start()
+        recognitionWidgetUpdater.start()
 
         // 零跑车机方向盘：必须进程级注册，任何入口启动都要生效
         val mediaClaim = LeapmotorMediaClaim(this, localPlayerManager, settingsPreferences)
@@ -258,6 +273,7 @@ class MelodiaApplication : Application() {
                 runCatching { PlaybackWidget().updateAll(this@MelodiaApplication) }
                 runCatching { LyricWidget().updateAll(this@MelodiaApplication) }
                 runCatching { DailyWidget().updateAll(this@MelodiaApplication) }
+                runCatching { RecognitionWidget().updateAll(this@MelodiaApplication) }
             }
             runCatching {
                 TileService.requestListeningState(
@@ -281,3 +297,7 @@ class MelodiaApplication : Application() {
         const val LEGACY_UPDATE_CHANNEL_ID = "app_update"
     }
 }
+
+// 0 表示应用自行配色，-1 沿用系统默认。仅在验证过的魅族 Android 14 上启用。
+internal fun flymeNightModePolicy(sdk: Int, manufacturer: String?, brand: String?): Int =
+    if (sdk == Build.VERSION_CODES.UPSIDE_DOWN_CAKE && isFlymeDevice(manufacturer, brand)) 0 else -1

@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.i18n
 
+import com.lin0721.linmusic.core.i18n.strings.PlayerAiGuideStrings
 import com.lin0721.linmusic.core.i18n.strings.PlayerAudioStrings
 import com.lin0721.linmusic.core.i18n.strings.PlayerCoreStrings
 import com.lin0721.linmusic.core.i18n.strings.PlayerLyricStrings
@@ -59,6 +60,7 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val noPlayableSourceForPlatform = "No playable source available for this platform"
         override val offlineNoCachedSongsToast = "No cached songs available for offline playback"
         override val cannotGetSongUrlError = "Unable to get playback URL for this song"
+        override fun trackCopyrightOrVipSkippedToast(title: String) = "\"$title\" is unavailable or requires VIP, skipped"
         override val loginNeteaseFirstToast = "Sign in to NetEase Cloud Music first"
         override val heartModeNeteaseOnlyToast = "Heart Mode only supports NetEase songs"
         override val heartModeEnabledToast = "Heart Mode enabled"
@@ -111,6 +113,8 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val listenTogether = "Listen Together"
         override val downloadEpisode = "Download Episode"
         override val miniPlayerLyricsToggle = "Mini Lyrics Bar"
+        override val fillPlayerFirstScreenToggle = "Fill First Screen"
+        override val lyricsCardShowTranslation = "Show translation on lyrics card"
         override val dynamicCoverToggle = "Dynamic Cover"
         override val mvBackgroundToggle = "MV Background"
 
@@ -221,6 +225,9 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val alignLabel = "Alignment"
         override val alignLeft = "Left"
         override val alignCenter = "Center"
+        override val positionLabel = "Lyrics Position"
+        override val positionCenter = "Center"
+        override val positionUpper = "Upper"
         override val alignRight = "Right"
         override val secondaryTextLabel = "Second Line"
         override val secondaryTranslation = "Translation"
@@ -313,6 +320,9 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
             PersonalFmMode.EXERCISE -> "Workout"
             PersonalFmMode.FOCUS -> "Focus"
             PersonalFmMode.NIGHT_EMO -> "Late Night"
+            PersonalFmMode.KUGOU_NORMAL -> "For You"
+            PersonalFmMode.KUGOU_SMALL -> "Hidden Gems"
+            PersonalFmMode.KUGOU_CLIMAX -> "Chorus Only"
         }
         override fun fmModeDescription(mode: PersonalFmMode) = when (mode) {
             PersonalFmMode.DEFAULT -> "Tailored to your taste"
@@ -321,6 +331,9 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
             PersonalFmMode.EXERCISE -> "High-energy beats"
             PersonalFmMode.FOCUS -> "Calm & distraction-free"
             PersonalFmMode.NIGHT_EMO -> "Late-night moods"
+            PersonalFmMode.KUGOU_NORMAL -> "Tailored to your taste"
+            PersonalFmMode.KUGOU_SMALL -> "Lesser-known picks"
+            PersonalFmMode.KUGOU_CLIMAX -> "Chorus section only"
         }
         override fun fromSourceLabel(sourceLabel: String) = "From: $sourceLabel"
         override fun sleepTimerActiveTitle(remaining: String) = "Sleep Timer ($remaining)"
@@ -398,6 +411,46 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
         override val usbFallbackNoPermission = "USB permission not granted; using system output"
         override val usbFallbackNotSupported = "USB device does not support exclusive output; using system output"
         override val usbFallbackOpenFailed = "Unable to claim USB device; using system output"
+
+        override val eqPresetFlat = "Flat"
+        override val eqPresetPop = "Pop"
+        override val eqPresetRock = "Rock"
+        override val eqPresetClassical = "Classical"
+        override val eqPresetJazz = "Jazz"
+        override val eqPresetDance = "Dance"
+        override val eqPresetVocal = "Vocal"
+        override val eqPresetBassBoost = "Bass Boost"
+        override val eqPresetTrebleBoost = "Treble Boost"
+        override val eqPresetCustom = "Custom"
+        override val eqTitle = "Equalizer"
+        override val eqEntrySubtitleOff = "Off"
+        override val eqCurrentDeviceLabel = "Current device"
+        override val eqDefaultDeviceName = "Default"
+        override val eqManageDevices = "Device profiles"
+        override val eqManageDevicesTitle = "Saved device profiles"
+        override val eqManageDevicesEmpty = "No per-device profiles saved"
+        override val eqClearDeviceProfile = "Clear"
+        override val eqSaveAsPreset = "Save preset"
+        override val eqSavePresetTitle = "Save preset"
+        override val eqRenamePresetTitle = "Rename preset"
+        override val eqDeletePresetTitle = "Delete preset"
+        override val eqPresetNameHint = "Enter preset name"
+        override val eqRenameAction = "Rename"
+        override val eqDeleteAction = "Delete"
+        override val eqResetFlat = "Reset flat"
+        override val eqUsbExclusiveHint = "USB Exclusive: Output is no longer bit-perfect when EQ is enabled"
+        override val eqSystemAudioEffectTitle = "System audio effects"
+        override val eqSystemAudioEffectSubtitle = "Open system equalizer or sound effects panel"
+        override val eqSystemAudioEffectUsbHint = "System audio effects do not apply to USB exclusive output"
+        override val eqSystemAudioEffectUnavailable = "No system audio effects panel available"
+        override val eqSavePresetAction = "Save"
+        override val eqCancelAction = "Cancel"
+        override val eqCloseAction = "Close"
+        override val eqConfirmAction = "OK"
+
+        override fun eqEntrySubtitleOn(presetName: String) = "On · $presetName"
+        override fun eqDeletePresetConfirm(name: String) = "Delete custom preset \"$name\"?"
+        override fun eqAutoPreamp(dbText: String) = "Auto preamp $dbText dB"
 
         override fun channelCount(count: Int) = when (count) {
             1 -> channelMono
@@ -516,5 +569,30 @@ internal val EnPlayerStrings: PlayerStrings = object : PlayerStrings {
             ShareCardStyle.ALBUM_VINYL -> styleVinyl
             ShareCardStyle.ARTIST_POSTER -> styleArtistPoster
         }
+    }
+
+    override val aiGuide: PlayerAiGuideStrings = object : PlayerAiGuideStrings {
+        override val buttonTitle = "Guide"
+        override val sheetTitle = "AI Listening Guide"
+        override val generating = "Generating guide…"
+        override val generateAction = "Generate Guide"
+        override val regenerateAction = "Regenerate"
+        override val cardHint = "Learn about the background, the composer, and what to listen for"
+        override val viewFullAction = "Read Full Guide"
+        override val showLyricsAction = "Show Lyrics"
+        override val notConfiguredTitle = "AI API Not Configured"
+        override val notConfiguredHint = "Set your base URL, API key, and model in Settings to use listening guides"
+        override val goToSettingsAction = "Open Settings"
+        override val trackChangedHint = "Track changed — tap to generate a guide for the current work"
+        override val disclaimer = "Generated by AI, for reference only"
+        override val errorInvalidKey = "Invalid API key or forbidden (401/403)"
+        override val errorNotFound = "Endpoint or model not found (404)"
+        override val errorRateLimited = "Rate limited; please try again later (429)"
+        override val errorNetwork = "Network error; check your connection or endpoint"
+        override val errorParse = "Failed to parse response or missing track title"
+        override val errorNotConfigured = "Please configure the AI API first"
+        override val errorWebSearchUnsupported = "This model may not support web search; switch models or turn web search off"
+        override val errorIncomplete = "Generation was interrupted; please try again"
+        override fun errorServer(code: Int) = "Server error ($code)"
     }
 }

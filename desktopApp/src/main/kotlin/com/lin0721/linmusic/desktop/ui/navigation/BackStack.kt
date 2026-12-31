@@ -4,6 +4,9 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.derivedStateOf
+import com.lin0721.linmusic.core.platform.repository.UnifiedPlaylistTag
+import com.lin0721.linmusic.core.platform.repository.UnifiedScene
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.profile.ui.FollowListMode
 
 sealed interface DesktopRoute {
@@ -13,14 +16,8 @@ sealed interface DesktopRoute {
     data object Cloud : DesktopRoute
     data object Search : DesktopRoute
     data object Browse : DesktopRoute
-    data class PlaylistCategory(val name: String) : DesktopRoute
-    data class KugouCategory(
-        val categoryId: Int,
-        val name: String,
-        val parentCategoryId: Int,
-        val parentCategoryName: String,
-        val colorIndex: Int
-    ) : DesktopRoute
+    data class PlatformCategory(val platform: MusicPlatform, val category: UnifiedPlaylistTag) : DesktopRoute
+    data class PlatformScene(val scene: UnifiedScene) : DesktopRoute
     data class Artist(val id: Long, val name: String, val entityId: String? = null) : DesktopRoute
     data class Style(val id: Long, val name: String) : DesktopRoute
     data object DailyRecommend : DesktopRoute
@@ -29,8 +26,9 @@ sealed interface DesktopRoute {
     data object PodcastToplist : DesktopRoute
     data class PodcastCategory(val id: Long, val name: String) : DesktopRoute
     data object RecentPlay : DesktopRoute
+    data object ListenData : DesktopRoute
     data class Profile(val uid: Long) : DesktopRoute
-    data object KugouProfile : DesktopRoute
+    data class PlatformProfile(val platform: MusicPlatform) : DesktopRoute
     data class FollowList(val uid: Long, val mode: FollowListMode) : DesktopRoute
     data object Settings : DesktopRoute
     data class PluginPage(val pluginId: String, val pageId: String) : DesktopRoute

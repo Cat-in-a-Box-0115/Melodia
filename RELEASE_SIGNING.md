@@ -84,7 +84,9 @@ git push origin v1.0.0
   再把新 Release 的 tag 与 `SHA256SUMS` 里 `libmpv-2.dll` 的值一起更新到这两项
 - SMTC 桥接 DLL 在流水线里现编（`-PrequireSmtc=true`），编译失败会让发版直接失败
 - 安装包暂未做代码签名，用户首次运行会看到 SmartScreen 的“未知发布者”提示，需选择“仍要运行”
-- Android 应用内更新只取 Release 里 `.apk` 结尾的附件，桌面端附件不影响其更新检查
+- Android 出两个 APK：`Melodia-v1.2.3-release.apk`（arm64）与 `Melodia-v1.2.3-armeabi-v7a-release.apk`（32 位设备），
+  本地打 32 位包加 `-PreleaseAbi=armeabi-v7a`
+- 应用内更新只检查版本号并打开 Release 页面，附件增减不影响更新检查
 
 ## 注意
 

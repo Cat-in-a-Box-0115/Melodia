@@ -1,5 +1,9 @@
 package com.lin0721.linmusic.feature.playlist.ui
 
+import com.lin0721.linmusic.core.comment.domain.SongCommentRequests
+import com.lin0721.linmusic.core.comment.presentation.commentViewerId
+import com.lin0721.linmusic.core.platform.PlatformMessages
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.plugin.isPluginCollectionId
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.platform.AlbumId
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
 import com.lin0721.linmusic.core.platform.PlaylistId
 import com.lin0721.linmusic.core.share.SongShareLink
 import com.lin0721.linmusic.core.source.MusicPlatform
@@ -83,6 +88,8 @@ import com.lin0721.linmusic.LocalBottomOverlayInset
 import com.lin0721.linmusic.LocalGlobalOverlayOpen
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.model.isLikedSongsPlaylist
+import com.lin0721.linmusic.core.platform.ownsPlaylistOf
+import com.lin0721.linmusic.core.platform.supportsAlbumSubscribe
 import com.lin0721.linmusic.core.ui.components.DraggableSongRow
 import com.lin0721.linmusic.core.ui.components.SelectionAction
 import com.lin0721.linmusic.core.ui.components.SongRowData
@@ -135,11 +142,12 @@ fun PlaylistScreen(
     val playMode by viewModel.playerManager.playMode.collectAsStateWithLifecycle()
     val playContext by viewModel.playerManager.playContext.collectAsStateWithLifecycle()
     val likedSongIds by viewModel.likedSongIds.collectAsStateWithLifecycle()
+    val albumWorks by viewModel.albumWorks.collectAsStateWithLifecycle()
     val unplayableIds by viewModel.unplayableIds.collectAsStateWithLifecycle()
     val externalTracks by viewModel.externalTracks.collectAsStateWithLifecycle()
     val unifiedTracks by viewModel.unifiedTracks.collectAsStateWithLifecycle()
     val externalPlatforms = remember(externalTracks, unifiedTracks, uiState) {
-        val currentPlatform = (uiState as? PlaylistUiState.Success)?.platform ?: com.lin0721.linmusic.core.source.MusicPlatform.NETEASE
+        val currentPlatform = (uiState as? PlaylistUiState.Success)?.platform ?: MusicPlatform.NETEASE
         val map = LinkedHashMap<Long, com.lin0721.linmusic.core.source.MusicPlatform>()
         unifiedTracks.forEach { (id, u) -> if (u.platform != currentPlatform) map[id] = u.platform }
         externalTracks.forEach { (id, ext) -> map[id] = ext.platform }
@@ -147,14 +155,18 @@ fun PlaylistScreen(
     }
     val collectState by viewModel.collectState.collectAsStateWithLifecycle()
     val userProfile  by viewModel.userProfile.collectAsStateWithLifecycle()
-    val kugouAccount by viewModel.kugouAccount.collectAsStateWithLifecycle()
-    val isKugouEnabled by viewModel.isKugouEnabled.collectAsStateWithLifecycle()
-    val activeKugou = kugouAccount?.takeIf { isKugouEnabled }
-    val hasCloudAccount = userProfile != null || activeKugou != null
-    val availableCreatePlatforms = remember(userProfile, activeKugou) {
+    val platformAccounts by viewModel.platformAccounts.collectAsStateWithLifecycle()
+    val enabledPlatforms by viewModel.enabledPlatforms.collectAsStateWithLifecycle()
+    val hasCloudAccount = userProfile != null ||
+        ExternalBrowsablePlatforms.any { it in enabledPlatforms && platformAccounts[it] != null }
+    val availableCreatePlatforms = remember(userProfile, platformAccounts, enabledPlatforms) {
         buildList {
             if (userProfile != null) add(com.lin0721.linmusic.core.source.MusicPlatform.NETEASE)
-            if (activeKugou != null) add(com.lin0721.linmusic.core.source.MusicPlatform.KUGOU)
+            ExternalBrowsablePlatforms.forEach { platform ->
+                if (platform in enabledPlatforms && platformAccounts[platform] != null) {
+                    add(platform)
+                }
+            }
         }
     }
     val availableAddMusicSources by viewModel.availableAddMusicSources.collectAsStateWithLifecycle()
@@ -217,6 +229,12 @@ fun PlaylistScreen(
     var showCommentFloor by remember { mutableStateOf(false) }
     val composerState by viewModel.composerState.collectAsStateWithLifecycle()
     val floorState by viewModel.floorState.collectAsStateWithLifecycle()
+    val commentTargetVersion by viewModel.commentTargetVersion.collectAsStateWithLifecycle()
+    LaunchedEffect(floorState is CommentFloorState.Idle, showCommentFloor) {
+        if (viewModel.floorState.value is CommentFloorState.Idle) {
+            showCommentFloor = false
+        }
+    }
     var showMoreMenuSheet by remember { mutableStateOf(false) }
     var artistPickerEntries by remember { mutableStateOf<List<ArtistPickerEntry>>(emptyList()) }
     var showImportTargetSheet by remember { mutableStateOf(false) }
@@ -239,8 +257,9 @@ fun PlaylistScreen(
         derivedStateOf {
             val s = uiState as? PlaylistUiState.Success
             val current = s?.playlist?.tracks.orEmpty().filter { track ->
-                if (s?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU) {
-                    unifiedTracks[track.id]?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+                val p = s?.platform
+                if (p != null && p.usesPlatformRepository) {
+                    unifiedTracks[track.id]?.platform == p
                 } else {
                     track.id > 0L
                 }
@@ -330,13 +349,14 @@ fun PlaylistScreen(
                         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 } else {
-                val isKugou = state.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+                val isExternalRepo = state.platform.usesPlatformRepository
+                val activePlatformAccount = platformAccounts[state.platform]?.takeIf { state.platform in enabledPlatforms }
                 val profile = userProfile
-                val isLikedSongsPlaylistView = !isKugou && profile != null &&
+                val isLikedSongsPlaylistView = !isExternalRepo && profile != null &&
                     isLikedSongsPlaylist(state.playlist.name, state.playlist.id, profile.uid)
-                val isOwnedPlaylist = if (isKugou) {
-                    !state.isReadOnlyKugou && !isAlbum && activeKugou != null &&
-                        (state.creatorEntityId == activeKugou.accountId.canonical || state.playlist.creator?.userId == activeKugou.uid)
+                val isOwnedPlaylist = if (isExternalRepo) {
+                    !state.isReadOnlyKugou && !isAlbum && activePlatformAccount != null &&
+                        activePlatformAccount.ownsPlaylistOf(state.creatorEntityId, state.playlist.creator?.userId)
                 } else {
                     profile != null &&
                         !isAlbum &&
@@ -345,13 +365,13 @@ fun PlaylistScreen(
                         !isLikedSongsPlaylistView
                 }
                 val canSubscribe = !state.isReadOnlyKugou && !isOwnedPlaylist && !isLikedSongsPlaylistView && (
-                    if (isKugou) !isAlbum else state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)
+                    if (isExternalRepo) !isAlbum || supportsAlbumSubscribe(state.platform) else state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)
                 )
-                val canComment = !state.isReadOnlyKugou && (isKugou || (state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)))
+                val canComment = !state.isReadOnlyKugou && (isExternalRepo || (state.playlist.id > 0L && !isPluginCollectionId(state.playlist.id)))
                 val canShare = state.shareRawId(isAlbum) != null
                 val isShuffleActive = playMode == PlayMode.SHUFFLE
-                // 当前播放队列的来源是否就是这个歌单（playContext 存的是歌单名）
-                val isThisPlaylistContext = playContext == state.playlist.name
+                // 当前播放队列的来源是否就是这个歌单（playContext 存的是来源名）
+                val isThisPlaylistContext = playContext == state.playSourceName(S)
                 val isCurrentlyPlayingThis = isThisPlaylistContext && isPlaying
 
                 // 进入/退出重排模式复用 MelodiaNavHost 的整屏切换动效（滑入+淡入/滑出+淡出），
@@ -576,7 +596,9 @@ fun PlaylistScreen(
                                             artist = item.ar.joinToString("/") { it.name },
                                             coverUrl = item.al.picUrl,
                                             qualitySongId = item.id.takeIf { it > 0L },
-                                            maxBrLevel = item.privilege?.maxBrLevel
+                                            maxBrLevel = item.privilege?.maxBrLevel,
+                                            privilegeSt = item.privilege?.st,
+                                            translatedName = item.translatedName
                                         ),
                                         isCurrent = currentTrack?.mediaId == item.id.toString(),
                                         isPlaying = isPlaying,
@@ -633,6 +655,7 @@ fun PlaylistScreen(
                 } else {
                     PlaylistContent(
                         playlist       = state.playlist,
+                        totalTrackCount = state.totalTrackCount,
                         trackPlayCounts = state.trackPlayCounts,
                         canRemoveFromPlaylist = isOwnedPlaylist,
                         onRemoveFromPlaylist = { songId ->
@@ -647,8 +670,8 @@ fun PlaylistScreen(
                                 // 外部混排歌曲的位置跟随加入时间，不参与手动排序
                                 reorderedTracks.addAll(
                                     allTracks.filter { track ->
-                                        if (isKugou) {
-                                            currentUnified[track.id]?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+                                        if (isExternalRepo) {
+                                            currentUnified[track.id]?.platform == state.platform
                                         } else {
                                             track.id > 0L
                                         }
@@ -660,6 +683,7 @@ fun PlaylistScreen(
                         onEditInfoClick = { showEditInfoDialog = true },
                         hasMoreTracks = state.hasMoreTracks,
                         isLoadingMoreTracks = state.isLoadingMoreTracks,
+                        loadMoreTracksError = state.loadMoreTracksError,
                         onLoadMoreTracks = { viewModel.loadMoreTracks() },
                         onLocateTrack = { trackId -> viewModel.ensureTrackLoaded(trackId) },
                         currentTrackId = currentTrack?.mediaId,
@@ -683,6 +707,10 @@ fun PlaylistScreen(
                         onAddToPlayNext = { track ->
                             viewModel.addTrackToPlayNext(track)
                         },
+                        isAlbum = isAlbum,
+                        albumWorks = if (isAlbum) albumWorks else emptyList(),
+                        onPlayWork = viewModel::playWork,
+                        onAddWorkToPlayNext = viewModel::addWorkToPlayNext,
                         onPlayAll = {
                             if (isThisPlaylistContext) {
                                 // 已经是当前播放队列，播放键只做暂停/继续切换
@@ -729,7 +757,7 @@ fun PlaylistScreen(
                         },
                         onCommentsClick = {
                             showCommentsSheet = true
-                            if (isKugou) viewModel.loadEntityComments() else viewModel.loadPlaylistComments(playlistId)
+                            if (isExternalRepo) viewModel.loadEntityComments() else viewModel.loadPlaylistComments(playlistId)
                         },
                         onMoreClick = {
                             showMoreMenuSheet = true
@@ -782,13 +810,25 @@ fun PlaylistScreen(
                         canSubscribe = canSubscribe,
                         canComment = canComment,
                         canShare = canShare,
-                        isKugou = isKugou,
+                        isKugou = isExternalRepo,
+                        platform = state.platform,
                         overlayLikedHeart = state.overlayLikedHeart,
                         resolveSongLink = { track ->
                             unifiedTracks[track.id]?.let(SongShareLink::from)
                                 ?: externalTracks[track.id]?.let(SongShareLink::from)
-                                ?: track.id.takeIf { it > 0L && !isKugou && it !in externalPlatforms }?.let(SongShareLink::netease)
-                        }
+                                ?: track.id.takeIf { it > 0L && !isExternalRepo && it !in externalPlatforms }?.let(SongShareLink::netease)
+                        },
+                        resolveCommentRequest = { track ->
+                            SongCommentRequests.fromTrack(
+                                track = track,
+                                unified = unifiedTracks[track.id],
+                                external = externalTracks[track.id]
+                            )
+                        },
+                        rank = state.rank,
+                        onSelectRankPeriod = viewModel::selectRankPeriod,
+                        onSelectRankFilter = viewModel::selectRankFilter,
+                        onRetryRankSwitch = viewModel::retryRankSwitch
                     )
                 }
                 }
@@ -825,15 +865,14 @@ fun PlaylistScreen(
         }
 
         val commentSuccess = commentsState as? CommentsState.Success
-        val isKugouComment = (uiState as? PlaylistUiState.Success)?.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
-        val currentCommentUserId = if (isKugouComment) {
-            activeKugou?.uid
-        } else {
-            userProfile?.uid
-        }
+        // 评论未加载完时以歌单平台为准
+        val commentPlatform = commentSuccess?.platform
+            ?: (uiState as? PlaylistUiState.Success)?.platform
+            ?: MusicPlatform.NETEASE
+        val currentCommentUserId = commentViewerId(commentPlatform, userProfile?.uid, platformAccounts)
         val requireCommentLogin: () -> Unit = {
-            if (isKugouComment) {
-                ToastManager.showToast(p.toastLoginKugouFirst)
+            if (commentPlatform.usesPlatformRepository) {
+                ToastManager.showToast(PlatformMessages.loginPlatformFirstPlaylistToast(commentPlatform))
             } else {
                 showLoginSheet = true
             }
@@ -853,6 +892,7 @@ fun PlaylistScreen(
                     commentsState = commentsState,
                     currentUserId = currentCommentUserId,
                     composerState = composerState,
+                    targetVersion = commentTargetVersion,
                     onBack = { showCommentsSheet = false },
                     onSortChange = viewModel::changeCommentSort,
                     onLikeComment = viewModel::likeComment,
@@ -871,13 +911,7 @@ fun PlaylistScreen(
                     },
                     onRequireLogin = requireCommentLogin,
                     onLoadMore = viewModel::loadMoreComments,
-                    onRetry = {
-                        if (isKugouComment) {
-                            viewModel.loadEntityComments()
-                        } else {
-                            viewModel.loadPlaylistComments(playlistId)
-                        }
-                    },
+                    onRetry = { viewModel.loadPlaylistComments(playlistId) },
                     bottomOverlayInset = LocalBottomOverlayInset.current
                 )
             }
@@ -895,6 +929,7 @@ fun PlaylistScreen(
             ) {
                 CommentFloorScreen(
                     floorState = floorState,
+                    commentsState = commentSuccess,
                     currentUserId = currentCommentUserId,
                     composerState = composerState,
                     onBack = { showCommentFloor = false },
@@ -905,7 +940,7 @@ fun PlaylistScreen(
                     onRequireLogin = requireCommentLogin,
                     onDeleteClick = { comment -> viewModel.deleteCommentItem(comment) },
                     onLikeClick = { comment -> viewModel.likeComment(comment) },
-                    onRetry = { (floorState as? CommentFloorState.Success)?.ownerComment?.let(viewModel::openCommentFloor) },
+                    onRetry = { if (showCommentFloor) viewModel.retryCommentFloor() },
                     onUserClick = onNavigateToProfile,
                     isLikeClickable = commentSuccess?.canLike ?: true
                 )
@@ -1037,7 +1072,8 @@ fun PlaylistScreen(
 
         if (showMoreMenuSheet && successState != null) {
             val playlist = successState.playlist
-            val isKugou = successState.platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU
+            val isExternalRepo = successState.platform.usesPlatformRepository
+            val activePlatformAccount = platformAccounts[successState.platform]?.takeIf { successState.platform in enabledPlatforms }
             val moreMenuSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             ModalBottomSheet(
                 onDismissRequest = { showMoreMenuSheet = false },
@@ -1065,7 +1101,7 @@ fun PlaylistScreen(
                         if (!author.isNullOrBlank()) {
                             append(author)
                         }
-                        val totalTrackCount = if (playlist.trackIds.isNotEmpty()) playlist.trackIds.size else playlist.tracks.size
+                        val totalTrackCount = successState.totalTrackCount
                         if (totalTrackCount > 0) {
                             if (isNotEmpty()) append(" · ")
                             append(p.songCountShort(totalTrackCount))
@@ -1123,9 +1159,9 @@ fun PlaylistScreen(
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = MelodiaSpacing.sm)
                     )
 
-                    val isManageable = if (isKugou) {
-                        !successState.isReadOnlyKugou && !isAlbum && activeKugou != null &&
-                            (successState.creatorEntityId == activeKugou.accountId.canonical || playlist.creator?.userId == activeKugou.uid)
+                    val isManageable = if (isExternalRepo) {
+                        !successState.isReadOnlyKugou && !isAlbum && activePlatformAccount != null &&
+                            activePlatformAccount.ownsPlaylistOf(successState.creatorEntityId, playlist.creator?.userId)
                     } else {
                         !isAlbum && userProfile != null &&
                             playlist.creator?.userId == userProfile?.uid &&
@@ -1133,7 +1169,7 @@ fun PlaylistScreen(
                             playlist.id != userProfile?.uid
                     }
                     val canSubscribeMore = !successState.isReadOnlyKugou && !isManageable && (
-                        if (isKugou) !isAlbum else playlist.id > 0L && !isPluginCollectionId(playlist.id)
+                        if (isExternalRepo) !isAlbum || supportsAlbumSubscribe(successState.platform) else playlist.id > 0L && !isPluginCollectionId(playlist.id)
                     )
 
                     val menuItems = buildList {
@@ -1214,7 +1250,7 @@ fun PlaylistScreen(
                                 }
                             )
                         }
-                        if (!isPluginCollectionId(playlist.id)) {
+                        if (isExternalRepo || !isPluginCollectionId(playlist.id)) {
                             add(
                                 PlaylistMenuItem(
                                     icon = MelodiaIcons.Download,
@@ -1473,11 +1509,11 @@ private data class PlaylistMenuItem(
 // 分享用的平台 id：网易云取数字 id，酷狗取 entityId 中的原始 id；本地、插件、酷狗只读推荐页返回 null
 private fun PlaylistUiState.Success.shareRawId(isAlbum: Boolean): String? {
     if (isReadOnlyKugou) return null
-    return when (platform) {
-        MusicPlatform.NETEASE -> playlist.id.takeIf { it > 0L && !isPluginCollectionId(it) }?.toString()
-        MusicPlatform.KUGOU -> {
+    return when {
+        platform == MusicPlatform.NETEASE -> playlist.id.takeIf { it > 0L && !isPluginCollectionId(it) }?.toString()
+        platform.usesPlatformRepository -> {
             val parsed = if (isAlbum) AlbumId.parseOrNull(entityId) else PlaylistId.parseOrNull(entityId)
-            parsed?.takeIf { it.platform == MusicPlatform.KUGOU }?.rawId
+            parsed?.takeIf { it.platform == platform }?.rawId
         }
         else -> null
     }

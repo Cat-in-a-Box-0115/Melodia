@@ -95,9 +95,12 @@ object ZhCnStrings : MelodiaStrings {
 
         override val ffmpegDialogTitle = "需要下载解码组件"
         override val ffmpegConnecting = "正在连接下载服务器…"
+        override val decryptDialogTitle = "正在下载 QQ 音乐解码组件"
+        override val decryptRestartRequiredError = "组件已更新，请重启应用后再试"
 
         override val accountExpiredRelogin = "登录已过期，请重新登录"
         override val kugouExpiredRelogin = "酷狗账号登录已过期，请重新登录"
+        override val qqExpiredRelogin = "QQ 音乐账号登录已过期，请重新登录"
         override val switchedToNeteaseGuest = "已切换为网易云游客"
         override val enteredLocalMode = "已进入本地模式"
         override val switchAccountMessage = "切换后将清空当前播放队列"
@@ -113,8 +116,10 @@ object ZhCnStrings : MelodiaStrings {
 
         override val platformNetease = "网易云"
         override val platformKugou = "酷狗"
+        override val platformQq = "QQ音乐"
         override val platformNeteaseFull = "网易云音乐"
         override val platformKugouFull = "酷狗音乐"
+        override val platformQqFull = "QQ 音乐"
 
         override val skinCannotOpenFile = "无法打开所选文件"
         override val skinNoReadPermission = "没有读取所选文件的权限"
@@ -146,13 +151,26 @@ object ZhCnStrings : MelodiaStrings {
         override fun ffmpegDownloadingProgress(percent: Int, downloaded: String, total: String) =
             "正在下载… ${percent}%（$downloaded / $total）"
 
+        override fun decryptDialogMessage(sizeText: String?): String {
+            val sizeSuffix = sizeText?.let { "（约 $it）" }.orEmpty()
+            return "正在下载 QQ 音乐加密音频解码组件${sizeSuffix}，完成后将自动继续播放。取消后将不再自动提示，并仅播放明文音质"
+        }
+
         override fun accountExpiredSwitched(nickname: String) =
             "当前账户登录已过期，已切换至 $nickname"
+
+        override fun accountExpiredRemoved(name: String) =
+            "账户 $name 登录已过期，已移除"
 
         override fun kugouExpiredSwitched(name: String) =
             "酷狗账号登录已过期，已切换至 $name"
 
+        override fun qqExpiredSwitched(name: String) =
+            "QQ 音乐账号登录已过期，已切换至 $name"
+
         override fun kugouLoggedInToast(name: String) = "已登录酷狗：$name"
+
+        override fun qqLoggedInToast(name: String) = "已登录 QQ 音乐：$name"
 
         override fun platformUserFallback(platformLabel: String, uid: String) =
             "${platformLabel}用户 $uid"
@@ -191,6 +209,8 @@ object ZhCnStrings : MelodiaStrings {
         override val unauthorized = "请先登录"
         override val parse = "数据解析失败"
         override val bizDefault = "操作失败，请重试"
+        override val kugouVerifyRequired = "账号需要安全验证，请在酷狗官方 App 中完成后重试"
+        override val playlistWriteDenied = "当前 QQ 登录状态无法修改歌单，请重新登录 QQ 音乐"
     }
 
     override val nav: NavStrings = object : NavStrings {
@@ -236,6 +256,7 @@ object ZhCnStrings : MelodiaStrings {
         override val onboardingLocal = "本地"
         override val onboardingLoginNetease = "登录网易云音乐"
         override val onboardingLoginKugou = "登录酷狗音乐"
+        override val onboardingLoginQq = "登录 QQ 音乐"
         override val onboardingBack = "返回"
 
         override fun playingOnDevice(deviceName: String) = "在 $deviceName 上播放"
@@ -245,6 +266,7 @@ object ZhCnStrings : MelodiaStrings {
         override val settingsTitle = "设置"
         override val searchPlaceholder = "搜索设置"
         override val searchNoResult = "没有找到相关设置"
+        override val searchApproximateHint = "没有完全匹配的设置，以下是相近的结果"
         override val generalSettingsGroup = "常规设置"
         override val logoutCurrentAccount = "退出当前账户"
         override val listSeparator = "、"
@@ -259,6 +281,7 @@ object ZhCnStrings : MelodiaStrings {
         override val subMenuDownloadStorage = SettingsSubMenuText("下载与存储", listOf("下载", "存储管理"))
         override val subMenuNetwork = SettingsSubMenuText("网络设置", listOf("网络连接", "网络访问", "局域网联动"))
         override val subMenuLyrics = SettingsSubMenuText("歌词设置", listOf("全屏歌词", "悬浮歌词", "外部与系统歌词", "歌词过滤"))
+        override val subMenuAiGuide = SettingsSubMenuText("AI 作品导听", listOf("接口配置", "自动生成"))
         override val subMenuAppearance = SettingsSubMenuText("外观", listOf("显示", "底部导航栏", "播放页布局", "界面精简"))
         override val subMenuSystem = SettingsSubMenuText("系统与集成", listOf("悬浮与桌面", "设备与集成", "沉浸", "插件"))
         override val subMenuAbout = SettingsSubMenuText("关于", listOf("版本更新", "应用说明与协议", "诊断与日志", "特别感谢"))
@@ -289,7 +312,7 @@ object ZhCnStrings : MelodiaStrings {
         override val colorBrightness = "明度"
         override val invalidHexHint = "请输入 #RRGGBB 格式的颜色"
         override val lowContrastHint = "该颜色与背景对比度较低，按钮和图标可能不易看清"
-        override val accentNeteaseRed = "网易红"
+        override val accentFollowPlatform = "跟随平台"
         override val accentCoral = "珊瑚橙"
         override val accentAmber = "琥珀"
         override val accentGreen = "翠绿"
@@ -381,6 +404,13 @@ object ZhCnStrings : MelodiaStrings {
         override val playerModeAutoSubtitle = "自动：竖屏全屏式，横屏侧边小窗式"
         override val playerModeFullscreenSubtitle = "全屏式：点击展开，返回直接收起"
         override val playerModePickerTitle = "选择播放页模式"
+        override val playerStyleTitle = "播放页样式"
+        override val playerStyleLandscapeLabel = "横屏"
+        override val playerStylePortraitLabel = "竖屏"
+        override val playerStyleCover = "整幅封面"
+        override val playerStyleSleeve = "唱片封套"
+        override val playerStyleLyrics = "歌词主场"
+        override val playerStyleFade = "封面渐隐"
         override val sidePositionRight = "右侧"
         override val sidePositionLeft = "左侧"
         override val sidePositionPickerTitle = "选择侧边播放页位置"
@@ -403,6 +433,12 @@ object ZhCnStrings : MelodiaStrings {
         override val playlistTagsSubtitle = "在搜索页显示精品歌单分类"
         override val searchSuggestionTitle = "搜索联想"
         override val searchSuggestionSubtitle = "输入时显示联想词与匹配的歌手、专辑，不影响搜索历史"
+        override val blocklistTitle = "黑名单"
+        override val blocklistHint = "不显示这些人的评论，点击可解除屏蔽"
+        override val blocklistEmpty = "黑名单为空，可在评论菜单中屏蔽"
+        override val blocklistRemoveDesc = "解除屏蔽"
+        override val blocklistManage = "管理"
+        override fun blocklistSubtitle(count: Int) = if (count > 0) "已屏蔽 $count 人的评论" else "在评论菜单中屏蔽的人会显示在这里"
 
         override val systemLockscreenTitle = "启用系统锁屏显示"
         override val systemLockscreenSubtitle = "在锁屏界面展示播放控制器与歌词面板"
@@ -419,6 +455,7 @@ object ZhCnStrings : MelodiaStrings {
             SettingsSearchEntryText("account_accounts", "ACCOUNT", 0, "账号", "网易云 酷狗 kugou 多平台 账号 切换 添加 退出登录 游客"),
             SettingsSearchEntryText("account_kugou_enabled", "ACCOUNT", 1, "启用酷狗音乐平台", "kugou 酷狗 总开关"),
             SettingsSearchEntryText("account_kugou_mode", "ACCOUNT", 1, "酷狗客户端模式", "概念版 lite 标准版 standard appid"),
+            SettingsSearchEntryText("account_qq_enabled", "ACCOUNT", 1, "启用 QQ 音乐平台", "qq qq音乐 q音 腾讯 总开关"),
 
             SettingsSearchEntryText("local_scan_duration", "LOCAL_SCAN", 0, "忽略短于此时长的音频", "本地 过滤 铃声 录音 短音频 时长"),
             SettingsSearchEntryText("local_scan_folders", "LOCAL_SCAN", 1, "扫描目录", "本地 文件夹 排除 扫描"),
@@ -429,31 +466,50 @@ object ZhCnStrings : MelodiaStrings {
             SettingsSearchEntryText("playback_offload", "PLAYBACK", 0, "硬件音频解码", "offload 省电 后台"),
             SettingsSearchEntryText("playback_exclusive_usb", "PLAYBACK", 0, "USB 独占输出", "usb dac 解码器 独占 外接声卡"),
             SettingsSearchEntryText("playback_resume_interrupt", "PLAYBACK", 0, "外部音视频停止后自动恢复", "打断 暂停 继续"),
-            SettingsSearchEntryText("playback_loudness", "PLAYBACK", 0, "音量平衡", "响度 均衡 replaygain"),
+            SettingsSearchEntryText("playback_auto_play_startup", "PLAYBACK", 0, "启动时自动播放", "启动 自动播放 冷启动 恢复播放"),
+            SettingsSearchEntryText("playback_previous_restarts", "PLAYBACK", 0, "上一首先回到本曲开头", "上一首 开头 重播 重新播放"),
+            SettingsSearchEntryText("playback_loudness", "PLAYBACK", 0, "音量平衡（实验性）", "响度 均衡 replaygain"),
+            SettingsSearchEntryText("playback_equalizer", "PLAYBACK", 0, "均衡器", "eq 音效 系统音效 频响 调音 低音 高音 预设"),
             SettingsSearchEntryText("playback_crossfade", "PLAYBACK", 0, "切歌淡入淡出", "crossfade 交叠 过渡时长 智能过渡 静音"),
+            SettingsSearchEntryText("playback_smart_crossfade", "PLAYBACK", 0, "智能过渡（实验性）", "智能过渡 淡入淡出 切歌 crossfade"),
+            SettingsSearchEntryText("playback_dynamic_cover", "PLAYBACK", 0, "动态封面", "动态封面 视频封面 播放页"),
+            SettingsSearchEntryText("playback_mv_background", "PLAYBACK", 0, "MV 背景", "mv 背景 播放页 视频 播放页背景"),
+            SettingsSearchEntryText("playback_mv_resolution", "PLAYBACK", 0, "MV 背景清晰度", "mv 背景 清晰度 分辨率 画质 1080p 720p"),
+            SettingsSearchEntryText("playback_mv_display_mode", "PLAYBACK", 0, "MV 显示方式", "mv 显示方式 背景 播放页 铺满 居中"),
             SettingsSearchEntryText("playback_notification_buttons", "PLAYBACK", 0, "通知栏按钮", "媒体通知 控件 自定义 排序 喜欢 不喜欢 播放模式 悬浮歌词 定时关闭 关闭 快进 快退"),
+            SettingsSearchEntryText("playback_player_buttons", "PLAYBACK", 0, "播放页按钮", "播放页 按钮 控件 自定义 排序"),
             SettingsSearchEntryText("playback_ffmpeg", "PLAYBACK", 0, "ffmpeg 解码组件", "alac flac ac3 dts 解码 音频格式 组件"),
+            SettingsSearchEntryText("playback_decrypt", "PLAYBACK", 0, "加密音频解码组件", "加密 音频 解码 组件 ncm kgm qmc"),
 
-            SettingsSearchEntryText("quality_wifi", "QUALITY_SOURCES", 0, "Wi-Fi 环境播放音质", "wifi 无线 码率"),
+            SettingsSearchEntryText("quality_wifi", "QUALITY_SOURCES", 0, "Wi-Fi 环境播放音质", "wifi 无线 码率 wifi音质"),
             SettingsSearchEntryText("quality_mobile", "QUALITY_SOURCES", 0, "移动网络环境播放音质", "流量 蜂窝 码率"),
-            SettingsSearchEntryText("quality_download", "QUALITY_SOURCES", 0, "默认下载音质", "下载 音质 播客 无损 极高"),
+            SettingsSearchEntryText("quality_download", "QUALITY_SOURCES", 0, "默认下载音质", "下载 音质 下载音质 播客 无损 极高"),
             SettingsSearchEntryText("quality_download_fallback", "QUALITY_SOURCES", 0, "无目标音质时自动下载最高可用音质", "下载 音质 无损 降级 自动 最高音质 回退 播客"),
             SettingsSearchEntryText("quality_show_actual", "QUALITY_SOURCES", 1, "显示实际音质", "播放页 全屏"),
+            SettingsSearchEntryText("quality_show_playback_source", "QUALITY_SOURCES", 1, "显示播放来源", "来源 播放页 平台 网易云 酷狗 qq"),
             SettingsSearchEntryText("quality_show_max", "QUALITY_SOURCES", 1, "显示歌曲最高音质", "徽标 列表 无损 Hi-Res 母带"),
+            SettingsSearchEntryText("quality_show_vip_badge", "QUALITY_SOURCES", 1, "显示 VIP 标识", "vip 会员 图标 徽标 标识 badge"),
+            SettingsSearchEntryText("quality_show_song_translation", "QUALITY_SOURCES", 1, "显示歌名翻译", "翻译 译名 外文 歌名"),
             SettingsSearchEntryText("source_search_aggregation", "QUALITY_SOURCES", 2, "多平台聚合搜索", "酷狗 酷我 QQ 音乐"),
             SettingsSearchEntryText("source_fallback", "QUALITY_SOURCES", 2, "无版权/VIP 自动换源", "试听 灰色 解灰 换源"),
             SettingsSearchEntryText("source_community_priority", "QUALITY_SOURCES", 2, "社区源优先", "LX unm"),
             SettingsSearchEntryText("source_plugin_before_official", "QUALITY_SOURCES", 2, "插件优先于官方音源", "优先 官方"),
             SettingsSearchEntryText("source_community_plugins", "QUALITY_SOURCES", 3, "启用社区源插件", "LX 脚本 导入 洛雪"),
-            SettingsSearchEntryText("source_remote_unm", "QUALITY_SOURCES", 4, "远程 UNM 服务", "UnblockNeteaseMusic 服务器 base url 自动选择"),
+            SettingsSearchEntryText("source_remote_unm", "QUALITY_SOURCES", 4, "启用远程 UNM 服务", "UnblockNeteaseMusic 服务器 解灰"),
+            SettingsSearchEntryText("source_remote_unm_url", "QUALITY_SOURCES", 4, "远程服务接口 (Base URL)", "unm 远程 接口 地址 base url 服务器"),
+            SettingsSearchEntryText("source_remote_unm_auto", "QUALITY_SOURCES", 4, "服务端自动选择模式", "unm 服务端 自动选择 模式 音源"),
 
             SettingsSearchEntryText("download_stream_cache", "DOWNLOAD_STORAGE", 0, "边听边存", "缓存 在线播放 保存"),
-            SettingsSearchEntryText("download_folder", "DOWNLOAD_STORAGE", 0, "下载目录", "保存位置 文件夹 恢复默认"),
+            SettingsSearchEntryText("download_folder", "DOWNLOAD_STORAGE", 0, "下载目录", "保存位置 下载路径 路径 文件夹 恢复默认"),
+            SettingsSearchEntryText("download_reset_folder", "DOWNLOAD_STORAGE", 0, "恢复默认下载目录", "下载目录 下载路径 重置 恢复默认"),
             SettingsSearchEntryText("download_scan_existing", "DOWNLOAD_STORAGE", 0, "识别已下载歌曲", "扫描 本地 重装 已有文件 重复下载"),
             SettingsSearchEntryText("download_fuzzy_legacy_id", "DOWNLOAD_STORAGE", 0, "旧 ID 模糊匹配", "识别 已下载 旧版本 歌曲 ID 标签 模糊"),
             SettingsSearchEntryText("download_embed_lyrics", "DOWNLOAD_STORAGE", 0, "内嵌歌词", "歌词 写入 音频文件"),
             SettingsSearchEntryText("download_ask_quality", "DOWNLOAD_STORAGE", 0, "下载前询问音质", "下载 音质 询问 弹窗 默认"),
-            SettingsSearchEntryText("storage_clear_cache", "DOWNLOAD_STORAGE", 1, "清理缓存", "存储 空间 音频缓存 图片缓存 日志 临时文件 更新安装包 最大缓存"),
+            SettingsSearchEntryText("storage_clear_cache", "DOWNLOAD_STORAGE", 1, "清理缓存", "存储 空间 音频缓存 图片缓存 AI 导听 日志 临时文件 更新安装包 最大缓存"),
+            SettingsSearchEntryText("storage_video_cache", "DOWNLOAD_STORAGE", 1, "视频缓存", "缓存 视频 mv 清理 存储 空间"),
+            SettingsSearchEntryText("storage_max_video_cache", "DOWNLOAD_STORAGE", 1, "视频缓存上限", "缓存 视频 上限 大小 mv 存储"),
+            SettingsSearchEntryText("storage_log_files", "DOWNLOAD_STORAGE", 1, "日志文件", "日志 文件 缓存 清理 存储"),
 
             SettingsSearchEntryText("network_wifi_only", "NETWORK", 0, "仅 Wi-Fi 网络下联网播放", "流量 移动网络"),
             SettingsSearchEntryText("network_mobile_alert", "NETWORK", 0, "流量播放警告提示", "移动数据 提醒"),
@@ -462,24 +518,28 @@ object ZhCnStrings : MelodiaStrings {
             SettingsSearchEntryText("network_lan_keepalive", "NETWORK", 2, "后台保持连接", "局域网 联动 保活 通知 后台 保持连接 桌面端"),
             SettingsSearchEntryText("network_lan_mode", "NETWORK", 2, "联动播放模式", "单一播放设备 各自独立播放 局域网 联动 播放模式 同步"),
 
-            SettingsSearchEntryText("lyrics_font_size", "LYRICS", 0, "歌词字号大小", "全屏歌词 字体"),
+            SettingsSearchEntryText("lyrics_font_size", "LYRICS", 0, "歌词字号大小", "全屏歌词 字体 字体大小 字号"),
             SettingsSearchEntryText("lyrics_alignment", "LYRICS", 0, "歌词对齐方式", "居中 左对齐"),
             SettingsSearchEntryText("lyrics_karaoke_effect", "LYRICS", 0, "逐字歌词流光动效", "卡拉ok 渐变"),
+            SettingsSearchEntryText("lyrics_spring_scroll", "LYRICS", 0, "弹簧歌词", "歌词 弹簧 滚动 物理 动画"),
             SettingsSearchEntryText("lyrics_keep_screen_on", "LYRICS", 0, "歌词界面保持屏幕常亮", "常亮 息屏 熄屏 屏幕 休眠 锁定"),
             SettingsSearchEntryText("lyrics_desktop", "LYRICS", 1, "启用桌面悬浮歌词", "悬浮窗 桌面 锁定 阴影 粗体"),
-            SettingsSearchEntryText("lyrics_super_lyric", "LYRICS", 2, "SuperLyric 实时歌词", "状态栏 binder"),
-            SettingsSearchEntryText("lyrics_lyric_info", "LYRICS", 2, "LyricInfo 系统歌词", "锁屏岛 元数据"),
-            SettingsSearchEntryText("lyrics_bluetooth", "LYRICS", 2, "车载蓝牙歌词", "蓝牙 标题栏"),
-            SettingsSearchEntryText("lyrics_lyricon", "LYRICS", 2, "Lyricon 词幕投屏", "词幕"),
-            SettingsSearchEntryText("lyrics_fluid_cloud", "LYRICS", 2, "状态栏歌词胶囊", "流体云 now bar 实时更新通知"),
-            SettingsSearchEntryText("lyrics_flyme_status_bar", "LYRICS", 2, "魅族状态栏歌词", "flyme meizu 状态栏"),
+            SettingsSearchEntryText("lyrics_floating_lock", "LYRICS", 1, "锁定悬浮歌词", "悬浮歌词 锁定 解锁 穿透 桌面"),
+            SettingsSearchEntryText("lyrics_floating_shadow", "LYRICS", 1, "文字阴影", "悬浮歌词 文字阴影 阴影 描边 桌面"),
+            SettingsSearchEntryText("lyrics_floating_bold", "LYRICS", 1, "粗体", "悬浮歌词 粗体 加粗 字重 桌面"),
+            SettingsSearchEntryText("lyrics_super_lyric", "LYRICS", 2, "SuperLyric 实时歌词（测试）", "状态栏 binder"),
+            SettingsSearchEntryText("lyrics_lyric_info", "LYRICS", 2, "LyricInfo 系统歌词（测试）", "锁屏岛 元数据"),
+            SettingsSearchEntryText("lyrics_bluetooth", "LYRICS", 2, "车载蓝牙歌词（测试）", "蓝牙 标题栏"),
+            SettingsSearchEntryText("lyrics_lyricon", "LYRICS", 2, "Lyricon 词幕投屏（测试）", "词幕"),
+            SettingsSearchEntryText("lyrics_fluid_cloud", "LYRICS", 2, "状态栏歌词胶囊（测试）", "流体云 now bar 实时更新通知"),
+            SettingsSearchEntryText("lyrics_flyme_status_bar", "LYRICS", 2, "魅族状态栏歌词（测试）", "flyme meizu 状态栏"),
             SettingsSearchEntryText("lyrics_filter_enabled", "LYRICS", 3, "启用歌词过滤", "屏蔽 作词 作曲 版权 正则 关键词"),
             SettingsSearchEntryText("lyrics_filter_rules", "LYRICS", 3, "编辑过滤规则", "导入 导出 恢复默认"),
             SettingsSearchEntryText("lyrics_filter_amll", "LYRICS", 3, "过滤 AMLL 歌词", "ttml"),
             SettingsSearchEntryText("lyrics_filter_local", "LYRICS", 3, "过滤本地歌词", "本地"),
 
             SettingsSearchEntryText("appearance_language", "APPEARANCE", 0, "语言", "语言 中文 英文 跟随系统 language english"),
-            SettingsSearchEntryText("appearance_theme", "APPEARANCE", 0, "主题与深浅色", "深色 浅色 跟随系统 主色 动态色 莫奈"),
+            SettingsSearchEntryText("appearance_theme", "APPEARANCE", 0, "主题与深浅色", "深色 深色模式 浅色 浅色模式 暗色 跟随系统 主色 动态色 莫奈"),
             SettingsSearchEntryText("appearance_skin", "APPEARANCE", 0, "皮肤", "主题包 换肤"),
             SettingsSearchEntryText("appearance_font", "APPEARANCE", 0, "字体", "字体 导入 全局 标题 歌词 数字"),
             SettingsSearchEntryText("appearance_ui_scale", "APPEARANCE", 0, "界面缩放", "字体大小 显示大小"),
@@ -488,17 +548,21 @@ object ZhCnStrings : MelodiaStrings {
             SettingsSearchEntryText("appearance_track_index", "APPEARANCE", 0, "歌单显示序号", "编号 列表"),
             SettingsSearchEntryText("appearance_liked_badge", "APPEARANCE", 0, "常驻显示已喜欢标记", "喜欢 红心 收藏 列表"),
             SettingsSearchEntryText("appearance_bottom_bar", "APPEARANCE", 1, "底栏自定义", "底部导航栏 标签 图标"),
+            SettingsSearchEntryText("appearance_bottom_bar_gradient", "APPEARANCE", 1, "底栏渐变透明", "底栏 底部导航栏 渐变 透明 模糊"),
             SettingsSearchEntryText("appearance_start_in_library", "APPEARANCE", 1, "启动默认打开音乐库", "冷启动 首页"),
             SettingsSearchEntryText("appearance_player_mode", "APPEARANCE", 2, "播放页模式", "全屏式 侧边小窗 平板 横屏"),
+            SettingsSearchEntryText("appearance_player_style", "APPEARANCE", 2, "播放页样式", "平板 横屏 竖屏 整幅封面 唱片封套 封面渐隐 歌词主场"),
             SettingsSearchEntryText("appearance_side_position", "APPEARANCE", 2, "侧边播放页位置", "左侧 右侧"),
             SettingsSearchEntryText("appearance_side_pinned", "APPEARANCE", 2, "侧边播放页钉住", "返回键"),
             SettingsSearchEntryText("appearance_home_recent_play", "APPEARANCE", 3, "首页最近播放", "主页 精简 隐藏"),
             SettingsSearchEntryText("appearance_home_for_you", "APPEARANCE", 3, "首页为你定制", "主页 精简 隐藏 热歌榜 私人FM 私人雷达 音乐漫游"),
-            SettingsSearchEntryText("appearance_home_search_btn", "APPEARANCE", 3, "首页显示搜索按钮", "主页 顶栏 搜索 入口 精简"),
+            SettingsSearchEntryText("appearance_home_search_btn", "APPEARANCE", 3, "首页显示搜索按钮", "主页 顶栏 搜索 搜索按钮 入口 精简"),
+            SettingsSearchEntryText("appearance_sidebar_message", "APPEARANCE", 3, "侧栏显示消息", "侧栏 抽屉 消息 私信 通知 精简"),
             SettingsSearchEntryText("appearance_search_default_kw", "APPEARANCE", 3, "搜索框推荐词", "搜索 推荐 关键词 默认 精简"),
             SettingsSearchEntryText("appearance_hot_search", "APPEARANCE", 3, "热搜榜", "搜索 热搜 排行 精简"),
             SettingsSearchEntryText("appearance_playlist_tags", "APPEARANCE", 3, "歌单分类", "搜索 精品歌单 分类 标签 精简"),
             SettingsSearchEntryText("appearance_search_suggestion", "APPEARANCE", 3, "搜索联想", "搜索 建议 联想 补全 精简"),
+            SettingsSearchEntryText("appearance_blocklist", "APPEARANCE", 3, "黑名单", "评论 屏蔽 拉黑 解除"),
 
             SettingsSearchEntryText("system_lockscreen", "SYSTEM", 0, "启用系统锁屏显示", "锁屏 控制器"),
             SettingsSearchEntryText("system_car_mode", "SYSTEM", 1, "车载模式蓝牙自动启动", "蓝牙 车机 自动播放"),
@@ -508,12 +572,20 @@ object ZhCnStrings : MelodiaStrings {
             SettingsSearchEntryText("system_plugins", "SYSTEM", 3, "插件", "扩展 命令 插件页面 目录"),
 
             SettingsSearchEntryText("about_check_update", "ABOUT", 0, "检查更新", "版本 github 测试版 beta 自动检查"),
+            SettingsSearchEntryText("about_auto_check_update", "ABOUT", 0, "自动检查更新", "版本 自动更新 自动检查 更新"),
+            SettingsSearchEntryText("about_prerelease_channel", "ABOUT", 0, "接收测试版更新", "测试版 beta prerelease 预览版 更新"),
             SettingsSearchEntryText("about_repo", "ABOUT", 1, "项目地址", "github 仓库 源码"),
             SettingsSearchEntryText("about_qq_group", "ABOUT", 1, "QQ 交流群", "qq 群号 反馈 加群"),
             SettingsSearchEntryText("about_licenses", "ABOUT", 1, "开源协议", "license gpl gplv3 libusb"),
             SettingsSearchEntryText("about_log_level", "ABOUT", 2, "日志级别", "诊断 调试"),
             SettingsSearchEntryText("about_export_logs", "ABOUT", 2, "导出并分享日志", "反馈 故障"),
-            SettingsSearchEntryText("about_credits", "ABOUT", 3, "特别感谢", "致谢 开源项目")
+            SettingsSearchEntryText("about_save_logs_local", "ABOUT", 2, "保存日志到本地", "日志 本地 保存 导出 诊断"),
+            SettingsSearchEntryText("about_clear_logs", "ABOUT", 2, "清空日志文件", "日志 清空 删除 清理 诊断"),
+            SettingsSearchEntryText("about_credits", "ABOUT", 3, "特别感谢", "致谢 开源项目"),
+
+            SettingsSearchEntryText("ai_guide_config", "AI_GUIDE", 0, "AI 作品导听接口配置", "ai 导听 古典 openai api key 模型 接口地址 测试连接"),
+            SettingsSearchEntryText("ai_guide_auto_generate", "AI_GUIDE", 1, "切歌自动生成导听", "ai 导听 自动 切歌"),
+            SettingsSearchEntryText("ai_guide_web_search", "AI_GUIDE", 1, "联网搜索", "ai 导听 联网 搜索")
         )
 
         override fun accentSelectedDesc(name: String) = "$name，已选中"
@@ -544,6 +616,9 @@ object ZhCnStrings : MelodiaStrings {
 
         override fun playerModeSideSubtitle(positionLabel: String) =
             "侧边小窗式：播放页固定在${positionLabel}，与内容并排"
+
+        override fun playerStyleSummary(landscapeLabel: String, portraitLabel: String) =
+            "横屏：$landscapeLabel · 竖屏：$portraitLabel"
 
         override fun sidePlayerPositionTitle(positionLabel: String) = "侧边播放页位置：$positionLabel"
 
@@ -581,6 +656,20 @@ object ZhCnStrings : MelodiaStrings {
         override val widgetDailyEmpty = "每日推荐暂无歌曲"
         override val widgetActionTimeout = "操作超时，请稍后重试"
         override val widgetHeartModeFailed = "获取心动推荐失败"
+        override val widgetRecognitionLabel = "听歌识曲"
+        override val widgetRecognitionDescription = "快速内录或麦克风识曲"
+        override val widgetRecognitionIdleSubtitle = "一键识别正在播放的歌曲"
+        override val widgetRecognitionTapCapture = "点击内录"
+        override val widgetRecognitionListening = "识别中…"
+        override val widgetRecognitionListeningStatus = "正在识别"
+        override val widgetRecognitionListeningDetail = "正在聆听手机声音…"
+        override val widgetRecognitionCapturing = "内录中"
+        override val widgetRecognitionStop = "停止识别"
+        override val widgetRecognitionCaptureBtn = "内录识曲"
+        override val widgetRecognitionCaptureShort = "内录"
+        override val widgetRecognitionMicBtn = "麦克风"
+        override val widgetRecognitionFoundLabel = "识别成功"
+        override val widgetRecognitionSongNotFound = "未找到该识别曲目"
 
         override val recognitionTileLabel = "识曲"
         override val recognitionProgressChannelName = "识曲进度"
@@ -644,5 +733,6 @@ object ZhCnStrings : MelodiaStrings {
         override fun lanLinkConnectedText(peerName: String) = "已连接 $peerName"
 
         override fun widgetHeartModeStarted(songName: String) = "已从《$songName》开启心动模式"
+        override fun widgetRecognitionLast(songText: String) = "上次：$songText"
     }
 }

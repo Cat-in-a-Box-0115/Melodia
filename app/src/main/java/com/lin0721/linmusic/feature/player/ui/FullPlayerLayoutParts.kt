@@ -26,6 +26,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lin0721.linmusic.core.player.LyricsSource
+import com.lin0721.linmusic.feature.player.presentation.hasDisplayableLyrics
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlaybackController
@@ -51,6 +52,7 @@ import com.lin0721.linmusic.core.plugin.PlayerLayoutView
 import com.lin0721.linmusic.core.plugin.layoutShape
 import com.lin0721.linmusic.core.plugin.resolve
 import com.lin0721.linmusic.core.ui.components.CoverPreviewBounds
+import com.lin0721.linmusic.core.ui.components.LocalShowSongTranslation
 import com.lin0721.linmusic.core.ui.components.SwipeQueueTarget
 import com.lin0721.linmusic.core.ui.components.SwipeToSkipCover
 import com.lin0721.linmusic.core.ui.theme.ImmersiveTheme
@@ -81,6 +83,7 @@ class FullPlayerLayoutParts(
     val duration: Long,
     val playMode: PlayMode,
     val animateLyricsMesh: Boolean,
+    val showLyricsCardTranslation: Boolean = true,
     val connectedDevice: AudioDeviceInfo?,
     val remoteDeviceName: String? = null,
     val qualityLabel: String?,
@@ -94,6 +97,8 @@ class FullPlayerLayoutParts(
     val onTogglePlay: () -> Unit,
     val onPlayNext: () -> Unit,
     val onPlayPrevious: () -> Unit,
+    // 滑动直接切到上一首；按钮播过 3 秒只回到本曲开头
+    val onSwipeToPrevious: () -> Unit,
     val onCancelSkip: () -> Boolean,
     val onToggleShuffle: () -> Unit,
     val onToggleRepeat: () -> Unit,
@@ -118,14 +123,32 @@ class FullPlayerLayoutParts(
     val personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
     val onPersonalFmModeClick: (() -> Unit)? = null,
     val onTrashFm: () -> Unit = {},
+    val aiGuideAvailable: Boolean = false,
+    val aiGuideViewModel: AiGuideViewModel? = null,
+    val showAiGuideInCard: Boolean = false,
+    val onToggleAiGuideInCard: (() -> Unit)? = null,
+    val onOpenFullScreenAiGuide: () -> Unit = onOpenFullScreenLyrics,
+    val onOpenAiGuideSettings: () -> Unit = {},
     val onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
     val playerButtonLayout: com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig = com.lin0721.linmusic.core.preferences.PlayerButtonLayout.DEFAULT,
-    val isIntelligencePreferred: Boolean = false,
     val isHeartModeAvailable: Boolean = true,
     val onToggleIntelligence: () -> Unit = {},
     val onDislikeNotSupported: () -> Unit = {},
     val playbackSpeed: Float = PodcastSpeedPolicy.DEFAULT_SPEED,
-    val onSpeedClick: (() -> Unit)? = null
+    val onSpeedClick: (() -> Unit)? = null,
+    val secondaryMode: String = "translation",
+    val hasTranslation: Boolean = false,
+    val hasRoma: Boolean = false,
+    val onToggleSecondaryMode: (() -> Unit)? = null,
+    val onLyricsSettingsClick: (() -> Unit)? = null,
+    val onDisableRoaming: () -> Unit = {},
+    val onDisableIntelligence: () -> Unit = {},
+    val onSeekBack: () -> Unit = {},
+    val onSeekForward: () -> Unit = {},
+    // 展示用标题（古典乐章名）与作品名；binding.title 仍保留完整曲名
+    val displayTitle: String = title,
+    val workName: String? = null,
+    val translatedName: String? = null
 ) {
     // $player 绑定的取值；本对象每次重组都重建，算一次即可
     val binding: PlayerBindingState by lazy {
@@ -187,7 +210,8 @@ class FullPlayerLayoutParts(
         )
     }
 
-    private val displayDuration: Long get() = if (duration > 0L) duration else (songState.songDetail?.dt ?: 0L)
+    // 播放器还没报时长时先用歌曲详情里的
+    val displayDuration: Long get() = if (duration > 0L) duration else (songState.songDetail?.dt ?: 0L)
 
     @Composable
     fun Component(node: PlayerLayoutNode, modifier: Modifier) {
@@ -208,7 +232,7 @@ class FullPlayerLayoutParts(
                         coverUrl = coverUrl,
                         previousCoverUrl = previousCoverUrl.takeIf { swipeEnabled },
                         nextCoverUrl = nextCoverUrl.takeIf { swipeEnabled },
-                        onConfirmPrevious = onPlayPrevious,
+                        onConfirmPrevious = onSwipeToPrevious,
                         onConfirmNext = onPlayNext,
                         currentKey = currentKey,
                         previousKey = previousKey.takeIf { swipeEnabled },
@@ -244,10 +268,10 @@ class FullPlayerLayoutParts(
                         onClick = onPersonalFmModeClick,
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
-                    SongTitleText(title, onAlbumClick, Modifier, (22 * scale).sp, node.maxLines)
+                    SongTitleText(displayTitle, onAlbumClick, Modifier, (22 * scale).sp, node.maxLines, copyText = title)
                 }
             } else {
-                SongTitleText(title, onAlbumClick, modifier, (22 * scale).sp, node.maxLines)
+                SongTitleText(displayTitle, onAlbumClick, modifier, (22 * scale).sp, node.maxLines, copyText = title)
             }
             LayoutNodeType.ARTIST -> SongArtistText(artist, onArtistClick, modifier, (15 * scale).sp)
             LayoutNodeType.SONG_INFO -> Column(modifier) {
@@ -258,7 +282,13 @@ class FullPlayerLayoutParts(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
-                SongTitleText(title, onAlbumClick, Modifier, (22 * scale).sp, node.maxLines)
+                SongTitleText(displayTitle, onAlbumClick, Modifier, (22 * scale).sp, node.maxLines, copyText = title)
+                if (LocalShowSongTranslation.current && !translatedName.isNullOrBlank()) {
+                    SongWorkText(translatedName, fontSize = (13 * scale).sp)
+                }
+                if (!workName.isNullOrBlank()) {
+                    SongWorkText(workName, fontSize = (13 * scale).sp)
+                }
                 SongArtistText(artist, onArtistClick, Modifier, (15 * scale).sp)
             }
             LayoutNodeType.LIKE_BUTTON -> SongLikeButton(songState.isLiked, onToggleLike, podcast, onToggleSubscribe, modifier)
@@ -302,7 +332,7 @@ class FullPlayerLayoutParts(
                 playerButtonLayout = playerButtonLayout,
                 isLiked = songState.isLiked,
                 onToggleLike = onToggleLike,
-                isIntelligencePreferred = isIntelligencePreferred,
+                isHeartModeActive = playContext == PlaybackController.CONTEXT_INTELLIGENCE,
                 isHeartModeAvailable = isHeartModeAvailable,
                 onToggleIntelligence = onToggleIntelligence,
                 onSeekBack = { onSeek(PodcastSeekPolicy.seekBackTarget(currentPositionProvider())) },
@@ -334,17 +364,34 @@ class FullPlayerLayoutParts(
             )
             // 歌词卡在浅色页面里保持有色底白字
             LayoutNodeType.LYRICS_CARD -> ImmersiveTheme(colors.base) {
+                val hasLyrics = hasDisplayableLyrics(songState.lyrics)
                 Box(modifier) {
-                    LyricsCard(
-                        lyrics = songState.lyrics,
-                        currentIndex = currentLyricIndex,
-                        isLoading = false,
-                        base = colors.base,
-                        animateMesh = animateLyricsMesh,
-                        isAmll = songState.lyricsSource == LyricsSource.AMLL,
-                        isQrc = (songState.lyricsSource == LyricsSource.QQ || songState.lyricsSource == LyricsSource.KUGOU) && songState.lyrics.any { it.words.isNotEmpty() },
-                        onOpenFullScreen = onOpenFullScreenLyrics
-                    )
+                    if (!hasLyrics && !songState.isMiniLyricLoading && aiGuideAvailable && aiGuideViewModel != null) {
+                        AiGuideCard(
+                            base = colors.base,
+                            animateMesh = animateLyricsMesh,
+                            viewModel = aiGuideViewModel,
+                            onViewFull = onOpenFullScreenAiGuide,
+                            onOpenSettings = onOpenAiGuideSettings
+                        )
+                    } else {
+                        LyricsCard(
+                            lyrics = songState.lyrics,
+                            currentIndex = currentLyricIndex,
+                            isLoading = false,
+                            base = colors.base,
+                            animateMesh = animateLyricsMesh,
+                            isAmll = songState.lyricsSource == LyricsSource.AMLL,
+                            isQrc = (songState.lyricsSource == LyricsSource.QQ || songState.lyricsSource == LyricsSource.KUGOU) && songState.lyrics.any { it.words.isNotEmpty() },
+                            showTranslation = showLyricsCardTranslation,
+                            onOpenFullScreen = onOpenFullScreenLyrics,
+                            aiGuideViewModel = if (aiGuideAvailable) aiGuideViewModel else null,
+                            showAiGuide = aiGuideAvailable && showAiGuideInCard,
+                            onToggleAiGuide = if (aiGuideAvailable && hasLyrics) onToggleAiGuideInCard else null,
+                            onOpenFullScreenAiGuide = onOpenFullScreenAiGuide,
+                            onOpenAiGuideSettings = onOpenAiGuideSettings
+                        )
+                    }
                 }
             }
             LayoutNodeType.TIME -> LayoutTimeText(node, currentPositionProvider, displayDuration, modifier)

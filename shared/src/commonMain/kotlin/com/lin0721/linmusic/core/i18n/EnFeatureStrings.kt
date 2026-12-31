@@ -6,7 +6,7 @@ import com.lin0721.linmusic.core.i18n.strings.SearchStrings
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.search.domain.SearchType
-import com.lin0721.linmusic.feature.search.ui.KugouSearchType
+import com.lin0721.linmusic.feature.search.ui.PlatformSearchType
 import java.util.Locale
 
 private val EnMonthsShort = listOf(
@@ -22,7 +22,6 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
     override val filterMusic = "Music"
     override val filterPodcast = "Podcasts"
     override val filterLatest = "Latest"
-    override val filterFollowNew = "Following"
     override val localModeTitle = "Local Mode"
     override val localModeSubtitle = "Offline mode: showing only local music and downloads"
     override val openLocalMusic = "Open Local Music"
@@ -65,14 +64,8 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
     override val musicRoamingSubtitle = "Endless similar tracks"
 
     override val shelfRecommendPlaylists = "Recommended Playlists"
-    override val shelfDiscoverNewSongs = "Discover New Songs"
-    override val shelfNewSongExpress = "New Releases"
     override val shelfStyleRecommend = "Style Picks"
-    override val shelfNewAlbums = "New Albums"
-    override val shelfKugouToplists = "Kugou Charts"
-    override val sourceKugouDiscover = "Kugou Discover"
     override val toastDailyNoSongs = "No daily recommended tracks available"
-    override val toastDiscoverNoSongs = "No playable discover tracks available"
     override val toastAddedToPlayNext = "Added to play next"
     override val toastToplistEmpty = "No tracks in this chart"
     override val toastLoggedOut = "Signed out of current account"
@@ -83,6 +76,7 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
     override val toastHeartModeFailed = "Failed to load Heart Mode picks"
     override val toastPlaySongFirst = "Play a song first"
     override val toastLoginKugouFirst = "Please sign in to Kugou first"
+    override val toastLoginQqFirst = "Please sign in to QQ Music first"
     override val toastLoginAccountFirst = "Please sign in first"
     override val toastPersonalFmEmpty = "No Personal FM tracks available"
 
@@ -92,7 +86,6 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
     override val dailyNoMatchingSongs = "No matching songs"
     override val dailyEmptySongs = "No recommended songs"
     override val dailyAddedToLiked = "Added to Liked Songs"
-    override val dailyActionFailed = "Action failed"
     override val dailyMoreActionsDesc = "More options"
     override val dailyMoreDesc = "More"
     override val dailyAddToPlaylist = "Add to Queue"
@@ -138,6 +131,9 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
         PersonalFmMode.EXERCISE -> fmModeExerciseName
         PersonalFmMode.FOCUS -> fmModeFocusName
         PersonalFmMode.NIGHT_EMO -> fmModeNightEmoName
+        PersonalFmMode.KUGOU_NORMAL -> "For You"
+        PersonalFmMode.KUGOU_SMALL -> "Hidden Gems"
+        PersonalFmMode.KUGOU_CLIMAX -> "Chorus Only"
     }
 
     override fun fmModeDesc(mode: PersonalFmMode) = when (mode) {
@@ -147,9 +143,11 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
         PersonalFmMode.EXERCISE -> fmModeExerciseDesc
         PersonalFmMode.FOCUS -> fmModeFocusDesc
         PersonalFmMode.NIGHT_EMO -> fmModeNightEmoDesc
+        PersonalFmMode.KUGOU_NORMAL -> fmModeDefaultDesc
+        PersonalFmMode.KUGOU_SMALL -> "Lesser-known picks"
+        PersonalFmMode.KUGOU_CLIMAX -> "Chorus section only"
     }
 
-    override fun shelfStyleRecommendTitled(title: String) = "Style Picks · $title"
     override fun toastWelcomeBack(nickname: String) = "Signed in. Welcome back, $nickname!"
     override fun toastRoamingTrackStarted(songName: String) = "Started roaming from \"$songName\""
     override fun toastHeartModeFromTrack(songName: String) = "Started Heart Mode from \"$songName\""
@@ -179,6 +177,57 @@ internal val EnHomeStrings: HomeStrings = object : HomeStrings {
     override fun dailySongCountPrefix(count: Int) = "$count tracks · "
     override fun dailyHistoryContext(date: String) = "Daily History · $date"
     override fun dailyStyleContext(styleName: String) = "Style Mix · $styleName"
+
+    override val tabRecommend = "For You"
+    override val tabRank = "Charts"
+    override val tabNew = "New"
+    override val tabCategory = "Browse"
+    override val dailyForYouToday = "Today for You"
+    override val collapse = "Collapse"
+    override val rankGroupHot = "Hot"
+    override val rankGroupGenre = "Genre"
+    override val rankGroupRegion = "Region"
+    override val rankGroupFeature = "Featured"
+    override val rankGroupGlobal = "Global"
+    override val playAll = "Play All"
+    override val rankTrendNew = "New"
+    override val rankTrendSame = "Same"
+    override val newSongsAllTab = "All New Songs"
+    override val followedArtistsTab = "Following"
+    override val newAlbumsSection = "New Albums"
+    override val newAlbumsThisWeek = "This Week"
+    override val regionMainland = "Mainland"
+    override val regionHkTw = "HK & TW"
+    override val regionWestern = "Western"
+    override val regionJapan = "Japan"
+    override val regionKorea = "Korea"
+    override val todayLabel = "Today"
+    override val guessYouLikeTitle = "You Might Like"
+    override val guessYouLikeSubtitle = "Continuous playback"
+    override val goToLogin = "Sign In"
+    override val qqDailyLoginPrompt = "Sign in to QQ Music for 30 daily picks"
+    override val emptyContent = "No content available"
+    override val fmUpNext = "Up next"
+
+    override fun dailyDateWeekdayCount(month: Int, day: Int, weekdayLabel: String, count: Int) =
+        "$month/$day $weekdayLabel, $count tracks"
+
+    override fun expandAllSongs(count: Int) = "Show all $count"
+    override fun viewAllSongs(count: Int) = "View all $count"
+    override fun playCountLabel(formattedCount: String) = "$formattedCount plays"
+    override fun viewAllAlbums(count: Int) = "View all $count albums"
+    override fun fullRankSongCount(count: Int) = "Full chart · $count"
+    override fun newAlbumCount(count: Int) = if (count == 1) "1 album" else "$count albums"
+    override fun fmClimaxRange(start: String, end: String) = "Chorus $start – $end"
+
+    override val radioTab = "Radio"
+    override val radioRecommendGroup = "Recommended Stations"
+    override val radioEmptyTracks = "No playable tracks in this station"
+    override val artistFilterGender = "Gender"
+    override val artistFilterInitial = "Letter"
+
+    override fun artistCount(count: Int) = if (count == 1) "1 artist" else "$count artists"
+    override fun sceneSongCount(countText: String) = "$countText tracks"
 }
 
 internal val EnLibraryStrings: LibraryStrings = object : LibraryStrings {
@@ -237,6 +286,7 @@ internal val EnLibraryStrings: LibraryStrings = object : LibraryStrings {
     override val recentPlaySubtitle = "Listening history"
     override val toastPlaylistCreated = "Playlist created"
     override val toastKugouDisabled = "Kugou Music is disabled"
+    override val toastQqDisabled = "QQ Music is disabled"
     override val toastPlatformCreatePlaylistUnsupported = "Creating playlists is not supported on this platform"
     override val toastLoginSyncingLibrary = "Signed in. Syncing library..."
     override val toastPlaylistOrderSaved = "Playlist order saved"
@@ -274,6 +324,7 @@ internal val EnLibraryStrings: LibraryStrings = object : LibraryStrings {
     override fun kugouCollectedPlaylistSubtitle(owner: String) = "Saved Playlist" + if (owner.isNotBlank()) " · $owner" else ""
     override fun kugouPlaylistSubtitle(owner: String) = "Playlist" + if (owner.isNotBlank()) " · $owner" else ""
     override fun toastPinned(title: String) = "Pinned: $title"
+    override fun toastPinnedLocalOnly(title: String) = "Cloud pin limit reached, pinned on this device only: $title"
     override fun toastUnpinned(title: String) = "Unpinned: $title"
 }
 
@@ -290,12 +341,10 @@ internal val EnSearchStrings: SearchStrings = object : SearchStrings {
     override val suggestionAlbum = "Album"
     override val suggestionSong = "Song"
     override val searchInNetease = "Search on NetEase"
-    override val loginKugouFirstToast = "Please sign in to Kugou first"
 
     override val hotSearchHeader = "Trending"
     override val hotTagsHeader = "Curated Playlists"
     override val hotSearchNo1Tag = "Trending #1"
-    override val categoryEmptyTitle = "No playlists in this category"
 
     override val typeComplex = "All"
     override val typeSong = "Songs"
@@ -311,7 +360,6 @@ internal val EnSearchStrings: SearchStrings = object : SearchStrings {
 
     override val searchSourceLabel = "Search"
     override val toastLoginSyncing = "Signed in. Syncing data..."
-    override val kugouHotLoadFailed = "Failed to load Kugou trending searches"
     override val externalServiceNotFound = "Search service unavailable for this platform"
     override val searchFailed = "Search failed"
     override val noAudioSourcePlugin = "No source plugin available for this platform"
@@ -350,7 +398,6 @@ internal val EnSearchStrings: SearchStrings = object : SearchStrings {
         else -> count.toString()
     }
 
-    override fun categoryTotalPlaylists(total: Int) = "$total curated playlists"
     override fun externalEmptyTitle(platformName: String) = "No songs found on $platformName"
     override fun externalResultCount(platformName: String, count: Int) = "$count songs found on $platformName"
     override fun resultEmptyTitle(typeLabel: String) = "No matching $typeLabel found"
@@ -368,14 +415,17 @@ internal val EnSearchStrings: SearchStrings = object : SearchStrings {
         SearchType.LYRIC -> typeLyric
     }
 
-    override fun kugouSearchTypeLabel(type: KugouSearchType) = when (type) {
-        KugouSearchType.COMPLEX -> typeComplex
-        KugouSearchType.SONG -> typeSong
-        KugouSearchType.PLAYLIST -> typePlaylist
-        KugouSearchType.ALBUM -> typeAlbum
-        KugouSearchType.ARTIST -> typeArtist
-        KugouSearchType.LYRIC -> typeLyric
+    override fun platformSearchTypeLabel(type: PlatformSearchType) = when (type) {
+        PlatformSearchType.COMPLEX -> typeComplex
+        PlatformSearchType.SONG -> typeSong
+        PlatformSearchType.PLAYLIST -> typePlaylist
+        PlatformSearchType.ALBUM -> typeAlbum
+        PlatformSearchType.ARTIST -> typeArtist
+        PlatformSearchType.LYRIC -> typeLyric
     }
+
+    override fun platformHotLoadFailed(platformName: String) = "Failed to load $platformName trending searches"
+    override fun hotSearchUpdatedAt(time: String) = "Updated $time"
 
     override fun platformDisplayName(platform: MusicPlatform) = when (platform) {
         MusicPlatform.NETEASE -> platformNameNetease

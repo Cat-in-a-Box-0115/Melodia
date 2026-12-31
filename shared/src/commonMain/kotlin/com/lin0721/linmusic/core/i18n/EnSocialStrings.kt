@@ -40,7 +40,14 @@ private val EnProfileStrings: ProfileStrings = object : ProfileStrings {
     override val errorFetchFollows = "Failed to load following"
     override val errorFetchFollowers = "Failed to load followers"
     override val errorFetchProfile = "Failed to load profile"
+    override val tabAlbums = "Albums"
+    override val tabArtists = "Artists"
+    override val createdPlaylistsTitle = "Created Playlists"
+    override val collectedPlaylistsTitle = "Saved Playlists"
+    override val emptyAlbumsTitle = "No saved albums"
+    override val emptyArtistsTitle = "No followed artists"
     override val kugouNoAccountTitle = "Not logged in to KuGou"
+    override val qqNoAccountTitle = "Not logged in to QQ Music"
     override val toastFollowSuccess = "Followed"
     override val toastUnfollowSuccess = "Unfollowed"
     override val toastFollowFailed = "Failed to follow"
@@ -73,8 +80,6 @@ private val EnListenDataStrings: ListenDataStrings = object : ListenDataStrings 
     override val collapseAction = "Show Less"
     override val yearEmptyTitle = "No yearly stats yet"
     override val unitMinutes = "min"
-    override val listenDaysLabel = "Days Active"
-    override val unitDays = "days"
     override val totalListeningLabel = "Total Time"
     override val unitHours = "hrs"
     override val dailyDurationTitle = "Daily Time"
@@ -90,6 +95,14 @@ private val EnListenDataStrings: ListenDataStrings = object : ListenDataStrings 
     override val friendsListeningTitle = "Friends Listening"
     override val yearlyStatsTitle = "Yearly Stats"
     override val loadFailed = "Failed to load. Please try again later."
+    override val periodLastWeek = "Last Week"
+    override val periodLastMonth = "Last Month"
+    override val periodEmptyTitle = "No listening data for this period"
+    override val periodEmptySubtitle = "Listen to some songs and check back"
+    override val prevPeriodDesc = "Previous period"
+    override val nextPeriodDesc = "Next period"
+    override val dailyAverageLabel = "Daily Avg"
+    override val vsPreviousPeriodLabel = "vs Prev"
 
     override val periodEarlyMorning = "Late Night"
     override val periodMorning = "Morning"
@@ -104,12 +117,9 @@ private val EnListenDataStrings: ListenDataStrings = object : ListenDataStrings 
     override fun totalSongCount(count: Int) = "$count total"
     override fun playCountText(count: Int) = if (count == 1) "1 play" else "$count plays"
     override fun expandAllSongs(count: Int) = "Show all $count"
-    override fun periodListeningTitle(periodLabel: String) = "Listening · $periodLabel"
-    override fun heardSongsSuffix(count: Int) = if (count == 1) " · 1 track" else " · $count tracks"
     override fun periodHighlightsTitle(periodLabel: String) = "$periodLabel Highlights"
     override fun dailyDetailTrailing(fullLabel: String, minutes: Int) = "$fullLabel · $minutes min"
     override fun shortMinutes(minutes: Int) = "${minutes}m"
-    override fun periodShareTrailing(label: String, percent: Int) = "$label $percent%"
     override fun podcastEpisodesCount(count: Int) = if (count == 1) "1 episode" else "$count episodes"
     override fun friendSongPlayCount(songName: String, count: Int) =
         if (count == 1) "$songName · 1 play" else "$songName · $count plays"
@@ -128,6 +138,26 @@ private val EnListenDataStrings: ListenDataStrings = object : ListenDataStrings 
 
     override fun beyondPercentText(percent: String) = "Ahead of $percent% of listeners"
     override fun monthDayDate(month: Int, day: Int) = "$month/$day"
+    override fun periodDateRange(startMonth: Int, startDay: Int, endMonth: Int, endDay: Int) =
+        "$startMonth/$startDay – $endMonth/$endDay"
+    override fun periodDateRangeCrossYear(
+        startYear: Int,
+        startMonth: Int,
+        startDay: Int,
+        endYear: Int,
+        endMonth: Int,
+        endDay: Int
+    ) = "$startYear/$startMonth/$startDay – $endYear/$endMonth/$endDay"
+    override fun yearHeroTitle(year: Int) = "$year"
+    override fun vsPreviousYear(year: Int) = "vs $year"
+    override fun peakMoment(day: String, dayPart: String) = "$day ${dayPart.lowercase()}"
+    override fun heroPeakSentence(moment: String) = "You listened most on $moment"
+    override fun heroAchievementSentence(title: String) = "You're a “$title”"
+    override fun dailyStatement(listenDays: Int, peakDay: String, peakMinutes: Int) =
+        "Listened on $listenDays ${if (listenDays == 1) "day" else "days"}, most on $peakDay with $peakMinutes min"
+    override fun dayPartStatement(dayPart: String, percent: Int) = "$dayPart took $percent% of your listening"
+    override fun todayLatestSong(songName: String) = "Latest: $songName"
+    override fun yearBestStatement(year: Int, hoursText: String) = "$year was your biggest year: $hoursText hours"
 }
 
 private val EnMessageStrings: MessageStrings = object : MessageStrings {
@@ -311,6 +341,10 @@ private val EnCommentStrings: CommentStrings = object : CommentStrings {
     override val sortLatest = "Latest"
     override val actionCopy = "Copy"
     override val actionReply = "Reply"
+    override val actionBlock = "Block"
+    override val blockedToast = "Blocked. Undo it in Settings > Blocklist"
+    override val blockFailedToast = "Could not block, please try again"
+    override val blockedPageHint = "Some comments are blocked. Tap to load more"
     override val actionShare = "Share"
     override val shareCommentChooserTitle = "Share comment"
     override val qqCommentNotFound = "No QQ Music comments found for this song"

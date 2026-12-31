@@ -29,9 +29,8 @@ import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Album
 import com.lin0721.linmusic.core.model.Artist
-import com.lin0721.linmusic.core.model.DOWNLOAD_QUALITY_LEVELS
+import com.lin0721.linmusic.core.model.PlatformQualityOptions
 import com.lin0721.linmusic.core.model.Track
-import com.lin0721.linmusic.core.model.getQualityDisplayName
 import com.lin0721.linmusic.core.model.qualityRank
 import com.lin0721.linmusic.core.player.NowPlaying
 import com.lin0721.linmusic.core.player.MAX_SLEEP_TIMER_MINUTES
@@ -100,6 +99,7 @@ internal fun NowPlayingMoreMenu(
     val detailState by playerViewModel.songDetailState.collectAsState()
     val collectState by playerViewModel.collectState.collectAsState()
     val personalFmMode by playerViewModel.personalFmMode.collectAsState()
+    val personalFmModes by playerViewModel.personalFmModes.collectAsState()
     val currentQueueItem by controller.currentQueueItem.collectAsState()
 
     // 红心与下一首播放用不到，只借用收藏二级菜单与新建歌单对话框
@@ -125,7 +125,8 @@ internal fun NowPlayingMoreMenu(
     val isCloudFile = currentQueueItem?.takeIf { it.songId == songId }?.cloudFileId != null
     val cloud = !podcast.isPodcast && cloudSongId != null
     val modes = !podcast.isPodcast && (cloud || isIntelligence || isRoaming)
-    val currentQuality = navigator.downloadLevel
+    val qualityPlatform by playerViewModel.currentQualityPlatform.collectAsState()
+    val currentQuality by playerViewModel.activeQuality.collectAsState()
 
     val lyricsCardShowTranslation by playerViewModel.lyricsCardShowTranslation.collectAsState()
     var showListenTogether by remember { mutableStateOf(false) }
@@ -143,15 +144,18 @@ internal fun NowPlayingMoreMenu(
 
     DesktopMenu(expanded = expanded, onDismiss = onDismiss, offset = offset, width = MoreMenuWidth) {
         if (isPersonalFm) {
-            SubMenuItem(S.desktop.fmMode(personalFmMode.displayName), icon = MelodiaIcons.Radio, width = 300.dp) {
-                PersonalFmModeGrid(
-                    currentMode = personalFmMode,
-                    onSelectMode = { mode ->
-                        onDismiss()
-                        if (mode != personalFmMode) playerViewModel.switchPersonalFmMode(mode)
-                    },
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                )
+            if (personalFmModes.isNotEmpty()) {
+                SubMenuItem(S.desktop.fmMode(S.home.fmModeName(personalFmMode)), icon = MelodiaIcons.Radio, width = 300.dp) {
+                    PersonalFmModeGrid(
+                        modes = personalFmModes,
+                        currentMode = personalFmMode,
+                        onSelectMode = { mode ->
+                            onDismiss()
+                            if (mode != personalFmMode) playerViewModel.switchPersonalFmMode(mode)
+                        },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
             MenuItem(S.player.core.dislikeActionDesc, icon = MelodiaIcons.Delete, onClick = {
                 onDismiss()
@@ -234,7 +238,7 @@ internal fun NowPlayingMoreMenu(
         }
 
         if (modes) {
-            if (isIntelligence || cloudSongId != null) {
+            if (isIntelligence || (cloudSongId != null && !detailState.isExternal)) {
                 MenuItem(if (isIntelligence) S.desktop.exitHeartMode else S.desktop.shortcutHeartMode, icon = MelodiaIcons.Heart, onClick = {
                     onDismiss()
                     if (isIntelligence) {
@@ -307,11 +311,16 @@ internal fun NowPlayingMoreMenu(
                     }
                 )
             }
-            SubMenuItem(S.player.audio.currentQualityLabel(getQualityDisplayName(currentQuality)), icon = MelodiaIcons.Tune) {
-                DOWNLOAD_QUALITY_LEVELS.forEach { key ->
+            SubMenuItem(
+                S.player.audio.currentQualityLabel(
+                    PlatformQualityOptions.displayName(qualityPlatform, currentQuality)
+                ),
+                icon = MelodiaIcons.Tune
+            ) {
+                PlatformQualityOptions.optionsFor(qualityPlatform).forEach { key ->
                     val selected = key == currentQuality
                     SimpleMenuItem(
-                        getQualityDisplayName(key),
+                        PlatformQualityOptions.displayName(qualityPlatform, key),
                         onClick = {
                             onDismiss()
                             if (!selected) playerViewModel.updateQuality(key)

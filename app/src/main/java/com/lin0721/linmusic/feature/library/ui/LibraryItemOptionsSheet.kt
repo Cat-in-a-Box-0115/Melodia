@@ -4,29 +4,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.SubcomposeAsyncImage
 import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.platform.PlatformSpecialIds
 import com.lin0721.linmusic.core.source.MusicPlatform
-import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
-import com.lin0721.linmusic.core.ui.components.toSizedCoverUrl
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
-import com.lin0721.linmusic.core.ui.theme.RadiusCompact
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.FavoriteFilled
 import com.lin0721.linmusic.core.ui.icons.Delete
@@ -82,21 +75,7 @@ fun LibraryItemOptionsSheet(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (item.isLikedSongs) {
-                    LibrarySpecialCover(SpecialCoverKind.Liked, Modifier.size(54.dp))
-                } else {
-                    val shape = if (item.type == LibraryItemType.ARTIST) CircleShape else RoundedCornerShape(RadiusCompact)
-                    SubcomposeAsyncImage(
-                        model = item.coverUrl.toSizedCoverUrl("150y150"),
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        loading = { CoverPlaceholder() },
-                        error = { CoverPlaceholder() },
-                        modifier = Modifier
-                            .size(54.dp)
-                            .clip(shape)
-                    )
-                }
+                LibraryItemCover(item, thumbParam = "150y150", modifier = Modifier.size(54.dp))
 
                 Spacer(modifier = Modifier.width(MelodiaSpacing.md))
 
@@ -139,7 +118,9 @@ fun LibraryItemOptionsSheet(
 
             // 2. 根据条目类型构建菜单项列表
             val isNetease = item.platform == MusicPlatform.NETEASE
-            val isKugouRecent = item.entityId == KUGOU_RECENT_PLAYLIST_ID || item.id == KUGOU_RECENT_PLAYLIST_ID
+            val isQq = item.platform == MusicPlatform.QQ
+            val isSpecialRecent = PlatformSpecialIds.recentPlaylistPlatformOf(item.entityId) != null ||
+                PlatformSpecialIds.recentPlaylistPlatformOf(item.id) != null
             val menuItems = buildList {
                 val pinTitle = if (item.isPinned) lib.unpinAction else lib.pinAction
 
@@ -155,7 +136,7 @@ fun LibraryItemOptionsSheet(
                                 }
                             )
                         )
-                        if (!item.isLikedSongs && isNetease && !isKugouRecent) {
+                        if (!item.isLikedSongs && isNetease && !isSpecialRecent) {
                             add(
                                 LibraryOptionsMenuItem(
                                     icon = MelodiaIcons.Sort,
@@ -167,7 +148,7 @@ fun LibraryItemOptionsSheet(
                                 )
                             )
                         }
-                        if (isNetease && !isKugouRecent && item.id.toLongOrNull() != null) {
+                        if (isNetease && !isSpecialRecent && item.id.toLongOrNull() != null) {
                             add(
                                 LibraryOptionsMenuItem(
                                     icon = MelodiaIcons.Share,
@@ -179,7 +160,7 @@ fun LibraryItemOptionsSheet(
                                 )
                             )
                         }
-                        if (isNetease && !isKugouRecent) {
+                        if ((isNetease || isQq) && !isSpecialRecent) {
                             add(
                                 LibraryOptionsMenuItem(
                                     icon = MelodiaIcons.Download,
@@ -191,7 +172,7 @@ fun LibraryItemOptionsSheet(
                                 )
                             )
                         }
-                        if (!item.isLikedSongs && !isKugouRecent) {
+                        if (!item.isLikedSongs && !isSpecialRecent) {
                             if (item.isOwnedByMe) {
                                 add(
                                     LibraryOptionsMenuItem(
@@ -239,7 +220,7 @@ fun LibraryItemOptionsSheet(
                                 }
                             )
                         )
-                        if (isNetease) {
+                        if (isNetease || isQq) {
                             add(
                                 LibraryOptionsMenuItem(
                                     icon = MelodiaIcons.FavoriteFilled,
@@ -255,7 +236,7 @@ fun LibraryItemOptionsSheet(
                                     }
                                 )
                             )
-                            if (item.id.toLongOrNull() != null) {
+                            if (isNetease && item.id.toLongOrNull() != null) {
                                 add(
                                     LibraryOptionsMenuItem(
                                         icon = MelodiaIcons.Share,

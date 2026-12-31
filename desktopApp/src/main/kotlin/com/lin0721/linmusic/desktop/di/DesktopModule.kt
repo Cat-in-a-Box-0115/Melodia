@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.desktop.di
 
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.dlna.DlnaCastManager
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.lanlink.LanLinkSyncState
@@ -7,10 +10,15 @@ import com.lin0721.linmusic.core.lanlink.PlaybackTarget
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import com.lin0721.linmusic.core.plugin.PluginLyricsSource
-import com.lin0721.linmusic.core.auth.KugouLoginViewModel
+import com.lin0721.linmusic.core.auth.PlatformLoginViewModel
 import com.lin0721.linmusic.core.auth.LoginViewModel
 import com.lin0721.linmusic.core.auth.UserPreferences
 import com.lin0721.linmusic.core.kugou.KugouAuthProvider
+import com.lin0721.linmusic.core.aiguide.AiGuideClient
+import com.lin0721.linmusic.core.aiguide.AiGuideConfigStore
+import com.lin0721.linmusic.core.aiguide.AiGuideRepository
+import com.lin0721.linmusic.desktop.ui.lyricsview.AiGuideViewModel
+import com.lin0721.linmusic.core.qq.QqAuthProvider
 import com.lin0721.linmusic.core.cache.MetadataCache
 import com.lin0721.linmusic.core.contentfilter.ContentFilter
 import com.lin0721.linmusic.core.download.SongDownloader
@@ -34,6 +42,7 @@ import com.lin0721.linmusic.core.player.data.LyricsCache
 import com.lin0721.linmusic.core.player.data.QqLyricsClient
 import com.lin0721.linmusic.core.player.data.QqLyricsSource
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
+import com.lin0721.linmusic.core.player.equalizer.EqualizerRepository
 import com.lin0721.linmusic.core.preferences.PreferencesStores
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.source.AudioSourceProvider
@@ -88,6 +97,9 @@ import com.lin0721.linmusic.desktop.player.DesktopVolumeBridge
 import com.lin0721.linmusic.desktop.player.MpvPlaybackController
 import com.lin0721.linmusic.desktop.player.RoutingDesktopPlaybackController
 import com.lin0721.linmusic.desktop.player.SilentPlaybackController
+import com.lin0721.linmusic.core.decrypt.EncryptedAudioDecryptor
+import com.lin0721.linmusic.core.decrypt.UnavailableAudioDecryptor
+import com.lin0721.linmusic.desktop.player.decrypt.LocalDecryptProxy
 import com.lin0721.linmusic.desktop.player.cache.AudioCache
 import com.lin0721.linmusic.desktop.player.spectrum.SpectrumHub
 import com.lin0721.linmusic.desktop.ui.cloud.CloudMusicActions
@@ -99,9 +111,19 @@ import com.lin0721.linmusic.feature.home.ui.DailyRecommendViewModel
 import com.lin0721.linmusic.feature.home.ui.HomeViewModel
 import com.lin0721.linmusic.feature.library.data.LibraryPreferences
 import com.lin0721.linmusic.feature.library.ui.LibraryViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouCategoryPlaylistsViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouFollowNewViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouMusicViewModel
+import com.lin0721.linmusic.feature.listendata.ui.ListenDataViewModel
+import com.lin0721.linmusic.core.platform.repository.UnifiedScene
+import com.lin0721.linmusic.feature.music.ui.PlatformCategoryPlaylistsViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformSceneDetailViewModel
+import com.lin0721.linmusic.feature.home.ui.PlatformPersonalFmViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformArtistLibraryViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformFollowNewViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformMusicViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformNewReleaseViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformRadioViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformRankViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformSceneViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformStyleRecommendViewModel
 import com.lin0721.linmusic.feature.music.ui.MusicViewModel
 import com.lin0721.linmusic.feature.music.ui.StyleDetailViewModel
 import com.lin0721.linmusic.feature.newworks.ui.NewWorksViewModel
@@ -121,15 +143,15 @@ import com.lin0721.linmusic.feature.podcast.ui.PodcastSubscribedViewModel
 import com.lin0721.linmusic.feature.podcast.ui.PodcastToplistViewModel
 import com.lin0721.linmusic.feature.podcast.ui.RadioDetailViewModel
 import com.lin0721.linmusic.feature.profile.ui.FollowListViewModel
-import com.lin0721.linmusic.feature.profile.ui.KugouProfileViewModel
+import com.lin0721.linmusic.feature.profile.ui.PlatformProfileViewModel
 import com.lin0721.linmusic.feature.profile.ui.ProfileViewModel
 import com.lin0721.linmusic.feature.recent.ui.RecentPlayViewModel
 import com.lin0721.linmusic.feature.recognition.data.RecognitionHistoryPreferences
 import com.lin0721.linmusic.feature.recognition.data.RecognitionPreferences
 import com.lin0721.linmusic.feature.search.data.SearchHistoryPreferences
-import com.lin0721.linmusic.feature.search.ui.PlaylistCategoryViewModel
 import com.lin0721.linmusic.feature.search.ui.SearchViewModel
 import com.lin0721.linmusic.feature.settings.ui.CommonSettingsViewModel
+import com.lin0721.linmusic.feature.settings.ui.EqualizerViewModel
 import com.lin0721.linmusic.feature.settings.ui.LxPluginSettingsViewModel
 import com.lin0721.linmusic.core.songquality.SongQualityCache
 import com.lin0721.linmusic.core.songquality.warmIds
@@ -163,7 +185,10 @@ private fun createPlaybackController(
     userPreferences: UserPreferences? = null,
     platformDiscoverRouter: com.lin0721.linmusic.core.platform.repository.PlatformDiscoverRouter? = null,
     dlnaCastManager: DlnaCastManager? = null,
-    podcastProgressPreferences: PodcastProgressPreferences? = null
+    podcastProgressPreferences: PodcastProgressPreferences? = null,
+    equalizerRepository: EqualizerRepository? = null,
+    localDecryptProxy: LocalDecryptProxy? = null,
+    encryptedAudioDecryptor: EncryptedAudioDecryptor = UnavailableAudioDecryptor
 ): DesktopPlaybackController = try {
     MpvPlaybackController(
         repository, settingsPreferences, playbackPreferences, desktopPreferences,
@@ -183,7 +208,10 @@ private fun createPlaybackController(
         userPreferences = userPreferences,
         platformDiscoverRouter = platformDiscoverRouter,
         dlnaCastManager = dlnaCastManager,
-        podcastProgressPreferences = podcastProgressPreferences
+        podcastProgressPreferences = podcastProgressPreferences,
+        equalizerRepository = equalizerRepository,
+        localDecryptProxy = localDecryptProxy,
+        encryptedAudioDecryptor = encryptedAudioDecryptor
     )
 } catch (e: LinkageError) {
     AppLogger.e(TAG, "libmpv 加载失败，播放不可用", e)
@@ -232,7 +260,7 @@ val desktopPlatformModule = module {
     single { SourcePreferences(store(PreferencesStores.SOURCE)) }
     single { PlaylistExternalTrackStore(store(PreferencesStores.PLAYLIST_EXTERNAL)) }
     single { LanLinkPreferences(store(PreferencesStores.LAN_LINK)) }
-    single { LanLinkDesktopHost(get(), get(), get(), get(), ::desktopDeviceDisplayName) }
+    single { LanLinkDesktopHost(get(), get(), get(), get(), ::desktopDeviceDisplayName, aiGuideRepository = get()) }
     single<ScriptSandboxFactory> { GraalScriptSandboxFactory() }
     single { SpectrumHub(get()) }
     single<NativePluginHost> {
@@ -260,6 +288,17 @@ val desktopPlatformModule = module {
         val userPreferences = get<UserPreferences>()
         MetadataCache(DesktopPaths.metadataCacheDir) { userPreferences.userProfile.first()?.uid ?: 0L }
     }
+    single { AiGuideConfigStore(store(PreferencesStores.AI_GUIDE)) }
+    single { AiGuideClient() }
+    single {
+        AiGuideRepository(
+            configStore = get(),
+            client = get(),
+            cache = MetadataCache.scoped(File(DesktopPaths.dataDir, "ai_guide")) { "global" },
+            infoProvider = get()
+        )
+    }
+    single { AiGuideViewModel(get(), get()) }
     single { DesktopDownloadPreferences(store(DesktopDownloadPreferences.STORE_NAME)) }
     single { AudioCache(DesktopPaths.audioCacheDir) }
     single { LyricsCache(DesktopPaths.localCacheDir) }
@@ -268,7 +307,9 @@ val desktopPlatformModule = module {
             audioCache = get(),
             lyricsCache = get(),
             lyricsDir = DesktopPaths.lyricsCacheDir,
-            metadataDir = DesktopPaths.metadataCacheDir
+            metadataDir = DesktopPaths.metadataCacheDir,
+            aiGuideDir = File(DesktopPaths.dataDir, "ai_guide"),
+            clearAiGuide = get<AiGuideRepository>()::clearCache
         )
     }
     single { CacheRelocator(get()) }
@@ -290,7 +331,9 @@ val desktopPlatformModule = module {
             defaultDir = DesktopPaths.defaultDownloadDir,
             recognizer = get(),
             urlResolver = get(),
-            platformPlaybackRouter = getOrNull()
+            platformPlaybackRouter = getOrNull(),
+            // 延迟读取，确保拿到排在 qqModule 之后的桌面覆盖绑定
+            decryptorProvider = { getOrNull<EncryptedAudioDecryptor>() ?: UnavailableAudioDecryptor }
         )
     }
     single { LocalAudioIndexStore(File(DesktopPaths.dataDir, "download_recognition_index.json")) }
@@ -320,7 +363,10 @@ val desktopPlatformModule = module {
         createPlaybackController(
             get(), get(), get(), get(), get(), get(), get(), get(), get(),
             getOrNull(), getOrNull(), getOrNull(), getOrNull<DlnaCastManager>(),
-            getOrNull<PodcastProgressPreferences>()
+            getOrNull<PodcastProgressPreferences>(),
+            getOrNull<EqualizerRepository>(),
+            getOrNull<LocalDecryptProxy>(),
+            getOrNull<EncryptedAudioDecryptor>() ?: UnavailableAudioDecryptor
         )
     }
     single { DesktopVolumeBridge(get(named("local"))) }
@@ -453,7 +499,10 @@ val desktopPlatformModule = module {
                 )?.getOrNull().orEmpty()
             },
             kugouMetaOf = { songId -> queueOf().firstOrNull { it.songId == songId }?.kugouMeta },
-            isKugouEnabled = { settingsPreferences.kugouPlatformEnabled.first() }
+            isKugouEnabled = {
+                getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()
+                    ?.isEnabled(com.lin0721.linmusic.core.source.MusicPlatform.KUGOU) ?: true
+            }
         )
     }
 }
@@ -461,7 +510,13 @@ val desktopPlatformModule = module {
 // 单窗口应用，页面级 ViewModel 随窗口常驻
 val desktopViewModelModule = module {
     singleOf(::LoginViewModel)
-    single { KugouLoginViewModel(get<KugouAuthProvider>(), get(), get()) }
+    factory { (platform: MusicPlatform) ->
+        val authProvider = when (platform) {
+            MusicPlatform.QQ -> get<QqAuthProvider>()
+            else -> get<KugouAuthProvider>()
+        }
+        PlatformLoginViewModel(authProvider, get(), get())
+    }
     single {
         HomeViewModel(
             syncProfileAfterLoginUseCase = get(),
@@ -494,9 +549,54 @@ val desktopViewModelModule = module {
         )
     }
     singleOf(::MusicViewModel)
-    single { KugouMusicViewModel(get(), get(), get(), getOrNull()) }
-    single { KugouFollowNewViewModel(get(), get(), get(), get(), get(), get(), get(), getOrNull()) }
-    factory { KugouCategoryPlaylistsViewModel(get(), get(), get(), getOrNull()) }
+    BrowsablePlatforms.forEach { platform ->
+        factory(qualifier = named(platform.name)) {
+            PlatformCategoryPlaylistsViewModel(get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+    }
+    factory { (scene: UnifiedScene) ->
+        PlatformSceneDetailViewModel(
+            scene = scene,
+            discoverRepository = get(),
+            playbackController = get(),
+            resourceProvider = get(),
+            settingsPreferences = getOrNull(),
+            enablement = getOrNull()
+        )
+    }
+    ExternalBrowsablePlatforms.forEach { platform ->
+        single(qualifier = named(platform.name)) {
+            PlatformMusicViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull(), coverCache = get(named(platform.name)))
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformFollowNewViewModel(get(), get(), get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformRankViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformNewReleaseViewModel(get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformStyleRecommendViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformPersonalFmViewModel(get(), get(), get(), get(), get(), platform = platform)
+        }
+        single(qualifier = named(platform.name)) {
+            PlatformRadioViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        if (platform == MusicPlatform.KUGOU) {
+            single(qualifier = named(platform.name)) {
+                PlatformSceneViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+            }
+        }
+        if (platform == MusicPlatform.QQ) {
+            single(qualifier = named(platform.name)) {
+                PlatformArtistLibraryViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+            }
+        }
+    }
     factoryOf(::StyleDetailViewModel)
     factory { DailyRecommendViewModel(get(), get(), get(), get(), get(), getOrNull(), artistAvatarResolver = getOrNull()) }
     singleOf(::PodcastHomeViewModel)
@@ -547,8 +647,15 @@ val desktopViewModelModule = module {
         )
     }
     factoryOf(::ProfileViewModel)
-    factory { KugouProfileViewModel(get(), get<KugouAuthProvider>(), get()) }
+    factory { (platform: MusicPlatform) ->
+        val authProvider = when (platform) {
+            MusicPlatform.QQ -> get<QqAuthProvider>()
+            else -> get<KugouAuthProvider>()
+        }
+        PlatformProfileViewModel(get(), authProvider, get(), get())
+    }
     factoryOf(::FollowListViewModel)
+    factory { ListenDataViewModel(get(), get(), get(), getOrNull()) }
     single {
         SearchViewModel(
             repository = get(),
@@ -576,7 +683,6 @@ val desktopViewModelModule = module {
             platformAlbumRepository = getOrNull()
         )
     }
-    factoryOf(::PlaylistCategoryViewModel)
     // 参数超过 Koin 构造引用的 22 个上限，*Of(::) 会把后面带默认值的参数静默置空，必须显式列出
     factory {
         PlaylistViewModel(
@@ -612,7 +718,8 @@ val desktopViewModelModule = module {
             platformDiscoverRouter = getOrNull(),
             playlistContentStore = getOrNull(),
             libraryListStore = getOrNull(),
-            artistAvatarResolver = getOrNull()
+            artistAvatarResolver = getOrNull(),
+            albumWorkRepository = getOrNull()
         )
     }
     // 参数达到 Koin 构造引用的 22 个上限，显式列出避免后续新增参数静默置空
@@ -639,7 +746,10 @@ val desktopViewModelModule = module {
             kugouArtistService = getOrNull(),
             kugouTrackLinkResolver = getOrNull(),
             libraryListStore = getOrNull(),
-            artistAvatarResolver = getOrNull()
+            artistAvatarResolver = getOrNull(),
+            platformArtistRouter = getOrNull(),
+            qqPlaybackService = getOrNull(),
+            trackWorkSource = getOrNull()
         )
     }
     singleOf(::ListenTogetherViewModel)
@@ -648,7 +758,8 @@ val desktopViewModelModule = module {
     factoryOf(::PrivateChatViewModel)
     factoryOf(::ShareToFriendViewModel)
     factoryOf(::ArtistViewModel)
-    single { CommonSettingsViewModel(get(), get(), get(), getOrNull()) }
+    single { CommonSettingsViewModel(get(), get(), get(), getOrNull(), getOrNull()) }
+    singleOf(::EqualizerViewModel)
     singleOf(::LxPluginSettingsViewModel)
     single { DesktopSettingsViewModel(get(), get(), get(), get(), get(), get()) }
 }

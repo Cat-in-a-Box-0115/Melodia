@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.lin0721.linmusic.core.plugin.LayoutCoverColors
 import com.lin0721.linmusic.core.plugin.resolve
+import com.lin0721.linmusic.core.aiguide.AiGuideTrack
+import org.koin.androidx.compose.koinViewModel
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.ui.theme.ImmersiveTheme
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
@@ -64,11 +66,24 @@ fun FullPlayerLyricsOverlay(
     onToggleRepeat: () -> Unit,
     onMoreClick: () -> Unit,
     isPersonalFm: Boolean = false,
+    isPodcast: Boolean = false,
     onTrashFm: () -> Unit = {},
+    onToggleLike: () -> Unit = {},
+    isHeartModeActive: Boolean = false,
+    isHeartModeAvailable: Boolean = true,
+    onToggleIntelligence: () -> Unit = {},
+    sleepTimerActive: Boolean = false,
+    onSleepTimerClick: () -> Unit = {},
+    onDislikeNotSupported: () -> Unit = {},
     onControlsVisibilityChange: (Boolean) -> Unit = {},
     onNavigateToPrivateChat: (Long) -> Unit = {},
     pluginContent: (@Composable (LyricsPageSlots) -> Unit)? = null,
     trackId: String = "",
+    aiGuideTrack: AiGuideTrack? = null,
+    isAiGuideConfigured: Boolean = false,
+    initialShowAiGuide: Boolean = false,
+    aiGuideViewModel: AiGuideViewModel = koinViewModel(),
+    onOpenAiGuideSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var isDragClosed by remember { mutableStateOf(false) }
@@ -149,9 +164,23 @@ fun FullPlayerLyricsOverlay(
                 onToggleRepeat = onToggleRepeat,
                 onMoreClick = onMoreClick,
                 isPersonalFm = isPersonalFm,
+                isPodcast = isPodcast,
                 onTrashFm = onTrashFm,
+                isLiked = songState.isLiked,
+                onToggleLike = onToggleLike,
+                isHeartModeActive = isHeartModeActive,
+                isHeartModeAvailable = isHeartModeAvailable,
+                onToggleIntelligence = onToggleIntelligence,
+                sleepTimerActive = sleepTimerActive,
+                onSleepTimerClick = onSleepTimerClick,
+                onDislikeNotSupported = onDislikeNotSupported,
                 onControlsVisibilityChange = onControlsVisibilityChange,
                 onNavigateToPrivateChat = onNavigateToPrivateChat,
+                aiGuideTrack = aiGuideTrack,
+                isAiGuideConfigured = isAiGuideConfigured,
+                initialShowAiGuide = initialShowAiGuide,
+                aiGuideViewModel = aiGuideViewModel,
+                onOpenAiGuideSettings = onOpenAiGuideSettings,
                 pluginContent = pluginContent
             )
         }

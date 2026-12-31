@@ -56,9 +56,10 @@ import com.lin0721.linmusic.core.format.formatCompactCount
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.ui.theme.paneBackdrop
-import com.lin0721.linmusic.desktop.ui.artist.TabBar
+import com.lin0721.linmusic.desktop.ui.components.TabBar
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
+import com.lin0721.linmusic.desktop.ui.components.LoadMoreError
 import com.lin0721.linmusic.desktop.ui.components.onDoubleClick
 import com.lin0721.linmusic.desktop.ui.components.uiSpring
 import com.lin0721.linmusic.desktop.ui.palette.FallbackCoverPalette
@@ -66,8 +67,6 @@ import com.lin0721.linmusic.desktop.ui.palette.extractCoverPaletteFromUrl
 import com.lin0721.linmusic.desktop.ui.palette.headerCoverBackground
 import com.lin0721.linmusic.desktop.ui.shell.LocalDesktopNavigator
 import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
-import com.lin0721.linmusic.feature.profile.domain.ProfileListenRankItem
-import com.lin0721.linmusic.feature.profile.domain.ProfilePlaylistInfo
 import com.lin0721.linmusic.feature.profile.ui.FollowListMode
 import com.lin0721.linmusic.feature.profile.ui.ProfileUiState
 import com.lin0721.linmusic.feature.profile.ui.ProfileViewModel
@@ -197,11 +196,14 @@ private fun ProfileContent(
                                 ) { navigator.openPlaylist(playlist.id, playlist.name) }
                             }
                         }
-                        if (rowIndex == rows.lastIndex && state.playlistsHasMore) {
+                        if (rowIndex == rows.lastIndex && state.playlistsHasMore && state.playlistsLoadMoreError == null) {
                             LaunchedEffect(rows.size) { viewModel.loadMorePlaylists() }
                         }
                     }
                     if (state.playlistsLoadingMore) item(key = "playlists_loading") { LoadingRow() }
+                    state.playlistsLoadMoreError?.let { message ->
+                        item(key = "playlists_load_more_error") { LoadMoreError(message, viewModel::loadMorePlaylists) }
+                    }
                     if (state.playlistsLoaded && state.playlists.isEmpty()) {
                         item(key = "playlists_empty") { EmptyRow(S.social.profile.emptyPlaylistsTitle) }
                     }
@@ -223,9 +225,12 @@ private fun ProfileContent(
                     } else {
                         items(state.rankItems.size, key = { "rank_${state.rankItems[it].songId}_$it" }) { index ->
                             val item = state.rankItems[index]
-                            RankRow(
+                            ProfileRankRow(
                                 index = index,
-                                item = item,
+                                songName = item.songName,
+                                artistName = item.artistName,
+                                coverUrl = item.albumCoverUrl,
+                                playCount = item.playCount,
                                 isCurrent = nowPlaying?.songId == item.songId,
                                 onPlay = { playRank(index) },
                                 modifier = Modifier.padding(horizontal = 16.dp)
@@ -380,7 +385,16 @@ internal fun PlaylistCard(
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean, onPlay: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ProfileRankRow(
+    index: Int,
+    songName: String,
+    artistName: String,
+    coverUrl: String,
+    playCount: Int,
+    isCurrent: Boolean,
+    onPlay: () -> Unit,
+    modifier: Modifier = Modifier
+) {
     var hovered by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp))
@@ -397,7 +411,7 @@ private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean,
                     Modifier.fillMaxSize().pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onPlay),
                     contentAlignment = Alignment.CenterEnd
                 ) {
-                    Icon(MelodiaIcons.Play, S.desktop.homePlayTitleDesc(item.songName), tint = DesktopColors.TextPrimary, modifier = Modifier.size(22.dp))
+                    Icon(MelodiaIcons.Play, S.desktop.homePlayTitleDesc(songName), tint = DesktopColors.TextPrimary, modifier = Modifier.size(22.dp))
                 }
             } else {
                 Text(
@@ -408,19 +422,19 @@ private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean,
                 )
             }
         }
-        Cover(item.albumCoverUrl, 40.dp, modifier = Modifier.padding(start = 16.dp))
+        Cover(coverUrl, 40.dp, modifier = Modifier.padding(start = 16.dp))
         Column(Modifier.weight(1f).padding(start = 12.dp)) {
             Text(
-                item.songName,
+                songName,
                 color = if (isCurrent) DesktopColors.AccentText else DesktopColors.TextPrimary,
                 fontSize = 15.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(item.artistName, color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(artistName, color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Text(
-            S.player.core.musicMemoryPlayCountUnit(item.playCount),
+            S.player.core.musicMemoryPlayCountUnit(playCount),
             color = DesktopColors.TextGray,
             fontSize = 13.sp,
             textAlign = TextAlign.End,
@@ -430,14 +444,14 @@ private fun RankRow(index: Int, item: ProfileListenRankItem, isCurrent: Boolean,
 }
 
 @Composable
-private fun LoadingRow() {
+internal fun LoadingRow() {
     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
     }
 }
 
 @Composable
-private fun EmptyRow(text: String) {
+internal fun EmptyRow(text: String) {
     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
         Text(text, color = DesktopColors.TextGray, fontSize = 14.sp)
     }

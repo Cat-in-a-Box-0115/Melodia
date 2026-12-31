@@ -8,12 +8,13 @@ import com.lin0721.linmusic.core.platform.TrackId
 import com.lin0721.linmusic.core.platform.repository.UnifiedSearchType
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.search.domain.HotSearch
+import com.lin0721.linmusic.feature.search.domain.HotSearchBoard
 import com.lin0721.linmusic.feature.search.domain.PlaylistTag
 import com.lin0721.linmusic.feature.search.domain.SearchResultItem
 import com.lin0721.linmusic.feature.search.domain.SearchSuggestion
 
-// 酷狗搜索结果分类
-enum class KugouSearchType(val unifiedType: UnifiedSearchType, val label: String) {
+// 平台搜索结果分类
+enum class PlatformSearchType(val unifiedType: UnifiedSearchType, val label: String) {
     COMPLEX(UnifiedSearchType.COMPLEX, "综合"),
     SONG(UnifiedSearchType.SONG, "单曲"),
     PLAYLIST(UnifiedSearchType.PLAYLIST, "歌单"),
@@ -28,9 +29,14 @@ sealed interface DiscoveryUiState {
     data class Success(
         val defaultKeyword: String,
         val hotSearches: List<HotSearch>,
-        val playlistTags: List<PlaylistTag>
+        val playlistTags: List<PlaylistTag>,
+        val boards: List<HotSearchBoard> = emptyList(),
+        val updatedAt: Long = 0L
     ) : DiscoveryUiState
-    data class Error(val message: String) : DiscoveryUiState
+    data class Error(
+        val message: String,
+        val defaultKeyword: String = ""
+    ) : DiscoveryUiState
 }
 
 // 单个 SearchType Tab 的结果与分页状态
@@ -42,6 +48,7 @@ sealed interface SearchResultsUiState {
         val totalCount: Int,
         val hasMore: Boolean,
         val isLoadingMore: Boolean = false,
+        val loadMoreError: String? = null,
         val entityIds: Map<String, String> = emptyMap(),
         val trackIdByLegacyId: Map<Long, TrackId> = emptyMap()
     ) : SearchResultsUiState
@@ -56,7 +63,8 @@ sealed interface ExternalSearchUiState {
     data class Success(
         val tracks: List<com.lin0721.linmusic.core.source.ExternalTrack>,
         val hasMore: Boolean = true,
-        val isLoadingMore: Boolean = false
+        val isLoadingMore: Boolean = false,
+        val loadMoreError: String? = null
     ) : ExternalSearchUiState
     data object Empty : ExternalSearchUiState
     data class Error(val message: String) : ExternalSearchUiState

@@ -7,6 +7,9 @@ import com.lin0721.linmusic.core.librarystore.CloudStore
 import com.lin0721.linmusic.core.librarystore.CloudStoreKey
 import com.lin0721.linmusic.core.network.ResourceProvider
 import com.lin0721.linmusic.core.network.toUserMessage
+import com.lin0721.linmusic.core.platform.PlatformCapabilities
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.platform.repository.PlatformCloudRouter
 import com.lin0721.linmusic.core.platform.repository.UnifiedCloudQuota
 import com.lin0721.linmusic.core.platform.repository.UnifiedCloudTrack
@@ -35,6 +38,7 @@ sealed interface PlatformCloudUiState {
         val page: Int = 1,
         val hasMore: Boolean = false,
         val isLoadingMore: Boolean = false,
+        val loadMoreError: String? = null,
         val isDeleting: Boolean = false
     ) : PlatformCloudUiState
 
@@ -49,7 +53,8 @@ class PlatformCloudStateHolder(
     private val scope: CoroutineScope,
     private val pageSize: Int = 30,
     private val cloudStore: CloudStore? = null,
-    private val userPreferences: UserPreferences? = null
+    private val userPreferences: UserPreferences? = null,
+    private val platformEnablement: PlatformEnablement = PlatformEnablement(settingsPreferences)
 ) {
     private val _activePlatform = MutableStateFlow(MusicPlatform.NETEASE)
     val activePlatform: StateFlow<MusicPlatform> = _activePlatform.asStateFlow()
@@ -67,10 +72,10 @@ class PlatformCloudStateHolder(
 
     init {
         scope.launch {
-            settingsPreferences.kugouPlatformEnabled
-                .distinctUntilChanged()
-                .collect { enabled ->
-                    if (!enabled && _activePlatform.value == MusicPlatform.KUGOU) {
+            platformEnablement.observeEnabledPlatforms()
+                .collect { enabledPlatforms ->
+                    val current = _activePlatform.value
+                    if (current.usesPlatformRepository && current !in enabledPlatforms) {
                         _activePlatform.value = MusicPlatform.NETEASE
                         load(refresh = true)
                     }
@@ -103,7 +108,7 @@ class PlatformCloudStateHolder(
     fun selectPlatform(platform: MusicPlatform) {
         scope.launch {
             val resolved = cloudRouter.resolveCloudPlatform(platform)
-            if (platform == MusicPlatform.KUGOU && resolved != MusicPlatform.KUGOU) {
+            if (platform.usesPlatformRepository && resolved != platform) {
                 _toastEvent.emit(com.lin0721.linmusic.core.i18n.AppI18n.current.cloud.kugouDisabledToast)
                 if (_activePlatform.value != MusicPlatform.NETEASE) {
                     _activePlatform.value = MusicPlatform.NETEASE
@@ -134,6 +139,10 @@ class PlatformCloudStateHolder(
             }
             val store = cloudStore
             if (store != null) {
+                val prev = _uiState.value as? PlatformCloudUiState.Success
+                if (refresh && prev != null && prev.loadMoreError != null) {
+                    _uiState.value = prev.copy(loadMoreError = null)
+                }
                 val accountKey = resolveAccountKey(target)
                 val key = ensureStoreObserved(target, accountKey)
                 if (refresh) {
@@ -170,7 +179,7 @@ class PlatformCloudStateHolder(
         val current = _uiState.value as? PlatformCloudUiState.Success ?: return
         if (!current.hasMore || current.isLoadingMore || current.isDeleting) return
 
-        _uiState.value = current.copy(isLoadingMore = true)
+        _uiState.value = current.copy(isLoadingMore = true, loadMoreError = null)
         loadMoreJob?.cancel()
         loadMoreJob = scope.launch {
             val target = cloudRouter.resolveCloudPlatform(current.platform)
@@ -185,10 +194,10 @@ class PlatformCloudStateHolder(
                     val latest = _uiState.value as? PlatformCloudUiState.Success ?: return@fold
                     if (latest.platform != target) return@fold
                     val store = cloudStore
-                    if (store != null && target == MusicPlatform.KUGOU) {
+                    if (store != null && target.usesPlatformRepository && PlatformCapabilities.of(target).supportsCloudDisk) {
                         val accountKey = resolveAccountKey(target)
-                        _uiState.value = latest.copy(isLoadingMore = false)
-                        store.appendKugouPage(accountKey, page.tracks, page.quota, page.page, page.hasMore)
+                        _uiState.value = latest.copy(isLoadingMore = false, loadMoreError = null)
+                        store.appendPlatformPage(target, accountKey, page.tracks, page.quota, page.page, page.hasMore)
                     } else {
                         val existingKeys = latest.tracks.mapTo(HashSet()) { it.track.id.canonical }
                         val merged = latest.tracks + page.tracks.filter { it.track.id.canonical !in existingKeys }
@@ -197,14 +206,17 @@ class PlatformCloudStateHolder(
                             quota = page.quota,
                             page = page.page,
                             hasMore = page.hasMore,
-                            isLoadingMore = false
+                            isLoadingMore = false,
+                            loadMoreError = null
                         )
                     }
                 },
                 onFailure = { err ->
                     val latest = _uiState.value as? PlatformCloudUiState.Success ?: return@fold
-                    _uiState.value = latest.copy(isLoadingMore = false)
-                    _toastEvent.emit(err.toUserMessage(resourceProvider))
+                    _uiState.value = latest.copy(
+                        isLoadingMore = false,
+                        loadMoreError = err.toUserMessage(resourceProvider)
+                    )
                 }
             )
         }
@@ -221,9 +233,12 @@ class PlatformCloudStateHolder(
 
         scope.launch {
             val store = cloudStore
-            val result = if (store != null && current.platform == MusicPlatform.KUGOU) {
+            val useStore = store != null &&
+                current.platform.usesPlatformRepository &&
+                PlatformCapabilities.of(current.platform).supportsCloudDisk
+            val result = if (useStore) {
                 val accountKey = resolveAccountKey(current.platform)
-                store.deleteKugouTracks(accountKey, tracks) {
+                store!!.deletePlatformTracks(current.platform, accountKey, tracks) {
                     cloudRouter.deleteCloudTracks(current.platform, tracks).first()
                 }
             } else {
@@ -232,7 +247,7 @@ class PlatformCloudStateHolder(
             result.fold(
                 onSuccess = {
                     val latest = _uiState.value as? PlatformCloudUiState.Success
-                    if (store != null && current.platform == MusicPlatform.KUGOU) {
+                    if (useStore) {
                         if (latest != null && latest.platform == current.platform) {
                             _uiState.value = latest.copy(isDeleting = false)
                         }
@@ -289,7 +304,7 @@ class PlatformCloudStateHolder(
             store.observe(key).collect { snapshot ->
                 val data = snapshot.data
                 val prevSuccess = _uiState.value as? PlatformCloudUiState.Success
-                if (data != null && data.platform == MusicPlatform.KUGOU) {
+                if (data != null && data.platform.usesPlatformRepository && PlatformCapabilities.of(data.platform).supportsCloudDisk) {
                     _uiState.value = PlatformCloudUiState.Success(
                         platform = data.platform,
                         tracks = data.kugouTracks,
@@ -297,6 +312,7 @@ class PlatformCloudStateHolder(
                         page = data.page,
                         hasMore = data.hasMore,
                         isLoadingMore = prevSuccess?.takeIf { it.platform == data.platform }?.isLoadingMore ?: false,
+                        loadMoreError = prevSuccess?.takeIf { it.platform == data.platform }?.loadMoreError,
                         isDeleting = prevSuccess?.takeIf { it.platform == data.platform }?.isDeleting ?: false
                     )
                 } else if (snapshot.error != null && !snapshot.isRefreshing) {

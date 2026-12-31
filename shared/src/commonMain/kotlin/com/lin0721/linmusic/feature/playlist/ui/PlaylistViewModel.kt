@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lin0721.linmusic.core.auth.LoginSyncResult
 import com.lin0721.linmusic.core.auth.SyncProfileAfterLoginUseCase
+import com.lin0721.linmusic.core.auth.StoredAccount
 import com.lin0721.linmusic.core.auth.UserPreferences
 import com.lin0721.linmusic.core.auth.UserProfile
 import com.lin0721.linmusic.core.comment.data.CommentRepository
@@ -35,8 +36,17 @@ import com.lin0721.linmusic.core.network.toUserMessage
 import com.lin0721.linmusic.core.offline.OfflinePlayability
 import com.lin0721.linmusic.core.platform.AccountId
 import com.lin0721.linmusic.core.platform.AlbumId
+import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.core.platform.PlatformMessages
+import com.lin0721.linmusic.core.platform.PlatformSpecialIds
 import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.platform.observeActiveAccounts
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.platform.TrackId
+import com.lin0721.linmusic.core.platform.UnifiedArtist
 import com.lin0721.linmusic.core.platform.UnifiedPlaylist
 import com.lin0721.linmusic.core.platform.UnifiedTrack
 import com.lin0721.linmusic.core.platform.repository.ArtistAvatarKey
@@ -48,11 +58,16 @@ import com.lin0721.linmusic.core.platform.repository.PlatformDiscoverRouter
 import com.lin0721.linmusic.core.platform.repository.PlatformLibraryRouter
 import com.lin0721.linmusic.core.platform.repository.PlatformPlaylistRouter
 import com.lin0721.linmusic.core.platform.repository.PlatformSearchRouter
+import com.lin0721.linmusic.core.platform.repository.RankFilter
 import com.lin0721.linmusic.core.platform.repository.UnifiedCollectedAlbum
 import com.lin0721.linmusic.core.platform.repository.UnifiedRank
+import com.lin0721.linmusic.core.platform.repository.UnifiedRankPeriod
+import com.lin0721.linmusic.core.platform.repository.UnifiedRankQuery
+import com.lin0721.linmusic.core.platform.repository.UnifiedRankTrend
 import com.lin0721.linmusic.core.platform.repository.UnifiedSearchResultItem
 import com.lin0721.linmusic.core.platform.repository.UnifiedSearchType
 import com.lin0721.linmusic.core.platform.repository.UnifiedUserPlaylist
+import com.lin0721.linmusic.core.platform.supportsAlbumSubscribe
 import com.lin0721.linmusic.core.platform.toDeterministicLegacyId
 import com.lin0721.linmusic.core.platform.toDisplayPlaylistDetail
 import com.lin0721.linmusic.core.platform.toDisplayTrack
@@ -89,12 +104,15 @@ import com.lin0721.linmusic.feature.create.data.playlistPrivacyOf
 import com.lin0721.linmusic.feature.home.data.DailySong
 import com.lin0721.linmusic.feature.home.data.HomeRepository
 import com.lin0721.linmusic.feature.library.data.LibraryRepository
+import com.lin0721.linmusic.feature.playlist.data.AlbumWorkRepository
 import com.lin0721.linmusic.feature.playlist.data.PlaylistRepository
+import com.lin0721.linmusic.feature.playlist.domain.AlbumWork
 import com.lin0721.linmusic.feature.playlist.domain.CreatePlaylistAndAddSongUseCase
 import com.lin0721.linmusic.feature.playlist.domain.SongCollectDelegate
 import com.lin0721.linmusic.feature.playlist.domain.TrackBatchActionsDelegate
 import com.lin0721.linmusic.feature.playlist.domain.UpdatePlaylistCoverUseCase
 import com.lin0721.linmusic.feature.playlist.domain.pendingTrackIds
+import com.lin0721.linmusic.feature.playlist.domain.resolveVisibleAlbumWorks
 import com.lin0721.linmusic.feature.playlist.domain.withLoadedTracks
 import com.lin0721.linmusic.feature.playlist.presentation.TrackSelection
 import com.lin0721.linmusic.feature.search.data.SearchRepository
@@ -112,8 +130,7 @@ import kotlinx.coroutines.launch
 
 // 歌单曲目分页补全每批数量，对齐服务端 song/detail 单次上限
 private const val TRACK_PAGE_SIZE = 1000
-const val KUGOU_DAILY_RECOMMEND_ID = "kugou_daily"
-const val KUGOU_RANK_ENTITY_PREFIX = "kugou_rank:"
+private const val MAX_PLATFORM_TRACK_PAGES = 200
 
 private const val HEX_CHARS = "0123456789abcdef"
 
@@ -139,23 +156,25 @@ private fun decodeHexUtf8(hex: String): String {
     return out.decodeToString()
 }
 
-fun kugouRankEntityId(rank: UnifiedRank): String =
-    "$KUGOU_RANK_ENTITY_PREFIX${rank.rawRankId}:${rank.rankCid}:${encodeHexUtf8(rank.name)}"
+fun platformRankEntityId(rank: UnifiedRank): String {
+    val prefix = PlatformSpecialIds.rankEntityPrefix(rank.platform) ?: "${rank.platform.key}_rank:"
+    return "$prefix${rank.rawRankId}:${rank.rankCid}:${encodeHexUtf8(rank.name)}"
+}
 
-internal data class ParsedKugouRankEntity(
+internal data class ParsedPlatformRankEntity(
     val rawRankId: Long,
     val rankCid: Long,
     val name: String
 )
 
-internal fun parseKugouRankEntityId(entityId: String): ParsedKugouRankEntity? {
-    if (!entityId.startsWith(KUGOU_RANK_ENTITY_PREFIX)) return null
-    val parts = entityId.removePrefix(KUGOU_RANK_ENTITY_PREFIX).split(':', limit = 3)
+internal fun parsePlatformRankEntityId(entityId: String): ParsedPlatformRankEntity? {
+    val (platform, payload) = PlatformSpecialIds.parseRankEntityId(entityId) ?: return null
+    val parts = payload.split(':', limit = 3)
     if (parts.size < 2) return null
     val rawRankId = parts[0].toLongOrNull() ?: return null
     val rankCid = parts[1].toLongOrNull() ?: 0L
-    val name = parts.getOrNull(2)?.let(::decodeHexUtf8).orEmpty().ifBlank { AppI18n.current.playlist.kugouRankDefaultName }
-    return ParsedKugouRankEntity(rawRankId = rawRankId, rankCid = rankCid, name = name)
+    val name = parts.getOrNull(2)?.let(::decodeHexUtf8).orEmpty().ifBlank { PlatformMessages.rankDefaultName(platform) }
+    return ParsedPlatformRankEntity(rawRankId = rawRankId, rankCid = rankCid, name = name)
 }
 
 class PlaylistViewModel(
@@ -191,7 +210,8 @@ class PlaylistViewModel(
     private val platformDiscoverRouter: PlatformDiscoverRouter? = null,
     private val playlistContentStore: PlaylistContentStore? = null,
     private val libraryListStore: LibraryListStore? = null,
-    private val artistAvatarResolver: ArtistAvatarResolver? = null
+    private val artistAvatarResolver: ArtistAvatarResolver? = null,
+    private val albumWorkRepository: AlbumWorkRepository? = null
 ) : ViewModel() {
 
     private val contentStore: PlaylistContentStore by lazy {
@@ -209,8 +229,11 @@ class PlaylistViewModel(
 
     private var isAlbumMode = false
     private var loadJob: Job? = null
+    private var albumWorksJob: Job? = null
     // 起播/下载前补全全部曲目的任务，切换歌单时需一并取消，避免补全完成后误播上一个歌单
     private var fullTrackJob: Job? = null
+    // 听歌排行切换时间范围时取消上一次请求，避免旧结果后到覆盖
+    private var userRecordJob: Job? = null
     // 先播后补的补全任务不随页面销毁取消
     private val queueFillScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var queueFillJob: Job? = null
@@ -248,6 +271,7 @@ class PlaylistViewModel(
     private fun localizeSyntheticPlaylist(state: PlaylistUiState, strings: MelodiaStrings): PlaylistUiState {
         if (state !is PlaylistUiState.Success) return state
         val p = strings.playlist
+        val dailyPlatform = PlatformSpecialIds.dailyRecommendPlatformOf(state.entityId)
         return when {
             state.playlist.id == -1L -> state.copy(
                 playlist = state.playlist.copy(
@@ -255,10 +279,10 @@ class PlaylistViewModel(
                     description = p.neteaseDailyDescription
                 )
             )
-            state.entityId == KUGOU_DAILY_RECOMMEND_ID -> state.copy(
+            dailyPlatform != null -> state.copy(
                 playlist = state.playlist.copy(
                     name = p.dailyRecommendTitle,
-                    description = p.kugouDailyDescription
+                    description = PlatformMessages.dailyDescription(dailyPlatform, strings)
                 )
             )
             state.playlist.id == -2L -> state.copy(
@@ -293,11 +317,24 @@ class PlaylistViewModel(
             state is PlaylistUiState.Error && errorResolver != null ->
                 PlaylistUiState.Error(errorResolver(strings))
             state !is PlaylistUiState.Success -> state
-            state.platform == MusicPlatform.KUGOU -> withKugouUnifiedExternalTracks(state, unifiedEntries, coverMeta)
+            state.platform.usesPlatformRepository -> withKugouUnifiedExternalTracks(state, unifiedEntries, coverMeta)
             else -> withExternalTracks(state, mergeExternalEntries(entries, unifiedEntries), coverMeta)
         }
         localizeSyntheticPlaylist(resolved, strings)
     }.stateIn(viewModelScope, SharingStarted.Eagerly, PlaylistUiState.Loading)
+
+    private val _rawAlbumWorks = MutableStateFlow<List<AlbumWork>>(emptyList())
+    private val _albumWorksAlbumId = MutableStateFlow<Long?>(null)
+
+    val albumWorks: StateFlow<List<AlbumWork>> = combine(
+        _rawAlbumWorks,
+        _albumWorksAlbumId,
+        uiState
+    ) { raw, albumId, state ->
+        if (albumId == null || raw.isEmpty() || state !is PlaylistUiState.Success) return@combine emptyList()
+        if (state.platform != MusicPlatform.NETEASE || !isAlbumMode || state.playlist.id != albumId) return@combine emptyList()
+        resolveVisibleAlbumWorks(raw, state.playlist.tracks.map { it.id })
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     private fun buildUnifiedTrackMap(
         base: List<UnifiedTrack> = _baseUnifiedTracks.value,
@@ -343,17 +380,20 @@ class PlaylistViewModel(
         initialValue = null
     )
 
-    val kugouAccount = userPreferences.activeAccountOf(MusicPlatform.KUGOU).stateIn(
+    private val platformEnablement: PlatformEnablement = PlatformEnablement(settingsPreferences)
+
+    val enabledPlatforms: StateFlow<Set<MusicPlatform>> = platformEnablement.observeEnabledPlatforms().stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = null
+        started = SharingStarted.Eagerly,
+        initialValue = BrowsablePlatforms.toSet()
     )
 
-    val isKugouEnabled: StateFlow<Boolean> = (settingsPreferences?.kugouPlatformEnabled ?: flowOf(true)).stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = true
-    )
+    val platformAccounts: StateFlow<Map<MusicPlatform, StoredAccount?>> =
+        userPreferences.observeActiveAccounts(BrowsablePlatforms).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
 
     val likedSongIds: StateFlow<Set<Long>> = songLikeRepository.likedSongIds
 
@@ -370,6 +410,7 @@ class PlaylistViewModel(
     val commentsState: StateFlow<CommentsState> = commentsController.commentsState
     val composerState: StateFlow<CommentComposerState> = commentsController.composerState
     val floorState: StateFlow<CommentFloorState> = commentsController.floorState
+    val commentTargetVersion: StateFlow<Int> = commentsController.targetVersion
 
     // 历史日推（每日推荐/听歌排行）浏览状态
     private val _historyRecommendState = MutableStateFlow(HistoryRecommendState())
@@ -396,18 +437,24 @@ class PlaylistViewModel(
         observeKugouLifecycle()
     }
 
-    private fun isViewingKugouContent(): Boolean {
-        if ((_uiState.value as? PlaylistUiState.Success)?.platform == MusicPlatform.KUGOU) return true
-        val target = requestedEntityId ?: return false
-        if (target == KUGOU_DAILY_RECOMMEND_ID || target.startsWith(KUGOU_RANK_ENTITY_PREFIX)) return true
-        return (PlaylistId.parseOrNull(target)?.platform ?: AlbumId.parseOrNull(target)?.platform) == MusicPlatform.KUGOU
+    private fun activePlatformRepoOfContent(): MusicPlatform? {
+        val statePlatform = (_uiState.value as? PlaylistUiState.Success)?.platform
+        if (statePlatform != null && statePlatform.usesPlatformRepository) return statePlatform
+        val target = requestedEntityId ?: return null
+        PlatformSpecialIds.dailyRecommendPlatformOf(target)?.let { return it }
+        PlatformSpecialIds.parseRankEntityId(target)?.first?.let { return it }
+        val parsed = PlaylistId.parseOrNull(target)?.platform ?: AlbumId.parseOrNull(target)?.platform
+        return parsed?.takeIf { it.usesPlatformRepository }
     }
 
+    private fun isViewingKugouContent(): Boolean = activePlatformRepoOfContent() != null
+
     private fun observeKugouLifecycle() {
-        settingsPreferences?.kugouPlatformEnabled
-            ?.drop(1)
-            ?.onEach { enabled ->
-                if (!enabled && isViewingKugouContent()) {
+        platformEnablement.observeEnabledPlatforms()
+            .drop(1)
+            .onEach { enabled ->
+                val activePlatform = activePlatformRepoOfContent() ?: return@onEach
+                if (activePlatform !in enabled) {
                     loadJob?.cancel()
                     fullTrackJob?.cancel()
                     stopExternalTracks()
@@ -417,17 +464,18 @@ class PlaylistViewModel(
                     activeKugouPlaylist = null
                     kugouRemoteTrackCount = 0
                     resetKugouRankPagination()
-                    setSyntheticError { it.playlist.toastKugouDisabled }
+                    setSyntheticError { PlatformMessages.playlistDisabledToast(activePlatform, it) }
                 }
             }
-            ?.launchIn(viewModelScope)
+            .launchIn(viewModelScope)
 
-        userPreferences.activeAccountOf(MusicPlatform.KUGOU)
-            .map { it?.accountId }
+        userPreferences.observeActiveAccounts(ExternalBrowsablePlatforms)
+            .map { map -> map.mapValues { it.value?.accountId } }
             .distinctUntilChanged()
             .drop(1)
             .onEach {
-                if (isViewingKugouContent() && (settingsPreferences?.kugouPlatformEnabled?.first() ?: true)) {
+                val activePlatform = activePlatformRepoOfContent() ?: return@onEach
+                if (platformEnablement.isEnabled(activePlatform)) {
                     val storeKey = activeStoreKey
                     if (storeKey != null) {
                         contentStore.markDirty(storeKey)
@@ -500,14 +548,25 @@ class PlaylistViewModel(
     private var lastHandledSnapshotError: Throwable? = null
     private var activeKugouPlaylist: com.lin0721.linmusic.core.platform.UnifiedPlaylist? = null
     private var kugouRemoteTrackCount: Int = 0
+    private val refreshedLegacyPagingKeys = HashSet<PlaylistContentKey>()
     private var activeKugouRank: UnifiedRank? = null
     private var kugouRankHasMore: Boolean = false
     private var kugouRankNextPage: Int = 1
+    private var activeRankQuery: UnifiedRankQuery = UnifiedRankQuery()
+    private var rankSwitchJob: Job? = null
+    private var rankPeriodsJob: Job? = null
+    private var rankSwitchToken: Long = 0L
 
     private fun resetKugouRankPagination() {
         activeKugouRank = null
         kugouRankHasMore = false
         kugouRankNextPage = 1
+        activeRankQuery = UnifiedRankQuery()
+        rankSwitchJob?.cancel()
+        rankSwitchJob = null
+        rankPeriodsJob?.cancel()
+        rankPeriodsJob = null
+        rankSwitchToken++
     }
 
     // 页面重新进入组合（如从详情页返回）时复用已有数据，仅未加载或失败时才请求
@@ -544,6 +603,7 @@ class PlaylistViewModel(
             recommendationsLoadedForId = null
             albumSubscribedCheckedId = null
         }
+        clearAlbumWorks()
         requestedEntityId = entityId
         isAlbumMode = isAlbum
         currentNeteaseIsLiked = false
@@ -557,23 +617,25 @@ class PlaylistViewModel(
         lastHandledSnapshotError = null
         loadJob?.cancel()
         fullTrackJob?.cancel()
+        userRecordJob?.cancel()
 
-        if (entityId == KUGOU_DAILY_RECOMMEND_ID) {
-            activeStoreKey = null
-            setUiLoading()
-            requestedPlaylistId = KUGOU_DAILY_RECOMMEND_ID.hashCode().toLong()
-            loadJob = viewModelScope.launch {
-                loadKugouDailyTracks()
-            }
-            return
-        }
-
-        parseKugouRankEntityId(entityId)?.let { parsedRank ->
+        PlatformSpecialIds.dailyRecommendPlatformOf(entityId)?.let { dailyPlatform ->
             activeStoreKey = null
             setUiLoading()
             requestedPlaylistId = entityId.hashCode().toLong()
             loadJob = viewModelScope.launch {
-                loadKugouRankTracks(entityId, parsedRank)
+                loadPlatformDailyTracks(dailyPlatform, entityId)
+            }
+            return
+        }
+
+        parsePlatformRankEntityId(entityId)?.let { parsedRank ->
+            val rankPlatform = PlatformSpecialIds.parseRankEntityId(entityId)?.first ?: return@let
+            activeStoreKey = null
+            setUiLoading()
+            requestedPlaylistId = entityId.hashCode().toLong()
+            loadJob = viewModelScope.launch {
+                loadPlatformRankTracks(rankPlatform, entityId, parsedRank)
             }
             return
         }
@@ -582,7 +644,7 @@ class PlaylistViewModel(
         val parsedPlaylist = if (!isAlbum) PlaylistId.parseOrNull(entityId) else null
         val platform = parsedAlbum?.platform ?: parsedPlaylist?.platform
 
-        if (platform != MusicPlatform.KUGOU) {
+        if (platform == null || !platform.usesPlatformRepository) {
             activeStoreKey = null
             setSyntheticError { it.playlist.unsupportedEntityError(entityId) }
             return
@@ -595,10 +657,10 @@ class PlaylistViewModel(
         } ?: return
 
         loadJob = viewModelScope.launch {
-            val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+            val enabled = platformEnablement.isEnabled(platform)
             if (!enabled) {
                 activeStoreKey = null
-                setSyntheticError { it.playlist.toastKugouDisabled }
+                setSyntheticError { PlatformMessages.playlistDisabledToast(platform, it) }
                 return@launch
             }
             if (isAlbum && platformAlbumRouter == null) {
@@ -615,10 +677,10 @@ class PlaylistViewModel(
         }
     }
 
-    private suspend fun loadKugouDailyTracks() {
-        val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+    private suspend fun loadPlatformDailyTracks(platform: MusicPlatform, entityId: String) {
+        val enabled = platformEnablement.isEnabled(platform)
         if (!enabled) {
-            setSyntheticError { it.playlist.toastKugouDisabled }
+            setSyntheticError { PlatformMessages.playlistDisabledToast(platform, it) }
             return
         }
         val router = platformDiscoverRouter
@@ -626,23 +688,23 @@ class PlaylistViewModel(
             setSyntheticError { it.playlist.kugouDailyServiceUnavailable }
             return
         }
-        router.getDailyRecommendSongs(MusicPlatform.KUGOU).collect { result ->
+        router.getDailyRecommendSongs(platform).collect { result ->
             result.fold(
                 onSuccess = { dailySongs ->
                     val unifiedList = dailySongs.map { it.track }
                     val displayTracks = unifiedList.map { it.toDisplayTrack() }
-                    songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, unifiedList)
+                    songQualityCache?.prefetchTracks(platform, unifiedList)
                     _baseUnifiedTracks.value = unifiedList
                     val (artistIds, albumIds) = buildEntityIdMaps(unifiedList, emptyList())
                     val trackIdMap = buildTrackIdMap(unifiedList)
-                    val legacyId = KUGOU_DAILY_RECOMMEND_ID.hashCode().toLong()
+                    val legacyId = entityId.hashCode().toLong()
                     requestedPlaylistId = legacyId
                     val s = AppI18n.current.playlist
                     val detail = PlaylistDetail(
                         id = legacyId,
                         name = s.dailyRecommendTitle,
                         coverImgUrl = displayTracks.firstOrNull()?.al?.picUrl ?: "",
-                        description = s.kugouDailyDescription,
+                        description = PlatformMessages.dailyDescription(platform),
                         playCount = 0L,
                         tracks = displayTracks,
                         trackCount = displayTracks.size
@@ -650,8 +712,8 @@ class PlaylistViewModel(
                     setUiSuccess(
                         PlaylistUiState.Success(
                             playlist = detail,
-                            entityId = KUGOU_DAILY_RECOMMEND_ID,
-                            platform = MusicPlatform.KUGOU,
+                            entityId = entityId,
+                            platform = platform,
                             artistEntityIds = artistIds,
                             albumEntityIds = albumIds,
                             isKugouDiscover = true,
@@ -666,10 +728,14 @@ class PlaylistViewModel(
         }
     }
 
-    private suspend fun loadKugouRankTracks(entityId: String, parsed: ParsedKugouRankEntity) {
-        val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+    private suspend fun loadPlatformRankTracks(
+        platform: MusicPlatform,
+        entityId: String,
+        parsed: ParsedPlatformRankEntity
+    ) {
+        val enabled = platformEnablement.isEnabled(platform)
         if (!enabled) {
-            setSyntheticError { it.playlist.toastKugouDisabled }
+            setSyntheticError { PlatformMessages.playlistDisabledToast(platform, it) }
             return
         }
         val router = platformDiscoverRouter
@@ -678,8 +744,8 @@ class PlaylistViewModel(
             return
         }
         val requestRank = UnifiedRank(
-            platform = MusicPlatform.KUGOU,
-            id = "kugou:rank:${parsed.rawRankId}",
+            platform = platform,
+            id = "${platform.key}:rank:${parsed.rawRankId}",
             rawRankId = parsed.rawRankId,
             rankCid = parsed.rankCid,
             name = parsed.name,
@@ -690,7 +756,7 @@ class PlaylistViewModel(
                 onSuccess = { page ->
                     val unifiedList = page.tracks
                     val displayTracks = unifiedList.map { it.toDisplayTrack() }
-                    songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, unifiedList)
+                    songQualityCache?.prefetchTracks(platform, unifiedList)
                     _baseUnifiedTracks.value = unifiedList
                     val (artistIds, albumIds) = buildEntityIdMaps(unifiedList, emptyList())
                     val trackIdMap = buildTrackIdMap(unifiedList)
@@ -708,17 +774,33 @@ class PlaylistViewModel(
                     activeKugouRank = page.rank
                     kugouRankHasMore = page.hasMore && page.tracks.isNotEmpty()
                     kugouRankNextPage = page.page + 1
+                    activeRankQuery = UnifiedRankQuery(
+                        periodId = page.period?.id.orEmpty(),
+                        filter = RankFilter.ALL
+                    )
+                    val rankState = PlaylistRankState(
+                        selectedPeriod = page.period,
+                        filters = page.availableFilters,
+                        selectedFilter = RankFilter.ALL,
+                        filterCounts = page.filterCounts,
+                        updateNote = page.updateNote,
+                        positions = mapByLegacyId(unifiedList, displayTracks, page.positions),
+                        trends = mapByLegacyId(unifiedList, displayTracks, page.trends),
+                        daysOnRank = mapByLegacyId(unifiedList, displayTracks, page.daysOnRank)
+                    )
                     setUiSuccess(
                         PlaylistUiState.Success(
                             playlist = detail,
                             entityId = entityId,
-                            platform = MusicPlatform.KUGOU,
+                            platform = platform,
                             artistEntityIds = artistIds,
                             albumEntityIds = albumIds,
                             isKugouDiscover = true,
-                            trackIdByLegacyId = trackIdMap
+                            trackIdByLegacyId = trackIdMap,
+                            rank = rankState
                         )
                     )
+                    loadRankPeriodsAsync(router, page.rank, entityId)
                 },
                 onFailure = { error ->
                     setUiError(error.toUserMessage(resourceProvider))
@@ -727,12 +809,178 @@ class PlaylistViewModel(
         }
     }
 
+    fun selectRankPeriod(period: UnifiedRankPeriod) {
+        val current = _uiState.value as? PlaylistUiState.Success ?: return
+        if (current.rank == null) return
+        if (current.rank.selectedPeriod?.id == period.id && current.rank.switchError == null) return
+        val nextQuery = UnifiedRankQuery(periodId = period.id, filter = RankFilter.ALL)
+        switchRank(nextQuery, period)
+    }
+
+    fun selectRankFilter(filter: RankFilter) {
+        val current = _uiState.value as? PlaylistUiState.Success ?: return
+        val rankState = current.rank ?: return
+        if (current.platform != MusicPlatform.KUGOU) return
+        if (rankState.selectedFilter == filter && rankState.switchError == null) return
+        val nextQuery = activeRankQuery.copy(filter = filter)
+        switchRank(nextQuery, rankState.selectedPeriod)
+    }
+
+    fun retryRankSwitch() {
+        val current = _uiState.value as? PlaylistUiState.Success ?: return
+        val rankState = current.rank ?: return
+        if (rankState.switchError == null) return
+        switchRank(activeRankQuery, rankState.selectedPeriod)
+    }
+
+    private fun switchRank(query: UnifiedRankQuery, targetPeriod: UnifiedRankPeriod?) {
+        val router = platformDiscoverRouter ?: return
+        val rank = activeKugouRank ?: return
+        val initial = _uiState.value as? PlaylistUiState.Success ?: return
+        val entityId = initial.entityId
+        val platform = initial.platform
+        val token = ++rankSwitchToken
+        val periodChanged = activeRankQuery.periodId != query.periodId
+        activeRankQuery = query
+        rankSwitchJob?.cancel()
+        // 切期/切筛选时立即清掉旧列表和分页状态，避免切换中或失败后误播旧歌
+        _baseUnifiedTracks.value = emptyList()
+        _selection.value = TrackSelection()
+        kugouRankHasMore = false
+        kugouRankNextPage = 1
+        _uiState.update { state ->
+            if (state is PlaylistUiState.Success && state.entityId == entityId && state.rank != null) {
+                state.copy(
+                    playlist = state.playlist.copy(tracks = emptyList(), trackCount = 0),
+                    artistEntityIds = emptyMap(),
+                    albumEntityIds = emptyMap(),
+                    trackIdByLegacyId = emptyMap(),
+                    isLoadingMoreTracks = false,
+                    rank = state.rank.copy(
+                        selectedPeriod = targetPeriod,
+                        selectedFilter = query.filter,
+                        filterCounts = if (periodChanged) emptyMap() else state.rank.filterCounts,
+                        positions = emptyMap(),
+                        trends = emptyMap(),
+                        daysOnRank = emptyMap(),
+                        isSwitching = true,
+                        switchError = null
+                    )
+                )
+            } else state
+        }
+        rankSwitchJob = viewModelScope.launch {
+            val result = router.getRankTracks(rank, page = 1, pageSize = 100, query = query).first()
+            if (token != rankSwitchToken) return@launch
+            result.fold(
+                onSuccess = { page ->
+                    val unifiedList = page.tracks
+                    val displayTracks = unifiedList.map { it.toDisplayTrack() }
+                    songQualityCache?.prefetchTracks(platform, unifiedList)
+                    _baseUnifiedTracks.value = unifiedList
+                    val (artistIds, albumIds) = buildEntityIdMaps(unifiedList, emptyList())
+                    val trackIdMap = buildTrackIdMap(unifiedList)
+                    kugouRankHasMore = page.hasMore && page.tracks.isNotEmpty()
+                    kugouRankNextPage = page.page + 1
+                    _selection.value = TrackSelection()
+                    val resolvedPeriod = targetPeriod?.copy(
+                        date = targetPeriod.date.ifBlank { page.period?.date.orEmpty() },
+                        issue = if (targetPeriod.issue > 0) targetPeriod.issue else (page.period?.issue ?: 0),
+                        week = if (targetPeriod.week > 0) targetPeriod.week else (page.period?.week ?: 0)
+                    ) ?: page.period
+                    _uiState.update { state ->
+                        if (state is PlaylistUiState.Success && state.entityId == entityId && state.rank != null) {
+                            state.copy(
+                                playlist = state.playlist.copy(
+                                    tracks = displayTracks,
+                                    trackCount = page.totalCount.coerceAtLeast(displayTracks.size)
+                                ),
+                                artistEntityIds = artistIds,
+                                albumEntityIds = albumIds,
+                                trackIdByLegacyId = trackIdMap,
+                                rank = state.rank.copy(
+                                    selectedPeriod = resolvedPeriod,
+                                    selectedFilter = query.filter,
+                                    // 数量没取到时沿用原来的筛选项
+                                    filters = page.availableFilters.ifEmpty { state.rank.filters },
+                                    filterCounts = page.filterCounts.ifEmpty { state.rank.filterCounts },
+                                    updateNote = page.updateNote,
+                                    positions = mapByLegacyId(unifiedList, displayTracks, page.positions),
+                                    trends = mapByLegacyId(unifiedList, displayTracks, page.trends),
+                                    daysOnRank = mapByLegacyId(unifiedList, displayTracks, page.daysOnRank),
+                                    isSwitching = false,
+                                    switchError = null
+                                )
+                            )
+                        } else state
+                    }
+                },
+                onFailure = { error ->
+                    _uiState.update { state ->
+                        if (state is PlaylistUiState.Success && state.entityId == entityId && state.rank != null) {
+                            state.copy(
+                                rank = state.rank.copy(
+                                    isSwitching = false,
+                                    switchError = error.toUserMessage(resourceProvider)
+                                )
+                            )
+                        } else state
+                    }
+                }
+            )
+        }
+    }
+
+    private fun loadRankPeriodsAsync(
+        router: PlatformDiscoverRouter,
+        rank: UnifiedRank,
+        entityId: String
+    ) {
+        rankPeriodsJob?.cancel()
+        rankPeriodsJob = viewModelScope.launch {
+            val periods = router.getRankPeriods(rank).first().getOrNull().orEmpty()
+            if (periods.isEmpty()) return@launch
+            _uiState.update { state ->
+                if (state is PlaylistUiState.Success && state.entityId == entityId && state.rank != null) {
+                    val selected = state.rank.selectedPeriod?.let { curr ->
+                        periods.firstOrNull { it.id == curr.id } ?: curr
+                    } ?: periods.first()
+                    state.copy(
+                        rank = state.rank.copy(
+                            periods = periods,
+                            selectedPeriod = selected
+                        )
+                    )
+                } else state
+            }
+        }
+    }
+
+    private fun <V> mapByLegacyId(
+        unifiedList: List<UnifiedTrack>,
+        displayTracks: List<Track>,
+        source: Map<TrackId, V>
+    ): Map<Long, V> {
+        if (source.isEmpty()) return emptyMap()
+        val out = LinkedHashMap<Long, V>()
+        for (i in unifiedList.indices) {
+            val display = displayTracks.getOrNull(i) ?: continue
+            val value = source[unifiedList[i].id] ?: continue
+            out[display.id] = value
+        }
+        return out
+    }
+
     fun loadPlaylist(id: Long, isAlbum: Boolean = false) {
         if (requestedPlaylistId != id || isAlbumMode != isAlbum) {
             _selection.value = TrackSelection()
             stopExternalTracks()
+            clearAlbumWorks()
             recommendationsLoadedForId = null
             albumSubscribedCheckedId = null
+        }
+        if (!isAlbum || id <= 0L) {
+            clearAlbumWorks()
         }
         requestedPlaylistId = id
         requestedEntityId = id.toString()
@@ -748,6 +996,7 @@ class PlaylistViewModel(
         lastHandledSnapshotError = null
         loadJob?.cancel() // 取消之前的加载任务
         fullTrackJob?.cancel()
+        userRecordJob?.cancel()
         if (id == -2L) {
             activeStoreKey = null
             setUiLoading()
@@ -773,7 +1022,8 @@ class PlaylistViewModel(
                                     al = song.al,
                                     fee = song.fee,
                                     privilege = song.privilege,
-                                    dt = song.dt
+                                    dt = song.dt,
+                                    tns = song.tns
                                 )
                             }
                             songQualityCache?.prefetch(tracks)
@@ -804,6 +1054,29 @@ class PlaylistViewModel(
         }
         loadJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             observeContentStore(key)
+        }
+        if (isAlbum && id > 0L && _rawAlbumWorks.value.isEmpty() && albumWorksJob?.isActive != true) {
+            loadAlbumWorks(id)
+        }
+    }
+
+    private fun clearAlbumWorks() {
+        albumWorksJob?.cancel()
+        albumWorksJob = null
+        _albumWorksAlbumId.value = null
+        _rawAlbumWorks.value = emptyList()
+    }
+
+    private fun loadAlbumWorks(albumId: Long) {
+        val repo = albumWorkRepository ?: return
+        albumWorksJob?.cancel()
+        _albumWorksAlbumId.value = albumId
+        _rawAlbumWorks.value = emptyList()
+        albumWorksJob = viewModelScope.launch {
+            val works = repo.getAlbumWorks(albumId)
+            if (requestedPlaylistId == albumId && isAlbumMode && _albumWorksAlbumId.value == albumId) {
+                _rawAlbumWorks.value = works
+            }
         }
     }
 
@@ -880,15 +1153,18 @@ class PlaylistViewModel(
                         externalStore.saveCoverMeta(pid, meta)
                     }
                 }
-                setUiSuccess(
+                _syntheticErrorResolver.value = null
+                // 上面有挂起点，加载状态须取最新值，否则会把已结束的加载写回加载中
+                _uiState.update { state ->
+                    val latest = (state as? PlaylistUiState.Success)?.takeIf { isSameTarget }
                     PlaylistUiState.Success(
                         playlist = detail,
-                        recommendedSongs = if (isSameTarget) currentSuccess?.recommendedSongs.orEmpty() else emptyList(),
+                        recommendedSongs = latest?.recommendedSongs.orEmpty(),
                         isSubscribed = detail.subscribed,
                         pendingTrackIds = pendingTrackIds(detail),
-                        isLoadingMoreTracks = if (isSameTarget) currentSuccess?.isLoadingMoreTracks == true else false
+                        isLoadingMoreTracks = latest?.isLoadingMoreTracks == true
                     )
-                )
+                }
                 if (externalPlaylistId != PlaylistId.netease(detail.id)) {
                     observeExternalTracks(detail)
                 }
@@ -908,24 +1184,32 @@ class PlaylistViewModel(
         if (content.isAlbum) {
             requestedPlaylistId = content.detail.id
             _baseUnifiedTracks.value = content.unifiedTracks
-            songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, content.unifiedTracks)
+            songQualityCache?.prefetchTracks(content.unifiedTracks.firstOrNull()?.platform ?: (key as PlaylistContentKey.Album).albumId.platform, content.unifiedTracks)
             setUiSuccess(
                 PlaylistUiState.Success(
                     playlist = content.detail,
-                    isSubscribed = content.detail.subscribed,
+                    isSubscribed = librarySubscribed(key) ?: content.detail.subscribed,
                     entityId = (key as PlaylistContentKey.Album).albumId.canonical,
-                    platform = MusicPlatform.KUGOU,
+                    platform = (key as PlaylistContentKey.Album).albumId.platform,
                     artistEntityIds = content.artistEntityIds,
                     albumEntityIds = content.albumEntityIds,
                     trackIdByLegacyId = buildTrackIdMap(content.unifiedTracks)
                 )
             )
+            loadLibrarySubscribedIfMissing(key)
             return
         }
 
         // 酷狗歌单
         val unifiedPlaylist = content.unifiedPlaylist ?: return
         val playlistId = unifiedPlaylist.id
+        if (!unifiedPlaylist.pagingInitialized &&
+            unifiedPlaylist.tracks.size < unifiedPlaylist.trackCount &&
+            !snapshot.isRefreshing &&
+            refreshedLegacyPagingKeys.add(key)
+        ) {
+            viewModelScope.launch { contentStore.refresh(key, force = true) }
+        }
         val localAtLoad = externalStore.entriesOf(playlistId).first()
         val localIds = localAtLoad.mapTo(HashSet()) { it.track.id }
         val baseRemote = unifiedPlaylist.tracks.filterNot { it.id in localIds }
@@ -945,23 +1229,75 @@ class PlaylistViewModel(
         kugouPlaylistTrackAddedAt = buildKugouTrackAddedAt(baseRemote, kugouPlaylistTrackAddedAt)
         _baseKugouTracks.value = baseRemote
         _baseUnifiedTracks.value = unifiedPlaylist.tracks
-        songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, unifiedPlaylist.tracks)
+        songQualityCache?.prefetchTracks(unifiedPlaylist.id.platform, unifiedPlaylist.tracks)
         val (artistIds, albumIds) = buildEntityIdMaps(unifiedPlaylist.tracks, unifiedPlaylist.artists)
-        setUiSuccess(
+        val isSubscribed = librarySubscribed(PlaylistContentKey.Playlist(playlistId)) ?: unifiedPlaylist.subscribed
+        _syntheticErrorResolver.value = null
+        // 上面有挂起点，加载状态须取最新值，否则会把已结束的加载写回加载中
+        _uiState.update { state ->
+            val latest = (state as? PlaylistUiState.Success)?.takeIf { isSameTarget }
             PlaylistUiState.Success(
                 playlist = displayDetail,
-                isSubscribed = unifiedPlaylist.subscribed,
+                isSubscribed = isSubscribed,
                 entityId = unifiedPlaylist.id.canonical,
-                platform = MusicPlatform.KUGOU,
+                platform = unifiedPlaylist.id.platform,
                 creatorEntityId = unifiedPlaylist.creator?.id?.canonical,
                 artistEntityIds = artistIds,
                 albumEntityIds = albumIds,
                 listVer = unifiedPlaylist.listVer,
-                trackIdByLegacyId = buildTrackIdMap(unifiedPlaylist.tracks)
+                trackIdByLegacyId = buildTrackIdMap(unifiedPlaylist.tracks),
+                isLoadingMoreTracks = latest?.isLoadingMoreTracks == true,
+                loadMoreTracksError = latest?.loadMoreTracksError
+                    ?.takeIf { latest.platformNextPageCursor == unifiedPlaylist.nextPageCursor },
+                platformNextPageCursor = unifiedPlaylist.nextPageCursor
             )
-        )
+        }
+        loadLibrarySubscribedIfMissing(PlaylistContentKey.Playlist(playlistId))
         if (externalPlaylistId != playlistId) {
             observeKugouExternalTracks(playlistId, displayDetail.id)
+        }
+    }
+
+    // QQ 详情接口不返回收藏状态，以音乐库列表为准；null 表示列表尚未加载
+    private suspend fun librarySubscribed(key: PlaylistContentKey): Boolean? {
+        val store = libraryListStore ?: return null
+        val accountId = qqLibraryAccountId(key) ?: return null
+        return when (key) {
+            is PlaylistContentKey.Album ->
+                store.observeCollectedAlbums(accountId).value.data?.any { it.id == key.albumId }
+            is PlaylistContentKey.Playlist ->
+                store.observeUserPlaylists(accountId).value.data?.any { it.isCollected && it.id == key.playlistId }
+        }
+    }
+
+    private suspend fun qqLibraryAccountId(key: PlaylistContentKey): AccountId? {
+        val platform = when (key) {
+            is PlaylistContentKey.Album -> key.albumId.platform
+            is PlaylistContentKey.Playlist -> key.playlistId.platform
+        }
+        if (platform != MusicPlatform.QQ) return null
+        return userPreferences.activeAccountOf(platform).first()?.accountId
+    }
+
+    private suspend fun loadLibrarySubscribedIfMissing(key: PlaylistContentKey) {
+        val store = libraryListStore ?: return
+        val accountId = qqLibraryAccountId(key) ?: return
+        if (librarySubscribed(key) != null) return
+        val entityId = when (key) {
+            is PlaylistContentKey.Album -> key.albumId.canonical
+            is PlaylistContentKey.Playlist -> key.playlistId.canonical
+        }
+        viewModelScope.launch {
+            when (key) {
+                is PlaylistContentKey.Album -> store.refreshCollectedAlbums(accountId)
+                is PlaylistContentKey.Playlist -> store.refreshUserPlaylists(accountId)
+            }
+            val subscribed = librarySubscribed(key) ?: return@launch
+            _uiState.update { state ->
+                if (state is PlaylistUiState.Success && state.entityId == entityId) {
+                    state.copy(isSubscribed = subscribed)
+                } else state
+            }
         }
     }
 
@@ -993,7 +1329,15 @@ class PlaylistViewModel(
                     externalEntries.value = legacyEntries
                     unifiedExternalEntries.value = unifiedEntries
                     if (unifiedEntries.isNotEmpty()) {
-                        launch { songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, unifiedEntries.map { it.track }) }
+                        launch {
+                            unifiedEntries
+                                .map { it.track }
+                                .filter { it.platform.usesPlatformRepository }
+                                .groupBy { it.platform }
+                                .forEach { (trackPlatform, tracks) ->
+                                    songQualityCache?.prefetchTracks(trackPlatform, tracks)
+                                }
+                        }
                     }
                 }
             }
@@ -1069,7 +1413,7 @@ class PlaylistViewModel(
                 baseTracks = baseUnified,
                 trackAddedAt = kugouPlaylistTrackAddedAt,
                 entries = entries,
-                fullyLoaded = true
+                fullyLoaded = !state.hasMoreTracks
             )
         }
         val basePlaylist = activeKugouPlaylist
@@ -1177,10 +1521,10 @@ class PlaylistViewModel(
     // 网易云曲目已补全时，按同样规则混入外部歌曲，供起播、下一首播放等需要完整列表的操作使用
     private fun withExternal(neteaseTracks: List<Track>): List<Track> {
         val state = _uiState.value as? PlaylistUiState.Success
-        if (state?.platform == MusicPlatform.KUGOU) {
+        if (state?.platform?.usesPlatformRepository == true) {
             val entries = unifiedExternalEntries.value
             return if (entries.isEmpty() || _baseKugouTracks.value.isEmpty()) {
-                state.playlist.tracks
+                neteaseTracks
             } else {
                 mergeUnifiedPlaylistTracks(
                     baseTracks = _baseKugouTracks.value,
@@ -1240,9 +1584,15 @@ class PlaylistViewModel(
     fun loadMoreTracks() {
         val current = _uiState.value as? PlaylistUiState.Success ?: return
         if (!current.hasMoreTracks || current.isLoadingMoreTracks) return
+        if (current.platform.usesPlatformRepository) {
+            loadMorePlatformTracks(current)
+            return
+        }
         val nextIds = current.pendingTrackIds.take(TRACK_PAGE_SIZE)
         val playlistId = current.playlist.id
-        _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = true) else state }
+        _uiState.update { state ->
+            if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = true, loadMoreTracksError = null) else state
+        }
         viewModelScope.launch {
             playlistRepository.loadMoreTracks(nextIds).collect { result ->
                 result.fold(
@@ -1250,18 +1600,136 @@ class PlaylistViewModel(
                         songQualityCache?.prefetch(newTracks)
                         _uiState.update { state ->
                             if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
-                                state.copy(isLoadingMoreTracks = false)
+                                state.copy(isLoadingMoreTracks = false, loadMoreTracksError = null)
                             } else state
                         }
                         contentStore.appendLoadedNeteaseTracks(playlistId, nextIds, newTracks)
                     },
                     onFailure = { e ->
-                        _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = false) else state }
-                        _toastEvent.emit(e.toUserMessage(resourceProvider))
+                        _uiState.update { state ->
+                            if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
+                                state.copy(
+                                    isLoadingMoreTracks = false,
+                                    loadMoreTracksError = e.toUserMessage(resourceProvider)
+                                )
+                            } else state
+                        }
                     }
                 )
             }
         }
+    }
+
+    private fun loadMorePlatformTracks(current: PlaylistUiState.Success) {
+        val cursor = current.platformNextPageCursor ?: return
+        val pid = PlaylistId.parseOrNull(current.entityId) ?: return
+        val router = platformPlaylistRouter ?: return
+        val key = PlaylistContentKey.Playlist(pid)
+        val playlistId = current.playlist.id
+        val storeGen = contentStore.contentGenerationOf(key)
+        _uiState.update { state ->
+            if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
+                state.copy(isLoadingMoreTracks = true, loadMoreTracksError = null)
+            } else state
+        }
+        viewModelScope.launch {
+            router.loadTrackPage(pid, cursor).first().fold(
+                onSuccess = { page ->
+                    if (activeStoreKey != key) return@fold
+                    if (page.tracks.isNotEmpty()) {
+                        songQualityCache?.prefetchTracks(pid.platform, page.tracks)
+                    }
+                    val applied = contentStore.appendLoadedPlatformTracks(
+                        playlistId = pid,
+                        expectedCursor = cursor,
+                        loadedTracks = page.tracks,
+                        totalCount = page.totalCount,
+                        nextPageCursor = page.nextPageCursor,
+                        expectedGeneration = storeGen
+                    )
+                    _uiState.update { state ->
+                        if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
+                            state.copy(
+                                isLoadingMoreTracks = false,
+                                loadMoreTracksError = null,
+                                // 先于快照推进，避免同一页被重复请求
+                                platformNextPageCursor = if (applied) page.nextPageCursor else state.platformNextPageCursor
+                            )
+                        } else state
+                    }
+                },
+                onFailure = { e ->
+                    if (activeStoreKey != key) return@fold
+                    _uiState.update { state ->
+                        if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
+                            state.copy(
+                                isLoadingMoreTracks = false,
+                                loadMoreTracksError = e.toUserMessage(resourceProvider)
+                            )
+                        } else state
+                    }
+                }
+            )
+        }
+    }
+
+    private suspend fun loadPlatformTracksUntil(stopWhen: (List<UnifiedTrack>) -> Boolean): List<UnifiedTrack>? {
+        val current = _uiState.value as? PlaylistUiState.Success ?: return null
+        val pid = PlaylistId.parseOrNull(current.entityId) ?: return null
+        val router = platformPlaylistRouter ?: return null
+        val key = PlaylistContentKey.Playlist(pid)
+        val playlistId = current.playlist.id
+        val storeGen = contentStore.contentGenerationOf(key)
+        val collected = LinkedHashMap<TrackId, UnifiedTrack>()
+        _baseUnifiedTracks.value.forEach { collected[it.id] = it }
+        var cursor = current.platformNextPageCursor
+        var pageIndex = 0
+        var failure: Throwable? = null
+        while (cursor != null && pageIndex < MAX_PLATFORM_TRACK_PAGES && !stopWhen(collected.values.toList())) {
+            val result = router.loadTrackPage(pid, cursor).first()
+            if (activeStoreKey != key) return null
+            val page = result.getOrNull()
+            if (page == null) {
+                failure = result.exceptionOrNull() ?: IllegalStateException(AppI18n.current.playlist.loadTracksFailed)
+                break
+            }
+            if (page.tracks.isNotEmpty()) {
+                songQualityCache?.prefetchTracks(pid.platform, page.tracks)
+                page.tracks.forEach { collected.getOrPut(it.id) { it } }
+            }
+            val applied = contentStore.appendLoadedPlatformTracks(
+                playlistId = pid,
+                expectedCursor = cursor,
+                loadedTracks = page.tracks,
+                totalCount = page.totalCount,
+                nextPageCursor = page.nextPageCursor,
+                expectedGeneration = storeGen
+            )
+            if (!applied) {
+                // 加载期间歌单被刷新或改动，已取到的分页作废
+                _toastEvent.emit(AppI18n.current.playlist.loadTracksFailed)
+                return null
+            }
+            cursor = page.nextPageCursor?.takeIf { it != cursor }
+            pageIndex++
+        }
+        _uiState.update { state ->
+            if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
+                state.copy(isLoadingMoreTracks = false, loadMoreTracksError = null, platformNextPageCursor = cursor)
+            } else state
+        }
+        if (failure != null) {
+            _toastEvent.emit(failure.toUserMessage(resourceProvider))
+            return null
+        }
+        val allLoaded = collected.values.toList()
+        val localIds = unifiedExternalEntries.value.mapTo(HashSet()) { it.track.id }
+        // 回调可能早于 store 订阅更新执行，先同步索引避免后续下载、排序丢弃新页曲目
+        _baseUnifiedTracks.value = allLoaded
+        _baseKugouTracks.value = allLoaded.filterNot { it.id in localIds }
+        val loadedIds = allLoaded.map { it.toDisplayTrack().id }
+        unifiedTracks.first { map -> activeStoreKey != key || loadedIds.all { it in map } }
+        return allLoaded.takeIf { activeStoreKey == key }
     }
 
     // 按批追加曲目直到 stopWhen 满足或者已加载全部；已成功的批次无论后面是否失败都写回 uiState，
@@ -1298,7 +1766,8 @@ class PlaylistViewModel(
                         trackIds = state.playlist.trackIds.filter { it.id !in droppedIds }
                     ),
                     pendingTrackIds = pending,
-                    isLoadingMoreTracks = false
+                    isLoadingMoreTracks = false,
+                    loadMoreTracksError = null
                 )
             } else state
         }
@@ -1321,6 +1790,15 @@ class PlaylistViewModel(
         if (current.isLoadingMoreTracks) return
         _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = true) else state }
         viewModelScope.launch {
+            if (current.platform.usesPlatformRepository) {
+                val result = loadPlatformTracksUntil { false }
+                if (result != null) {
+                    onReady(withExternal(result.map { it.toDisplayTrack() }))
+                } else {
+                    _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = false) else state }
+                }
+                return@launch
+            }
             val result = loadTracksUntil { false }
             if (result != null) {
                 onReady(withExternal(result))
@@ -1346,6 +1824,23 @@ class PlaylistViewModel(
         if (current.isLoadingMoreTracks) return
         _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = true) else state }
         viewModelScope.launch {
+            if (current.platform.usesPlatformRepository) {
+                val result = loadPlatformTracksUntil { tracks -> tracks.any { it.toDisplayTrack().id == trackId } }
+                if (result != null) {
+                    val latest = _uiState.value as? PlaylistUiState.Success
+                    onReady(
+                        mergeUnifiedPlaylistTracks(
+                            baseTracks = result,
+                            trackAddedAt = kugouPlaylistTrackAddedAt,
+                            entries = unifiedExternalEntries.value,
+                            fullyLoaded = latest?.hasMoreTracks == false
+                        ).map { it.toDisplayTrack() }
+                    )
+                } else {
+                    _uiState.update { state -> if (state is PlaylistUiState.Success) state.copy(isLoadingMoreTracks = false) else state }
+                }
+                return@launch
+            }
             val result = loadTracksUntil { tracks -> tracks.any { it.id == trackId } }
             if (result != null) {
                 val latest = _uiState.value as? PlaylistUiState.Success
@@ -1363,20 +1858,19 @@ class PlaylistViewModel(
     }
 
     // 补全全部曲目后再交给 action 处理：超过服务端截断阈值（约1000首）的歌单，只用已加载部分会漏掉后面的曲目。
-    // 补全失败时 toast 已由 loadTracksUntil 提示，退化为使用已加载部分，保证操作不至于完全没反应
+    // 平台歌单补全失败时中止，不处理残缺列表
     private fun withAllTracks(action: (tracks: List<Track>) -> Unit) {
         val initial = _uiState.value as? PlaylistUiState.Success ?: return
-        val kugouPlaylist = activeKugouPlaylist
-        val needsKugouPlaylistAll = initial.platform == MusicPlatform.KUGOU &&
-            kugouPlaylist != null &&
+        val needsKugouPlaylistAll = initial.platform.usesPlatformRepository &&
+            activeKugouPlaylist != null &&
             platformPlaylistRouter != null &&
-            kugouPlaylist.tracks.size < kugouPlaylist.trackCount
+            initial.platformNextPageCursor != null
         val kugouRank = activeKugouRank
-        val needsKugouRankAll = initial.platform == MusicPlatform.KUGOU &&
+        val needsKugouRankAll = initial.platform.usesPlatformRepository &&
             kugouRank != null &&
             kugouRankHasMore &&
             platformDiscoverRouter != null &&
-            parseKugouRankEntityId(initial.entityId) != null
+            parsePlatformRankEntityId(initial.entityId) != null
 
         if (!initial.hasMoreTracks && !needsKugouPlaylistAll && !needsKugouRankAll) {
             action(withExternal(initial.playlist.tracks))
@@ -1386,7 +1880,25 @@ class PlaylistViewModel(
         fullTrackJob = viewModelScope.launch {
             val playlistId = initial.playlist.id
             if (needsKugouPlaylistAll) {
-                loadAllKugouPlaylistTracks(initial, kugouPlaylist!!, action)
+                val settled = _uiState.first { it !is PlaylistUiState.Success || !it.isLoadingMoreTracks }
+                if (settled !is PlaylistUiState.Success || settled.playlist.id != playlistId) return@launch
+                if (settled.platformNextPageCursor == null) {
+                    action(withExternal(settled.playlist.tracks))
+                    return@launch
+                }
+                _uiState.update { state ->
+                    if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = true) else state
+                }
+                val loaded = try {
+                    loadPlatformTracksUntil { false }
+                } finally {
+                    _uiState.update { state ->
+                        if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = false) else state
+                    }
+                }
+                val current = _uiState.value as? PlaylistUiState.Success
+                if (loaded == null || current == null || current.playlist.id != playlistId) return@launch
+                action(withExternal(loaded.map { it.toDisplayTrack() }))
                 return@launch
             }
             if (needsKugouRankAll) {
@@ -1412,56 +1924,6 @@ class PlaylistViewModel(
         }
     }
 
-    private suspend fun loadAllKugouPlaylistTracks(
-        initial: PlaylistUiState.Success,
-        basePlaylist: com.lin0721.linmusic.core.platform.UnifiedPlaylist,
-        action: (tracks: List<Track>) -> Unit
-    ) {
-        val router = platformPlaylistRouter ?: return
-        val playlistId = initial.playlist.id
-        _uiState.update { state ->
-            if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = true) else state
-        }
-        val allUnified = try {
-            router.loadAllTracks(basePlaylist).first().getOrElse { e ->
-                _toastEvent.emit(e.toUserMessage(resourceProvider))
-                null
-            }
-        } finally {
-            _uiState.update { state ->
-                if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = false) else state
-            }
-        }
-        val current = _uiState.value as? PlaylistUiState.Success
-        if (current == null || current.playlist.id != playlistId) return
-        if (allUnified == null) {
-            action(withExternal(current.playlist.tracks))
-            return
-        }
-        val localIds = externalStore.entriesOf(basePlaylist.id).first().mapTo(HashSet()) { it.track.id }
-        val baseRemote = allUnified.filterNot { it.id in localIds }
-        val resolvedCount = maxOf(basePlaylist.trackCount, baseRemote.size)
-        val updatedPlaylist = basePlaylist.copy(tracks = baseRemote, trackCount = resolvedCount)
-        activeKugouPlaylist = updatedPlaylist
-        kugouRemoteTrackCount = resolvedCount
-        _baseKugouTracks.value = baseRemote
-        _baseUnifiedTracks.value = allUnified
-        val displayTracks = baseRemote.map { it.toDisplayTrack() }
-        val (artistIds, albumIds) = buildEntityIdMaps(allUnified, updatedPlaylist.artists)
-        val trackIdMap = buildTrackIdMap(allUnified)
-        _uiState.update { state ->
-            if (state is PlaylistUiState.Success && state.playlist.id == playlistId) {
-                state.copy(
-                    playlist = state.playlist.copy(tracks = displayTracks, trackCount = resolvedCount),
-                    artistEntityIds = artistIds,
-                    albumEntityIds = albumIds,
-                    trackIdByLegacyId = trackIdMap
-                )
-            } else state
-        }
-        action(withExternal(displayTracks))
-    }
-
     private suspend fun loadAllKugouRankTracks(
         initial: PlaylistUiState.Success,
         rank: UnifiedRank,
@@ -1469,10 +1931,15 @@ class PlaylistViewModel(
     ) {
         val router = platformDiscoverRouter ?: return
         val playlistId = initial.playlist.id
+        val startToken = rankSwitchToken
+        val startQuery = activeRankQuery
         _uiState.update { state ->
             if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = true) else state
         }
         val accumulated = _baseUnifiedTracks.value.toMutableList()
+        val extraPositions = LinkedHashMap<Long, Int>()
+        val extraTrends = LinkedHashMap<Long, UnifiedRankTrend>()
+        val extraDays = LinkedHashMap<Long, Int>()
         var nextPage = kugouRankNextPage
         var hasMore = kugouRankHasMore
         var totalCount = initial.playlist.trackCount
@@ -1481,7 +1948,8 @@ class PlaylistViewModel(
             var guard = 0
             while (hasMore && guard < 50) {
                 guard++
-                val pageRes = router.getRankTracks(rank, page = nextPage, pageSize = 100).first()
+                val pageRes = router.getRankTracks(rank, page = nextPage, pageSize = 100, query = startQuery).first()
+                if (startToken != rankSwitchToken || startQuery != activeRankQuery) return
                 val pageData = pageRes.getOrNull()
                 if (pageData == null) {
                     failure = pageRes.exceptionOrNull()
@@ -1491,16 +1959,23 @@ class PlaylistViewModel(
                     hasMore = false
                     break
                 }
+                val pageDisplay = pageData.tracks.map { it.toDisplayTrack() }
+                extraPositions.putAll(mapByLegacyId(pageData.tracks, pageDisplay, pageData.positions))
+                extraTrends.putAll(mapByLegacyId(pageData.tracks, pageDisplay, pageData.trends))
+                extraDays.putAll(mapByLegacyId(pageData.tracks, pageDisplay, pageData.daysOnRank))
                 accumulated.addAll(pageData.tracks)
                 totalCount = maxOf(totalCount, pageData.totalCount, accumulated.size)
                 nextPage = pageData.page + 1
                 hasMore = pageData.hasMore
             }
         } finally {
-            _uiState.update { state ->
-                if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = false) else state
+            if (startToken == rankSwitchToken && startQuery == activeRankQuery) {
+                _uiState.update { state ->
+                    if (state is PlaylistUiState.Success && state.playlist.id == playlistId) state.copy(isLoadingMoreTracks = false) else state
+                }
             }
         }
+        if (startToken != rankSwitchToken || startQuery != activeRankQuery) return
         val current = _uiState.value as? PlaylistUiState.Success
         if (current == null || current.playlist.id != playlistId) return
         if (failure != null) {
@@ -1520,7 +1995,12 @@ class PlaylistViewModel(
                     playlist = state.playlist.copy(tracks = displayTracks, trackCount = totalCount),
                     artistEntityIds = artistIds,
                     albumEntityIds = albumIds,
-                    trackIdByLegacyId = trackIdMap
+                    trackIdByLegacyId = trackIdMap,
+                    rank = state.rank?.copy(
+                        positions = state.rank.positions + extraPositions,
+                        trends = state.rank.trends + extraTrends,
+                        daysOnRank = state.rank.daysOnRank + extraDays
+                    )
                 )
             } else state
         }
@@ -1549,20 +2029,58 @@ class PlaylistViewModel(
         val state = _uiState.value as? PlaylistUiState.Success ?: return
         val playlist = state.playlist
         val pendingIds = state.pendingTrackIds
+        val platformCursor = state.platformNextPageCursor
         // 显示列表混入了两类外部条目，起播队列须一致，否则点中的歌不在队列里会回退播第一首
         val entries = mergeExternalEntries(externalEntries.value, unifiedExternalEntries.value)
-        val loaded = if (state.platform == MusicPlatform.KUGOU) {
+        val loaded = if (state.platform.usesPlatformRepository) {
             (uiState.value as? PlaylistUiState.Success)?.playlist?.tracks ?: playlist.tracks
         } else {
             mergeExternalTracks(playlist.tracks, playlist.trackIds, entries, fullyLoaded = pendingIds.isEmpty())
         }
         val ordered = if (shuffle) loaded.shuffled() else loaded
         val source = currentPlaySource()
+        val platformPid = if (state.platform.usesPlatformRepository) PlaylistId.parseOrNull(state.entityId) else null
+        val platformBaseTracks = _baseKugouTracks.value
+        val platformExternalEntries = unifiedExternalEntries.value
+        val platformAddedAt = kugouPlaylistTrackAddedAt
         queueFillJob?.cancel()
         queueFillJob = queueFillScope.launch {
             val start = pickStart(ordered) ?: return@launch
             playSongInList(start, ordered)
-            if (pendingIds.isEmpty() || source == null) return@launch
+            if (source == null) return@launch
+            if (state.platform.usesPlatformRepository) {
+                val router = platformPlaylistRouter ?: return@launch
+                if (platformCursor == null || platformPid == null) return@launch
+                val accumulated = LinkedHashMap<TrackId, UnifiedTrack>()
+                platformBaseTracks.forEach { accumulated[it.id] = it }
+                var nextCursor: String? = platformCursor
+                var pageIndex = 0
+                while (nextCursor != null && pageIndex < MAX_PLATFORM_TRACK_PAGES) {
+                    val result = router.loadTrackPage(platformPid, nextCursor).first()
+                    val page = result.getOrNull()
+                    if (page == null) {
+                        val error = result.exceptionOrNull() ?: IllegalStateException(AppI18n.current.playlist.loadTracksFailed)
+                        _toastEvent.emit(error.toUserMessage(resourceProvider))
+                        return@launch
+                    }
+                    page.tracks.forEach { accumulated.getOrPut(it.id) { it } }
+                    nextCursor = page.nextPageCursor?.takeIf { it != nextCursor }
+                    pageIndex++
+                }
+                val queuedIds = ordered.mapTo(HashSet()) { it.id }
+                val mergedAll = mergeUnifiedPlaylistTracks(
+                    baseTracks = accumulated.values.toList(),
+                    trackAddedAt = platformAddedAt,
+                    entries = platformExternalEntries,
+                    fullyLoaded = true
+                )
+                val rest = mergedAll.filter { it.toDisplayTrack().id !in queuedIds }
+                if (rest.isEmpty()) return@launch
+                val finalRest = if (shuffle) rest.shuffled() else rest
+                playerManager.extendQueue(source, finalRest.map(QueueItem::fromUnified))
+                return@launch
+            }
+            if (pendingIds.isEmpty()) return@launch
 
             val fetched = ArrayList<Track>(pendingIds.size)
             for (chunk in pendingIds.chunked(TRACK_PAGE_SIZE)) {
@@ -1597,8 +2115,8 @@ class PlaylistViewModel(
                 playlist.coverImgUrl
             )
         }
-        if (state.entityId == KUGOU_DAILY_RECOMMEND_ID) return null
-        val isRank = state.entityId.startsWith(KUGOU_RANK_ENTITY_PREFIX)
+        if (PlatformSpecialIds.dailyRecommendPlatformOf(state.entityId) != null) return null
+        val isRank = PlatformSpecialIds.parseRankEntityId(state.entityId) != null
         val kind = when {
             isAlbumMode -> PlaySource.Kind.ALBUM
             isRank -> PlaySource.Kind.RANK
@@ -1612,7 +2130,7 @@ class PlaylistViewModel(
         return PlaySource(
             kind = kind,
             id = if (isRank) 0L else playlist.id,
-            name = playlist.name,
+            name = state.playSourceName(AppI18n.current),
             coverUrl = playlist.coverImgUrl,
             platform = state.platform,
             rawId = rawId
@@ -1629,9 +2147,9 @@ class PlaylistViewModel(
             ?: (_uiState.value as? PlaylistUiState.Success)
         val playlist = successState?.playlist
         val playContext = when {
-            playlist?.id == -1L || successState?.entityId == KUGOU_DAILY_RECOMMEND_ID -> "每日推荐"
+            playlist?.id == -1L || (successState != null && PlatformSpecialIds.dailyRecommendPlatformOf(successState.entityId) != null) -> "每日推荐"
             playlist?.id == -2L -> "听歌排行"
-            else -> playlist?.name
+            else -> successState?.playSourceName(AppI18n.current)
         }
         val queueItems = allTracks.map { it.toQueueItem() }
         val startIndex = allTracks.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
@@ -1661,6 +2179,25 @@ class PlaylistViewModel(
         val queueItems = tracks.map { it.toQueueItem("/") }
         playerManager.addToPlayNext(queueItems)
         viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastAddedToQueue(queueItems.size)) }
+    }
+
+    private fun tracksOfWork(work: AlbumWork): List<Track> {
+        val state = uiState.value as? PlaylistUiState.Success ?: return emptyList()
+        val byId = state.playlist.tracks.associateBy { it.id }
+        return work.movements.mapNotNull { byId[it.songId] }
+    }
+
+    fun playWork(work: AlbumWork) {
+        val unplayable = unplayableIds.value
+        val playableTracks = tracksOfWork(work).filterNot { it.id in unplayable }
+        val first = playableTracks.firstOrNull() ?: return
+        playSongInList(first, playableTracks)
+    }
+
+    fun addWorkToPlayNext(work: AlbumWork) {
+        val tracks = tracksOfWork(work)
+        if (tracks.isEmpty()) return
+        addTracksToPlayNext(tracks)
     }
 
     private fun resolveTrackForCollect(songId: Long): UnifiedTrack? {
@@ -1867,7 +2404,7 @@ class PlaylistViewModel(
     // 从当前歌单中删除一首歌，仅限歌单创建者可调用（由调用方按 UI 状态判断是否展示入口）
     fun removeTrackFromPlaylist(playlistId: Long, trackId: Long) {
         val currentState = _uiState.value as? PlaylistUiState.Success
-        if (currentState != null && currentState.platform == MusicPlatform.KUGOU) {
+        if (currentState != null && currentState.platform.usesPlatformRepository) {
             val pid = PlaylistId.parseOrNull(currentState.entityId) ?: return
             val router = platformPlaylistRouter ?: return
             val unified = unifiedTracks.value[trackId] ?: return
@@ -1982,8 +2519,9 @@ class PlaylistViewModel(
 
     private suspend fun hasActiveBatchAccount(): Boolean {
         if (userPreferences.userProfile.first() != null) return true
-        val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
-        return enabled && userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() != null
+        return ExternalBrowsablePlatforms.any { platform ->
+            platformEnablement.isEnabled(platform) && userPreferences.activeAccountOf(platform).first() != null
+        }
     }
 
     fun batchPlayNext() = runBatch { tracks ->
@@ -2029,7 +2567,7 @@ class PlaylistViewModel(
     fun batchRemove() = runBatch(needLogin = true) { tracks ->
         val state = _uiState.value as? PlaylistUiState.Success ?: return@runBatch false
         val playlistId = state.playlist.id
-        if (state.platform == MusicPlatform.KUGOU) {
+        if (state.platform.usesPlatformRepository) {
             val pid = PlaylistId.parseOrNull(state.entityId) ?: return@runBatch false
             trackBatchActions.removeFromUnifiedPlaylist(pid, tracks, unifiedTracks.value) { _toastEvent.emit(it) }
         } else {
@@ -2085,7 +2623,7 @@ class PlaylistViewModel(
             if (tracks.isEmpty()) return@ensureAllTracksLoaded
             val externals = externalTracks.value
             val unified = unifiedTracks.value
-            if (targetPlatform == MusicPlatform.KUGOU || tracks.any { unified[it.id]?.platform == MusicPlatform.KUGOU }) {
+            if (targetPlatform.usesPlatformRepository || tracks.any { unified[it.id]?.platform?.usesPlatformRepository == true }) {
                 viewModelScope.launch {
                     val ok = trackBatchActions.createPlaylistAndAdd(
                         name = name,
@@ -2120,15 +2658,19 @@ class PlaylistViewModel(
         val successState = _uiState.value as? PlaylistUiState.Success ?: return
         val id = successState.playlist.id
         val targetSubscribe = !successState.isSubscribed
-        if (successState.platform == MusicPlatform.KUGOU) {
+        if (successState.platform.usesPlatformRepository) {
             if (isAlbumMode) {
-                viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastKugouSubscribeAlbumUnsupported) }
+                if (supportsAlbumSubscribe(successState.platform)) {
+                    togglePlatformAlbumSubscribed(successState, targetSubscribe)
+                } else {
+                    viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastKugouSubscribeAlbumUnsupported) }
+                }
                 return
             }
             val pid = PlaylistId.parseOrNull(successState.entityId) ?: return
             val router = platformPlaylistRouter ?: return
             viewModelScope.launch {
-                val kugouAcc = userPreferences.activeAccountOf(MusicPlatform.KUGOU).firstOrNull()
+                val kugouAcc = userPreferences.activeAccountOf(pid.platform).firstOrNull()
                 val optimisticPlaylist = if (targetSubscribe) {
                     val p = successState.playlist
                     UnifiedUserPlaylist(
@@ -2137,7 +2679,7 @@ class PlaylistViewModel(
                         coverUrl = p.coverImgUrl,
                         playCount = p.playCount,
                         trackCount = maxOf(p.trackCount, p.tracks.size),
-                        creator = p.creator?.toUnified(MusicPlatform.KUGOU),
+                        creator = p.creator?.toUnified(pid.platform),
                         isCollected = true
                     )
                 } else {
@@ -2244,12 +2786,59 @@ class PlaylistViewModel(
         }
     }
 
+    private fun togglePlatformAlbumSubscribed(successState: PlaylistUiState.Success, subscribe: Boolean) {
+        val albumId = AlbumId.parseOrNull(successState.entityId) ?: return
+        val router = platformAlbumRouter ?: return
+        viewModelScope.launch {
+            val accountId = userPreferences.activeAccountOf(albumId.platform).first()?.accountId
+            val album = successState.playlist
+            val result = if (accountId != null && libraryListStore != null) {
+                libraryListStore.setAlbumSubscribed(
+                    accountId = accountId,
+                    albumId = albumId,
+                    subscribe = subscribe,
+                    optimisticItem = if (subscribe) {
+                        UnifiedCollectedAlbum(
+                            id = albumId,
+                            name = album.name,
+                            coverUrl = album.coverImgUrl,
+                            artists = album.artists.map { artist ->
+                                UnifiedArtist(
+                                    id = successState.artistEntityIds[artist.id]?.let(ArtistId::parseOrNull),
+                                    name = artist.name
+                                )
+                            },
+                            size = maxOf(album.trackCount, album.tracks.size)
+                        )
+                    } else {
+                        null
+                    }
+                ) {
+                    router.subscribeAlbum(albumId, subscribe).first()
+                }
+            } else {
+                router.subscribeAlbum(albumId, subscribe).first()
+            }
+            result.onSuccess {
+                contentStore.updateAlbumSubscribed(albumId, subscribe)
+                _uiState.update { state ->
+                    if (state is PlaylistUiState.Success && state.entityId == successState.entityId) {
+                        state.copy(isSubscribed = subscribe)
+                    } else state
+                }
+                _toastEvent.emit(AppI18n.current.playlist.toastSubscribedChanged(subscribe, isAlbum = true))
+            }.onFailure { e ->
+                _toastEvent.emit(e.toUserMessage(resourceProvider))
+            }
+        }
+    }
+
     // 评论区 threadId：歌单为 A_PL_0_，专辑为 R_AL_3_，二者接口不通用
     private fun commentThreadId(id: Long): String = if (isAlbumMode) "R_AL_3_$id" else "A_PL_0_$id"
 
     fun loadPlaylistComments(playlistId: Long) {
         val currentState = _uiState.value as? PlaylistUiState.Success
-        if (currentState != null && currentState.platform == MusicPlatform.KUGOU) {
+        if (currentState != null && currentState.platform.usesPlatformRepository) {
             loadEntityComments()
             return
         }
@@ -2258,7 +2847,7 @@ class PlaylistViewModel(
 
     fun loadEntityComments() {
         val currentState = _uiState.value as? PlaylistUiState.Success ?: return
-        if (currentState.platform != MusicPlatform.KUGOU) {
+        if (!currentState.platform.usesPlatformRepository) {
             commentsController.load(commentThreadId(currentState.playlist.id))
             return
         }
@@ -2276,27 +2865,32 @@ class PlaylistViewModel(
     }
 
     private suspend fun activeCommentUser(): CommentUser? {
-        return when (commentsController.activePlatform) {
-            MusicPlatform.KUGOU -> {
-                val acc = userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() ?: return null
-                CommentUser(
-                    userId = acc.uid,
-                    nickname = acc.nickname,
-                    avatarUrl = acc.avatarUrl,
-                    platform = MusicPlatform.KUGOU
-                )
-            }
-            else -> {
-                val profile = userPreferences.userProfile.first() ?: return null
-                CommentUser(userId = profile.uid, nickname = profile.nickname, avatarUrl = profile.avatarUrl)
-            }
+        val platform = commentsController.activePlatform
+        return if (platform.usesPlatformRepository) {
+            val acc = userPreferences.activeAccountOf(platform).first() ?: return null
+            CommentUser(
+                userId = acc.uid,
+                nickname = acc.nickname,
+                avatarUrl = acc.avatarUrl,
+                platform = platform
+            )
+        } else {
+            val profile = userPreferences.userProfile.first() ?: return null
+            CommentUser(userId = profile.uid, nickname = profile.nickname, avatarUrl = profile.avatarUrl)
         }
     }
+
+    private fun commentLoginRequiredToast(): String =
+        if (commentsController.activePlatform == MusicPlatform.QQ) {
+            PlatformMessages.loginPlatformFirstPlaylistToast(MusicPlatform.QQ)
+        } else {
+            AppI18n.current.playlist.toastLoginRequired
+        }
 
     fun likeComment(comment: CommentItem) {
         viewModelScope.launch {
             if (activeCommentUser() == null) {
-                _toastEvent.emit(AppI18n.current.playlist.toastLoginRequired)
+                _toastEvent.emit(commentLoginRequiredToast())
                 return@launch
             }
             commentsController.like(comment)
@@ -2309,7 +2903,7 @@ class PlaylistViewModel(
         viewModelScope.launch {
             val user = activeCommentUser()
             if (user == null) {
-                _toastEvent.emit(AppI18n.current.playlist.toastLoginRequired)
+                _toastEvent.emit(commentLoginRequiredToast())
                 return@launch
             }
             commentsController.submitComment(content, user)
@@ -2320,7 +2914,7 @@ class PlaylistViewModel(
         viewModelScope.launch {
             val user = activeCommentUser()
             if (user == null) {
-                _toastEvent.emit(AppI18n.current.playlist.toastLoginRequired)
+                _toastEvent.emit(commentLoginRequiredToast())
                 return@launch
             }
             commentsController.submitReply(parentCommentId, content, user)
@@ -2328,6 +2922,7 @@ class PlaylistViewModel(
     }
     fun deleteCommentItem(comment: CommentItem) = commentsController.deleteComment(comment)
     fun openCommentFloor(comment: CommentItem) = commentsController.openFloor(comment)
+    fun retryCommentFloor() = commentsController.retryFloor()
     fun loadMoreCommentFloor() = commentsController.loadMoreFloor()
     fun closeCommentFloor() = commentsController.closeFloor()
 
@@ -2365,7 +2960,8 @@ class PlaylistViewModel(
                             al = song.al,
                             fee = song.fee,
                             privilege = song.privilege,
-                            dt = song.dt
+                            dt = song.dt,
+                            tns = song.tns
                         )
                     }
                     songQualityCache?.prefetch(newTracks)
@@ -2384,7 +2980,8 @@ class PlaylistViewModel(
     }
 
     fun loadUserRecord(type: Int) {
-        viewModelScope.launch {
+        userRecordJob?.cancel()
+        userRecordJob = viewModelScope.launch {
             val dateLabel = if (type == 1) "最近一周" else "所有时间"
             _historyRecommendState.update { it.copy(selectedDate = dateLabel, songsLoading = true) }
             val profile = userPreferences.userProfile.first()
@@ -2655,7 +3252,7 @@ class PlaylistViewModel(
         val pid = PlaylistId.parseOrNull(entityId) ?: return
         val router = platformPlaylistRouter ?: return
         viewModelScope.launch {
-            val kugouAcc = userPreferences.activeAccountOf(MusicPlatform.KUGOU).firstOrNull()
+            val kugouAcc = userPreferences.activeAccountOf(pid.platform).firstOrNull()
             val result = if (kugouAcc != null && libraryListStore != null) {
                 libraryListStore.deletePlaylist(kugouAcc.accountId, pid) {
                     router.deletePlaylist(pid).first()
@@ -2688,10 +3285,13 @@ class PlaylistViewModel(
     private val _addMusicSource = MutableStateFlow(MusicPlatform.NETEASE)
     val addMusicSource: StateFlow<MusicPlatform> = _addMusicSource.asStateFlow()
 
-    val availableAddMusicSources: StateFlow<List<MusicPlatform>> = isKugouEnabled
+    val availableAddMusicSources: StateFlow<List<MusicPlatform>> = platformEnablement.observeEnabledPlatforms()
         .map { enabled ->
-            if (enabled && platformSearchRouter != null) listOf(MusicPlatform.NETEASE, MusicPlatform.KUGOU)
-            else listOf(MusicPlatform.NETEASE)
+            if (platformSearchRouter != null) {
+                BrowsablePlatforms.filter { it == MusicPlatform.NETEASE || it in enabled }
+            } else {
+                listOf(MusicPlatform.NETEASE)
+            }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf(MusicPlatform.NETEASE))
 
@@ -2699,7 +3299,7 @@ class PlaylistViewModel(
     private var addMusicSearchJob: Job? = null
 
     fun setAddMusicSource(platform: MusicPlatform) {
-        val target = if (platform == MusicPlatform.KUGOU && (!isKugouEnabled.value || platformSearchRouter == null)) {
+        val target = if (platform.usesPlatformRepository && (platform !in enabledPlatforms.value || platformSearchRouter == null)) {
             MusicPlatform.NETEASE
         } else {
             platform
@@ -2724,16 +3324,16 @@ class PlaylistViewModel(
             delay(300)
             _addMusicSearchState.value = AddMusicSearchState.Loading
             val source = _addMusicSource.value
-            val kugouEnabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
-            if (source == MusicPlatform.KUGOU && kugouEnabled && platformSearchRouter != null) {
-                platformSearchRouter.search(MusicPlatform.KUGOU, trimmed, UnifiedSearchType.SONG, offset = 0, limit = 30)
+            val sourceEnabled = platformEnablement.isEnabled(source)
+            if (source.usesPlatformRepository && sourceEnabled && platformSearchRouter != null) {
+                platformSearchRouter.search(source, trimmed, UnifiedSearchType.SONG, offset = 0, limit = 30)
                     .collect { result ->
                         result.fold(
                             onSuccess = { pageResult ->
                                 val unifiedList = pageResult.items
                                     .filterIsInstance<UnifiedSearchResultItem.SongItem>()
                                     .map { it.track }
-                                songQualityCache?.prefetchTracks(MusicPlatform.KUGOU, unifiedList)
+                                songQualityCache?.prefetchTracks(source, unifiedList)
                                 val displayTracks = unifiedList.map { unified ->
                                     unified.toDisplayTrack().also { _addMusicUnifiedTracks[it.id] = unified }
                                 }
@@ -2770,7 +3370,7 @@ class PlaylistViewModel(
 
     fun addTrackToPlaylist(playlistId: Long, track: Track, onComplete: (Boolean) -> Unit = {}) {
         val currentState = _uiState.value as? PlaylistUiState.Success
-        if (currentState != null && currentState.platform == MusicPlatform.KUGOU) {
+        if (currentState != null && currentState.platform.usesPlatformRepository) {
             addTrackToEntityPlaylist(currentState.entityId, track, onComplete = onComplete)
             return
         }
@@ -2842,7 +3442,7 @@ class PlaylistViewModel(
     // 外部歌曲的位置由加入时间决定，不参与网易云的顺序覆盖
     fun updateTrackOrder(playlistId: Long, orderedTracks: List<Track>, onComplete: (Boolean) -> Unit) {
         val currentState = _uiState.value as? PlaylistUiState.Success
-        if (currentState != null && currentState.platform == MusicPlatform.KUGOU) {
+        if (currentState != null && currentState.platform.usesPlatformRepository) {
             updateTrackOrderByEntity(currentState.entityId, orderedTracks, onComplete)
             return
         }
@@ -2902,7 +3502,7 @@ class PlaylistViewModel(
     }
 
     private fun PlaylistUiState.Success.resolveBatchTag(fallbackId: Long = playlist.id): String =
-        if (platform == MusicPlatform.KUGOU && entityId.isNotBlank()) "playlist_$entityId" else "playlist_$fallbackId"
+        if (platform.usesPlatformRepository && entityId.isNotBlank()) "playlist_$entityId" else "playlist_$fallbackId"
 
     // 批量下载歌单曲目：超过1000首的歌单先补全全部曲目再入队
     fun downloadPlaylist(playlistId: Long, playlistName: String, level: String) {
@@ -2910,19 +3510,19 @@ class PlaylistViewModel(
             ?: "playlist_$playlistId"
         withAllTracks { all ->
             val unifiedMap = buildUnifiedTrackMap()
-            val downloadTracks = all.mapNotNull { track ->
-                val unified = unifiedMap[track.id]
-                when {
-                    unified != null && unified.platform == MusicPlatform.KUGOU -> unified.toDownloadTrackInfo()
-                    track.id > 0L -> track.toDownloadTrackInfo()
-                    else -> null
-                }
-            }
-            if (downloadTracks.isEmpty()) {
-                viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastNoDownloadableTracks) }
-                return@withAllTracks
-            }
             viewModelScope.launch {
+                val downloadTracks = all.mapNotNull { track ->
+                    val unified = unifiedMap[track.id]
+                    when {
+                        unified != null && platformEnablement.routesToRepository(unified.platform) -> unified.toDownloadTrackInfo()
+                        track.id > 0L -> track.toDownloadTrackInfo()
+                        else -> null
+                    }
+                }
+                if (downloadTracks.isEmpty()) {
+                    _toastEvent.emit(AppI18n.current.playlist.toastNoDownloadableTracks)
+                    return@launch
+                }
                 val result = songDownloadManager.enqueueBatch(
                     downloadTracks, level, batchTag = batchTag, batchLabel = playlistName
                 )
@@ -2937,16 +3537,18 @@ class PlaylistViewModel(
     // 下载单首歌曲
     fun downloadTrack(track: Track, level: String) {
         val unified = buildUnifiedTrackMap()[track.id]
-        val downloadTrack = when {
-            unified != null && unified.platform == MusicPlatform.KUGOU -> unified.toDownloadTrackInfo()
-            track.id > 0L -> track.toDownloadTrackInfo()
-            else -> {
-                viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastExternalDownloadUnsupported) }
-                return
+        viewModelScope.launch {
+            val downloadTrack = when {
+                unified != null && platformEnablement.routesToRepository(unified.platform) -> unified.toDownloadTrackInfo()
+                track.id > 0L -> track.toDownloadTrackInfo()
+                else -> {
+                    _toastEvent.emit(AppI18n.current.playlist.toastExternalDownloadUnsupported)
+                    return@launch
+                }
             }
+            songDownloadManager.enqueueSingle(downloadTrack, level)
+            _toastEvent.emit(AppI18n.current.playlist.toastAddedToDownloadQueue)
         }
-        songDownloadManager.enqueueSingle(downloadTrack, level)
-        viewModelScope.launch { _toastEvent.emit(AppI18n.current.playlist.toastAddedToDownloadQueue) }
     }
 }
 

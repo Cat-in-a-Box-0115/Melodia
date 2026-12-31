@@ -31,7 +31,6 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val typePlaylist = "Playlist"
     override val typeAlbum = "Album"
     override val loadFailed = "Failed to load"
-    override val madeForYouLabel = "Made for You"
     override val recordStatsSubtitle = "Personal listening stats"
     override val expandDescriptionDesc = "Show full description"
     override val subscribeDesc = "Save"
@@ -43,6 +42,9 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val shufflePlay = "Shuffle"
     override val playDesc = "Play"
     override val pauseDesc = "Pause"
+    override val playWorkDesc = "Play this work"
+    override val expandAllWorks = "Expand all"
+    override val collapseAllWorks = "Collapse all"
     override val locatePlayingDesc = "Scroll to current track"
     override val doneAction = "Done"
     override val reorderSongsTitle = "Reorder Tracks"
@@ -69,10 +71,12 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val recordAllTime = "All Time"
     override val dailyRecommendTitle = "Daily Mix"
     override val kugouDailyDescription = "Kugou daily picks for you"
+    override val qqDailyDescription = "QQ Music daily picks for you"
     override val neteaseDailyDescription = "Daily tracks tailored to your taste"
     override val listenRankTitle = "Top Played"
     override val listenRankDescription = "Based on your listening history"
     override val kugouRankDefaultName = "Kugou Chart"
+    override val qqRankDefaultName = "QQ Music Chart"
 
     override val recommendedSongsTitle = "Recommended Songs"
     override val addSongToPlaylistDesc = "Add songs to playlist"
@@ -125,7 +129,9 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
     override val toastNoDownloadablePlaylistTracks = "No downloadable tracks in this playlist"
     override val toastPlaylistSubscribed = "Playlist saved to library"
     override val toastKugouDisabled = "Kugou Music is disabled"
+    override val toastQqDisabled = "QQ Music is disabled"
     override val toastLoginKugouFirst = "Please sign in to Kugou first"
+    override val toastLoginQqFirst = "Please sign in to QQ Music first"
     override val toastLoginRequired = "Please sign in first"
     override val toastLoginFirst = "Please sign in"
     override val toastSongNotFound = "Song info not found"
@@ -167,6 +173,27 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
         PlaylistSortKey.ADDED -> sortKeyAdded
         PlaylistSortKey.DURATION -> sortKeyDuration
     }
+
+    override fun workRoleLabel(role: String): String = when (role) {
+        "作曲家" -> "Composer"
+        "指挥家" -> "Conductor"
+        "管弦乐团" -> "Orchestra"
+        "表演家" -> "Performer"
+        "钢琴家" -> "Piano"
+        "小提琴家" -> "Violin"
+        "大提琴家" -> "Cello"
+        "女高音" -> "Soprano"
+        "次女高音" -> "Mezzo-soprano"
+        "男高音" -> "Tenor"
+        "男中低音" -> "Bass-baritone"
+        "男中音" -> "Baritone"
+        "男低音" -> "Bass"
+        "合唱团" -> "Choir"
+        else -> role
+    }
+
+    override fun workMovementCount(count: Int): String =
+        if (count == 1) "1 movement" else "$count movements"
 
     override fun totalDurationHoursMinutes(hours: Long, minutes: Long) = "$hours hr $minutes min"
     override fun totalDurationMinutes(minutes: Long) = "$minutes min"
@@ -248,6 +275,20 @@ internal val EnPlaylistStrings: PlaylistStrings = object : PlaylistStrings {
 
     override fun toastNameUpdatedDescFailed(reason: String) = "Name updated, description failed: $reason"
     override fun toastDescUpdatedNameFailed(reason: String) = "Description updated, name failed: $reason"
+    override val rankFilterAll = "All"
+    override val rankFilterRecentYear = "Past Year"
+    override val rankFilterNewEntry = "New"
+    override val rankPeriodEmptyError = "No data for this issue"
+    override fun rankPeriodIssue(issue: Int) = "Issue $issue"
+    override fun rankPeriodWeek(week: Int) = "Week $week"
+    override fun rankDaysOnChart(days: Int) = if (days == 1) "1 day on chart" else "$days days on chart"
+    override fun rankDaysShort(days: Int) = "${days}d"
+    override val rankTrendNewShort = "New"
+    override val categorySortHot = "Popular"
+    override val categorySortFeatured = "Featured"
+    override val categorySortRecommended = "Recommended"
+    override val categorySortHottest = "Hottest"
+    override val categorySortNewest = "Newest"
 }
 
 internal val EnArtistStrings: ArtistStrings = object : ArtistStrings {
@@ -282,6 +323,7 @@ internal val EnArtistStrings: ArtistStrings = object : ArtistStrings {
     override val toastArtistBlocked = "All songs by this artist hidden"
     override val toastArtistUnblocked = "All songs by this artist unhidden"
     override val errorKugouDisabled = "Kugou Music is disabled"
+    override val errorQqDisabled = "QQ Music is disabled"
     override val errorUnsupportedPlatform = "Artist details are not supported on this platform"
     override val errorRouterNotReady = "Artist service is not ready"
     override val toastLoginKugouFirst = "Please sign in to Kugou first"
@@ -327,6 +369,11 @@ internal val EnPodcastStrings: PodcastStrings = object : PodcastStrings {
     override val finishedLabel = "Played"
     override val playDesc = "Play"
     override val podcastFallbackName = "Podcast"
+    override val episodeIntroTitle = "About This Episode"
+    override val radioIntroTitle = "About This Show"
+    override val moreEpisodesTitle = "More Episodes"
+    override val expandLabel = "More"
+    override val collapseLabel = "Less"
 
     override val toplistTitle = "Podcast Charts"
     override val tabRadioToplist = "Top Shows"

@@ -99,9 +99,10 @@ fun LazyListScope.fullPlayerPlaybackSection(
     itemGap: Dp = 0.dp,
     fillGap: Dp? = null,
     fillTail: Dp = 0.dp,
+    // 末尾之后还有信息卡片时，MV 背景激活也保留 fillTail，避免卡片露进首屏
+    keepFillTail: Boolean = false,
     onCoverLongClick: ((CoverPreviewBounds?) -> Unit)? = null,
     playerButtonLayout: com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig = com.lin0721.linmusic.core.preferences.PlayerButtonLayout.DEFAULT,
-    isIntelligencePreferred: Boolean = false,
     isHeartModeAvailable: Boolean = true,
     onToggleIntelligence: () -> Unit = {},
     sleepTimerActive: Boolean = false,
@@ -124,7 +125,10 @@ fun LazyListScope.fullPlayerPlaybackSection(
     onMiniLyricHeightChanged: (Int) -> Unit = {},
     onProgressHeightChanged: (Int) -> Unit = {},
     onControlsHeightChanged: (Int) -> Unit = {},
-    onActionsHeightChanged: (Int) -> Unit = {}
+    onActionsHeightChanged: (Int) -> Unit = {},
+    displayTitle: String = title,
+    workName: String? = null,
+    translatedName: String? = null
 ) {
     fun fillGapItem(index: Int) {
         if (fillGap == null && itemGap <= 0.dp) return
@@ -188,7 +192,7 @@ fun LazyListScope.fullPlayerPlaybackSection(
     item(key = "song_info") {
         Box(modifier = Modifier.fillMaxWidth().onSizeChanged { onSongInfoHeightChanged(it.height) }) {
             SongInfo(
-                title = title,
+                title = displayTitle,
                 artist = artist,
                 isLiked = songState.isLiked,
                 onToggleLike = onToggleLike,
@@ -198,7 +202,10 @@ fun LazyListScope.fullPlayerPlaybackSection(
                 onToggleSubscribe = onToggleSubscribe,
                 isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM,
                 personalFmMode = personalFmMode,
-                onPersonalFmModeClick = onPersonalFmModeClick
+                onPersonalFmModeClick = onPersonalFmModeClick,
+                workName = workName,
+                translatedName = translatedName,
+                copyTitle = title
             )
         }
     }
@@ -268,7 +275,6 @@ fun LazyListScope.fullPlayerPlaybackSection(
                 playerButtonLayout = playerButtonLayout,
                 isLiked = songState.isLiked,
                 onToggleLike = onToggleLike,
-                isIntelligencePreferred = isIntelligencePreferred,
                 isHeartModeAvailable = isHeartModeAvailable,
                 onToggleIntelligence = onToggleIntelligence,
                 onSeekBack = { onSeek(PodcastSeekPolicy.seekBackTarget(currentPositionProvider())) },
@@ -306,14 +312,14 @@ fun LazyListScope.fullPlayerPlaybackSection(
     }
 
     if (fillGap != null) {
-        item(key = "${FullPlayerFillGapKeyPrefix}tail") {
+        item(key = FullPlayerFillGapTailKey) {
             Spacer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .layout { measurable, constraints ->
                         val p = dynamicCoverProgressProvider().coerceIn(0f, 1f)
                         val tailPx = fillTail.roundToPx()
-                        val heightPx = (tailPx * (1f - p)).roundToInt().coerceAtLeast(0)
+                        val heightPx = if (keepFillTail) tailPx else (tailPx * (1f - p)).roundToInt().coerceAtLeast(0)
                         val placeable = measurable.measure(constraints.copy(minHeight = heightPx, maxHeight = heightPx))
                         layout(placeable.width, heightPx) {
                             placeable.placeRelative(0, 0)

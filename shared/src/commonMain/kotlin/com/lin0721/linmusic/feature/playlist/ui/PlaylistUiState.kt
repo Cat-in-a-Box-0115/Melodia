@@ -3,7 +3,11 @@ package com.lin0721.linmusic.feature.playlist.ui
 import com.lin0721.linmusic.core.model.PlaylistDetail
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.platform.TrackId
+import com.lin0721.linmusic.core.platform.repository.RankFilter
+import com.lin0721.linmusic.core.platform.repository.UnifiedRankPeriod
+import com.lin0721.linmusic.core.platform.repository.UnifiedRankTrend
 import com.lin0721.linmusic.core.platform.repository.UnifiedUserPlaylist
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.userplaylist.UserPlaylist
 import com.lin0721.linmusic.feature.home.data.DailySong
@@ -20,6 +24,7 @@ sealed interface PlaylistUiState {
         // 因为屏蔽歌手过滤、删歌、排序都会让 tracks 条数与 trackIds 脱节
         val pendingTrackIds: List<Long> = emptyList(),
         val isLoadingMoreTracks: Boolean = false,
+        val loadMoreTracksError: String? = null,
         val trackPlayCounts: Map<Long, Int> = emptyMap(),
         val entityId: String = playlist.id.toString(),
         val platform: MusicPlatform = MusicPlatform.NETEASE,
@@ -29,13 +34,38 @@ sealed interface PlaylistUiState {
         val listVer: Long = 0L,
         val isKugouDiscover: Boolean = false,
         val overlayLikedHeart: Boolean = false,
-        val trackIdByLegacyId: Map<Long, TrackId> = emptyMap()
+        val trackIdByLegacyId: Map<Long, TrackId> = emptyMap(),
+        val platformNextPageCursor: String? = null,
+        val rank: PlaylistRankState? = null
     ) : PlaylistUiState {
-        val hasMoreTracks: Boolean get() = pendingTrackIds.isNotEmpty()
+        val hasMoreTracks: Boolean get() = pendingTrackIds.isNotEmpty() || platformNextPageCursor != null
+        // 平台歌单的 trackIds 只含已加载曲目，总数以服务端返回为准
+        val totalTrackCount: Int
+            get() = when {
+                platform.usesPlatformRepository && playlist.trackCount > 0 -> playlist.trackCount
+                playlist.trackIds.isNotEmpty() -> playlist.trackIds.size
+                playlist.trackCount > 0 -> playlist.trackCount
+                else -> playlist.tracks.size
+            }
         val isReadOnlyKugou: Boolean get() = isKugouDiscover
     }
     data class Error(val message: String) : PlaylistUiState
 }
+
+// 榜单详情页的往期、筛选与名次变化状态
+data class PlaylistRankState(
+    val periods: List<UnifiedRankPeriod> = emptyList(),
+    val selectedPeriod: UnifiedRankPeriod? = null,
+    val filters: List<RankFilter> = emptyList(),
+    val selectedFilter: RankFilter = RankFilter.ALL,
+    val filterCounts: Map<RankFilter, Int> = emptyMap(),
+    val updateNote: String = "",
+    val positions: Map<Long, Int> = emptyMap(),
+    val trends: Map<Long, UnifiedRankTrend> = emptyMap(),
+    val daysOnRank: Map<Long, Int> = emptyMap(),
+    val isSwitching: Boolean = false,
+    val switchError: String? = null
+)
 
 // 历史日推（每日推荐/听歌排行）的浏览状态，独立于页面主加载态
 data class HistoryRecommendState(

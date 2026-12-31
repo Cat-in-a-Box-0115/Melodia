@@ -13,6 +13,8 @@ class DesktopResourceProvider : ResourceProvider() {
             AppString.ErrorUnauthorized -> err.unauthorized
             AppString.ErrorParse -> err.parse
             AppString.ErrorBizDefault -> err.bizDefault
+            AppString.ErrorKugouVerifyRequired -> err.kugouVerifyRequired
+            AppString.ErrorPlaylistWriteDenied -> err.playlistWriteDenied
         }
     }
 }

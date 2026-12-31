@@ -15,6 +15,8 @@ class AndroidResourceProvider(
             AppString.ErrorUnauthorized -> error.unauthorized
             AppString.ErrorParse -> error.parse
             AppString.ErrorBizDefault -> error.bizDefault
+            AppString.ErrorKugouVerifyRequired -> error.kugouVerifyRequired
+            AppString.ErrorPlaylistWriteDenied -> error.playlistWriteDenied
         }
     }
 }

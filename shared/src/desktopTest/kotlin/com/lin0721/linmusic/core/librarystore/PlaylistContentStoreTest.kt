@@ -12,9 +12,9 @@ import com.lin0721.linmusic.core.model.PlaylistTrackId
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.core.platform.PlaylistId
-import com.lin0721.linmusic.core.preferences.PreferencesStores
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.playlist.data.PlaylistRepository
+import com.lin0721.linmusic.feature.podcast.ui.InMemoryPreferencesStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -97,6 +97,24 @@ class PlaylistContentStoreTest {
             flowOf(Result.success(Unit))
         override fun updatePlaylistCover(playlistId: Long, coverImgId: Long): Flow<Result<String>> =
             flowOf(Result.success(""))
+    }
+
+    @Test
+    fun `旧缓存缺少译名时合并后采用远端译名`() {
+        val cached = listOf(track(1L), track(2L))
+        val remote = listOf(track(1L).copy(tns = listOf("译名")), track(2L))
+        fun content(key: PlaylistContentKey, tracks: List<Track>) = PlaylistContent(
+            key = key,
+            platform = MusicPlatform.NETEASE,
+            isAlbum = key is PlaylistContentKey.Album,
+            detail = PlaylistDetail(id = 9L, tracks = tracks, trackIds = tracks.map { PlaylistTrackId(it.id) })
+        )
+
+        listOf(PlaylistContentKey.Album(AlbumId.netease(9L)), PlaylistContentKey.Playlist(PlaylistId.netease(9L))).forEach { key ->
+            val merged = mergePlaylistContent(content(key, cached), content(key, remote)).detail.tracks
+            assertEquals("译名", merged[0].translatedName)
+            assertSame(cached[1], merged[1])
+        }
     }
 
     @Test
@@ -230,12 +248,12 @@ class PlaylistContentStoreTest {
 
     @Test
     fun `取消红心后立即从已缓存的我喜欢的音乐移除，账号切换清空内存`() = runBlocking {
-        val prefs = UserPreferences(PreferencesStores.get(File(dir, "user.preferences_pb")))
+        val prefs = UserPreferences(InMemoryPreferencesStore())
         prefs.upsertPlatformAccount(
             StoredAccount(uid = 100L, nickname = "UserA", platform = MusicPlatform.NETEASE),
             activate = true
         )
-        val coordinator = LibraryStoreCoordinator(prefs, storeScope)
+        val coordinator = testLibraryStoreCoordinator(prefs, storeScope)
         val repo = object : StubRepo() {
             override fun getPlaylistDetail(id: Long): Flow<Result<PlaylistDetail>> = flowOf(
                 Result.success(
@@ -285,5 +303,28 @@ class PlaylistContentStoreTest {
         waitUntil { if (flow.value.data == null) true else null }
         assertNull(flow.value.data)
         coordinator.close()
+    }
+
+    @Test
+    fun `歌单内容写入所属平台活跃账号的缓存目录`() = runBlocking {
+        val prefs = UserPreferences(InMemoryPreferencesStore())
+        prefs.upsertAccount(StoredAccount(uid = 100L, nickname = "A", cookies = "MUSIC_U=a"))
+        val repo = object : StubRepo() {
+            override fun getPlaylistDetail(id: Long): Flow<Result<PlaylistDetail>> =
+                flowOf(Result.success(PlaylistDetail(id = id, name = "歌单")))
+        }
+        val store = PlaylistContentStore(
+            playlistRepository = repo,
+            userPreferences = prefs,
+            metadataCache = testMetadataCache(dir) { 999L },
+            onlineState = FakeOnlineState(true),
+            diskWriteDebounceMs = 0L,
+            nowMs = { nowMs },
+            scope = storeScope
+        )
+        store.observe(PlaylistContentKey.Playlist(PlaylistId.netease(10L)))
+
+        val file = waitUntil { dir.walkTopDown().firstOrNull { it.extension == "json" } }
+        assertEquals("100", file.parentFile.name)
     }
 }

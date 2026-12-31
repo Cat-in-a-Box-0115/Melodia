@@ -4,7 +4,10 @@ import com.lin0721.linmusic.core.kugou.KugouArtistService
 import com.lin0721.linmusic.core.kugou.KugouPlaybackService
 import com.lin0721.linmusic.core.kugou.KugouPlaylistService
 import com.lin0721.linmusic.core.kugou.KugouUserPlaylistDto
+import com.lin0721.linmusic.core.network.FetchedPage
+import com.lin0721.linmusic.core.network.fetchAllPages
 import com.lin0721.linmusic.core.platform.AccountId
+import com.lin0721.linmusic.core.platform.PlatformEnablement
 import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.core.platform.ArtistId
 import com.lin0721.linmusic.core.platform.KugouTrackMeta
@@ -25,7 +28,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -88,10 +91,12 @@ data class UnifiedUserSubcount(
 }
 
 interface PlatformLibraryRepository {
-    fun getUserPlaylists(accountId: AccountId, limit: Int = 1000): Flow<Result<List<UnifiedUserPlaylist>>>
+    fun getUserPlaylists(accountId: AccountId, limit: Int = Int.MAX_VALUE): Flow<Result<List<UnifiedUserPlaylist>>>
     fun getFavoriteArtists(platform: MusicPlatform): Flow<Result<List<UnifiedArtist>>>
-    fun getCollectedAlbums(platform: MusicPlatform, limit: Int = 1000): Flow<Result<List<UnifiedCollectedAlbum>>>
+    fun getCollectedAlbums(platform: MusicPlatform, limit: Int = Int.MAX_VALUE): Flow<Result<List<UnifiedCollectedAlbum>>>
     fun getUserRecord(accountId: AccountId, type: Int = 0): Flow<Result<List<UnifiedUserRecordTrack>>>
+    fun getListenRank(platform: MusicPlatform, weekly: Boolean): Flow<Result<List<UnifiedUserRecordTrack>>> =
+        flowOf(Result.success(emptyList()))
     fun getUserRecordPage(
         accountId: AccountId,
         type: Int = 0,
@@ -223,13 +228,11 @@ class KugouPlatformLibraryRepository(
         }
         val items = collected.take(safeLimit)
         val semaphore = Semaphore(3)
-        // 默认「我喜欢」与收藏歌单的 count 常为 0，不能据此跳过；首曲请求顺带回填曲目数与首曲加入时间
+        // 默认歌单与收藏歌单的 count 常为 0，不能据此跳过；首曲请求顺带回填曲目数与首曲加入时间
         val fallbacks: Map<Long, KugouPlaylistFallback> = coroutineScope {
             items.filter {
-                it.listId > 0L && (
-                    (it.coverUrl.isBlank() && (it.trackCount > 0 || it.isDefaultLike)) ||
-                        (it.collectedPublicGid() != null && (it.coverUrl.isBlank() || it.trackCount <= 0))
-                    )
+                it.listId > 0L && (it.coverUrl.isBlank() || it.trackCount <= 0) &&
+                    (it.trackCount > 0 || it.isDefaultLike || it.collectedPublicGid() != null)
             }
                 .map { dto ->
                     async {
@@ -248,7 +251,7 @@ class KugouPlatformLibraryRepository(
                             val firstTrack = page?.tracks?.firstOrNull()
                             dto.listId to KugouPlaylistFallback(
                                 coverUrl = firstTrack?.toUnifiedTrack()?.coverUrl.orEmpty(),
-                                trackCount = page?.totalCount ?: 0,
+                                trackCount = page?.totalCount,
                                 topTrackAt = firstTrack?.addTimeMs ?: 0L
                             )
                         }
@@ -257,9 +260,15 @@ class KugouPlatformLibraryRepository(
                 .awaitAll()
                 .toMap()
         }
+        val hasLikedPlaylist = items.any { it.name == LIKED_PLAYLIST_NAME }
+        val visibleItems = items.filterNot { dto ->
+            // 老账号除「我喜欢」外还有一个「默认收藏」，没有歌时不显示
+            hasLikedPlaylist && dto.isDefaultLike && dto.name != LIKED_PLAYLIST_NAME &&
+                dto.trackCount <= 0 && fallbacks[dto.listId]?.trackCount == 0
+        }
         emit(
             Result.success(
-                items.map { dto ->
+                visibleItems.map { dto ->
                     val fallback = fallbacks[dto.listId]
                     val hasCustomCover = dto.coverUrl.isNotBlank()
                     val resolvedCover = dto.coverUrl.ifBlank { fallback?.coverUrl.orEmpty() }
@@ -324,6 +333,14 @@ class KugouPlatformLibraryRepository(
             )
         }
         emit(res)
+    }
+
+    override fun getListenRank(platform: MusicPlatform, weekly: Boolean): Flow<Result<List<UnifiedUserRecordTrack>>> = flow {
+        if (!isEnabled()) {
+            emit(Result.failure(IllegalStateException("酷狗音乐平台已关闭")))
+            return@flow
+        }
+        emit(playbackService.getListenRank(weekly).map { items -> mapHistoryItems(items) })
     }
 
     override fun getUserRecord(accountId: AccountId, type: Int): Flow<Result<List<UnifiedUserRecordTrack>>> = flow {
@@ -494,38 +511,47 @@ class KugouPlatformLibraryRepository(
     }
 
     private suspend fun fetchAllUserPlaylists(maxCount: Int = Int.MAX_VALUE): Result<List<KugouUserPlaylistDto>> {
-        val pageSize = minOf(maxCount.coerceAtLeast(1), USER_PLAYLIST_PAGE_SIZE)
-        val collected = ArrayList<KugouUserPlaylistDto>()
-        var page = 1
-        while (page <= MAX_USER_PLAYLIST_PAGES && collected.size < maxCount) {
-            val res = playlistService.getUserPlaylists(page = page, pageSize = pageSize)
-            val pageData = res.getOrElse { err ->
-                return if (collected.isEmpty()) Result.failure(err) else Result.success(collected)
+        val safeMax = maxCount.coerceAtLeast(1)
+        val pageSize = minOf(safeMax, USER_PLAYLIST_PAGE_SIZE)
+        return fetchAllPages(
+            pageSize = pageSize,
+            maxPages = MAX_USER_PLAYLIST_PAGES,
+            logTag = KUGOU_LIBRARY_TAG,
+            maxItems = safeMax,
+            // listId 缺失时为 0，不能直接作去重键
+            keyOf = {
+                if (it.listId > 0L) {
+                    "l:${it.listId}"
+                } else {
+                    "g:${it.globalCollectionId.ifBlank { it.createGid }}:${it.name}"
+                }
             }
-            collected += pageData.playlists
-            if (!pageData.hasMore || pageData.playlists.isEmpty()) break
-            page++
+        ) { pageIndex, _ ->
+            playlistService.getUserPlaylists(page = pageIndex + 1, pageSize = pageSize).map { pageData ->
+                FetchedPage(items = pageData.playlists, hasMore = pageData.hasMore)
+            }
         }
-        return Result.success(collected)
     }
 
     private data class KugouPlaylistFallback(
         val coverUrl: String,
-        val trackCount: Int,
+        // 请求失败时为 null，与确实没有歌区分
+        val trackCount: Int?,
         val topTrackAt: Long
     )
 
     private companion object {
+        private const val KUGOU_LIBRARY_TAG = "KugouPlatformLibraryRepository"
         private const val USER_PLAYLIST_PAGE_SIZE = 100
-        private const val MAX_USER_PLAYLIST_PAGES = 20
+        private const val LIKED_PLAYLIST_NAME = "我喜欢"
+        private const val MAX_USER_PLAYLIST_PAGES = 200
         private const val MAX_PLAY_HISTORY_PAGES = 5
     }
 }
 
 class PlatformLibraryRouter(
-    private val netease: PlatformLibraryRepository,
-    private val kugou: PlatformLibraryRepository,
-    private val isKugouEnabled: suspend () -> Boolean = { true }
+    private val repositories: Map<MusicPlatform, PlatformLibraryRepository>,
+    private val enablement: PlatformEnablement = PlatformEnablement.AlwaysEnabled
 ) : PlatformLibraryRepository {
 
     override fun getUserPlaylists(accountId: AccountId, limit: Int): Flow<Result<List<UnifiedUserPlaylist>>> =
@@ -539,6 +565,9 @@ class PlatformLibraryRouter(
 
     override fun getUserRecord(accountId: AccountId, type: Int): Flow<Result<List<UnifiedUserRecordTrack>>> =
         route(accountId.platform) { it.getUserRecord(accountId, type) }
+
+    override fun getListenRank(platform: MusicPlatform, weekly: Boolean): Flow<Result<List<UnifiedUserRecordTrack>>> =
+        route(platform) { it.getListenRank(platform, weekly) }
 
     override fun getUserRecordPage(
         accountId: AccountId,
@@ -559,16 +588,20 @@ class PlatformLibraryRouter(
     private fun <T> route(
         platform: MusicPlatform,
         call: (PlatformLibraryRepository) -> Flow<Result<T>>
-    ): Flow<Result<T>> = when (platform) {
-        MusicPlatform.NETEASE -> call(netease)
-        MusicPlatform.KUGOU -> flow {
-            if (!isKugouEnabled()) {
-                emit(Result.failure(IllegalStateException("酷狗音乐平台已关闭")))
-            } else {
-                emit(call(kugou).first())
+    ): Flow<Result<T>> {
+        val repo = repositories[platform]
+            ?: return flowOf(Result.failure(UnsupportedOperationException("暂不支持该平台的曲库操作: ${platform.key}")))
+        return if (platform == MusicPlatform.NETEASE) {
+            call(repo)
+        } else {
+            flow {
+                if (!enablement.isEnabled(platform)) {
+                    emit(Result.failure(IllegalStateException("${platform.displayName}平台已关闭")))
+                } else {
+                    emitAll(call(repo))
+                }
             }
         }
-        else -> flowOf(Result.failure(UnsupportedOperationException("暂不支持该平台的曲库操作: ${platform.key}")))
     }
 }
 

@@ -82,6 +82,8 @@ class DailyRecommendViewModelTest {
         override fun getCategoryDailySongs(): Flow<Result<CategoryDailySongs>> = flow { emit(categorySongs()) }
         override fun saveDailySongCategoryTags(categoryId: Long, tagIds: List<Long>): Flow<Result<Unit>> =
             flow { emit(saveTags(categoryId, tagIds)) }
+        override fun resolveRadarPlaylist(current: com.lin0721.linmusic.feature.home.data.PersonalizedPlaylist?) =
+            flowOf(Result.success(current))
     }
 
     private class FakePlaybackController : PlaybackController {
@@ -335,12 +337,14 @@ class DailyRecommendViewModelTest {
         assertEquals("2026-11-29", historyActive.historyState.activeDate)
         vm.play()
         assertEquals("历史日推 · 2026-11-29", player.lastPlayedContext)
+        assertEquals(historyActive.playbackContext, player.lastPlayedContext)
 
         vm.closeHistory()
         val historyClosed = vm.uiState.value as DailyRecommendUiState.Ready
         assertFalse(historyClosed.historyState.isActive)
         vm.play()
         assertEquals("每日推荐", player.lastPlayedContext)
+        assertEquals(historyClosed.playbackContext, player.lastPlayedContext)
     }
 
     @Test

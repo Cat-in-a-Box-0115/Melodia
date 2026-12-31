@@ -1,8 +1,6 @@
 package com.lin0721.linmusic.core.auth
 
 import com.lin0721.linmusic.core.cache.MetadataCache
-import com.lin0721.linmusic.core.kugou.KUGOU_EXPLICIT_TOKEN_INVALID_CODES
-import com.lin0721.linmusic.core.kugou.KugouRiskException
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.network.AppError
 import com.lin0721.linmusic.core.platform.AccountId
@@ -18,27 +16,31 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "SessionMonitor"
 private const val CONFIRM_DELAY_MS = 1_500L
 private const val REFRESH_INTERVAL_MS = 6L * 60 * 60 * 1000
-private const val KUGOU_UNAUTHORIZED_COOLDOWN_MS = 10_000L
+private const val PLATFORM_UNAUTHORIZED_COOLDOWN_MS = 10_000L
 private const val SESSION_COOKIE = "MUSIC_U"
 
 // 会话过期后的本地状态通知，供壳层区分“还有剩余账户已自动切换”与“已无登录账户”
 data class ExpiredAccountNotice(
     val expiredProfile: UserProfile,
-    val nextProfile: UserProfile?
+    val nextProfile: UserProfile?,
+    // 为 false 时失效的是后台账号，未发生切换
+    val wasActive: Boolean
 )
 
 // 跨平台账号过期通知（如酷狗会话失效回退/清理通知）
 data class PlatformExpiredAccountNotice(
     val platform: MusicPlatform,
     val expiredAccount: StoredAccount,
-    val nextAccount: StoredAccount?
+    val nextAccount: StoredAccount?,
+    val wasActive: Boolean
 )
 
-// 登录会话的守护：启动与切号时校验并按间隔续期，运行中遇到 301 再核对一次，确认失效时仅移除当前失效账户并回退到最近账户
+// 登录会话守护：启动、切号和遇到 301 时校验，按间隔续期；只移除确认失效的账户
 class SessionMonitor(
     private val userPreferences: UserPreferences,
     private val authRepository: AuthRepository,
@@ -47,6 +49,9 @@ class SessionMonitor(
     private val nowMs: () -> Long = { System.currentTimeMillis() },
     private val platformSessionRegistry: PlatformSessionRegistry? = null,
     private val isKugouEnabled: suspend () -> Boolean = { true },
+    private val isPlatformEnabled: suspend (MusicPlatform) -> Boolean = { platform ->
+        if (platform == MusicPlatform.KUGOU) isKugouEnabled() else true
+    },
     private val ensureKugouModeSynced: suspend () -> Unit = {}
 ) {
     constructor(
@@ -65,8 +70,9 @@ class SessionMonitor(
     )
 
     private val checkMutex = Mutex()
-    private val kugouCheckMutex = Mutex()
-    private var lastKugouUnauthorizedCheckMs: Long = 0L
+    private val platformMutexes = HashMap<MusicPlatform, Mutex>()
+    private val platformMutexGuard = Mutex()
+    private val lastPlatformUnauthorizedCheckMs = ConcurrentHashMap<MusicPlatform, Long>()
 
     private val _expiredNotices = MutableSharedFlow<ExpiredAccountNotice>(
         extraBufferCapacity = 4,
@@ -89,8 +95,8 @@ class SessionMonitor(
         launch { verifyAtStartup(onExpired) }
         launch {
             AuthEvents.platformUnauthorized.collect { platform ->
-                if (platform == MusicPlatform.KUGOU) {
-                    handleKugouUnauthorized()
+                if (platform != MusicPlatform.NETEASE) {
+                    handlePlatformUnauthorized(platform)
                 }
             }
         }
@@ -103,9 +109,15 @@ class SessionMonitor(
                 verifyActiveLocked(onExpired, checkFallbackChain = true)
             }
         }
-        launch {
-            kugouCheckMutex.withLock {
-                verifyKugouAtStartupLocked()
+        val extraPlatforms = platformSessionRegistry
+            ?.supportedPlatforms()
+            ?.filter { it != MusicPlatform.NETEASE }
+            .orEmpty()
+        extraPlatforms.forEach { platform ->
+            launch {
+                platformMutexFor(platform).withLock {
+                    verifyPlatformAtStartupLocked(platform)
+                }
             }
         }
     }
@@ -122,74 +134,98 @@ class SessionMonitor(
     suspend fun handleUnauthorized(onExpired: suspend () -> Unit) {
         checkMutex.withLock {
             if (userPreferences.currentPlatform.first() == MusicPlatform.LOCAL) return@withLock
-            if (!isLoggedInLocally()) return@withLock
-            if (isSessionInvalid()) {
-                expireLocked(onExpired)
-            }
+            val account = userPreferences.activeAccountOf(MusicPlatform.NETEASE).first() ?: return@withLock
+            if (isSessionInvalid(account)) expireLocked(account, onExpired)
         }
     }
 
-    // 运行期酷狗业务接口返回显式 token 失效码时触发：先尝试静默续期，仅明确失效才踢号
-    suspend fun handleKugouUnauthorized() {
-        kugouCheckMutex.withLock {
+    // 运行期酷狗业务接口返回显式 token 失效码时触发：兼容现有调用入口
+    suspend fun handleKugouUnauthorized() = handlePlatformUnauthorized(MusicPlatform.KUGOU)
+
+    // 运行期多平台业务接口返回显式凭证失效码时触发：先尝试静默续期，仅明确失效才踢号
+    suspend fun handlePlatformUnauthorized(platform: MusicPlatform) {
+        if (platform == MusicPlatform.NETEASE) return
+        platformMutexFor(platform).withLock {
             if (userPreferences.currentPlatform.first() == MusicPlatform.LOCAL) return@withLock
             val now = nowMs()
-            if (lastKugouUnauthorizedCheckMs > 0L && now - lastKugouUnauthorizedCheckMs < KUGOU_UNAUTHORIZED_COOLDOWN_MS) {
+            val lastCheck = lastPlatformUnauthorizedCheckMs[platform] ?: 0L
+            if (lastCheck > 0L && now - lastCheck < PLATFORM_UNAUTHORIZED_COOLDOWN_MS) {
                 return@withLock
             }
-            if (!isKugouEnabled()) return@withLock
-            val activeKugou = userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() ?: return@withLock
-            val provider = platformSessionRegistry?.providerOf(MusicPlatform.KUGOU) ?: return@withLock
-            lastKugouUnauthorizedCheckMs = now
+            if (!isPlatformEnabled(platform)) return@withLock
+            val activeAccount = userPreferences.activeAccountOf(platform).first() ?: return@withLock
+            val provider = platformSessionRegistry?.providerOf(platform) ?: return@withLock
+            lastPlatformUnauthorizedCheckMs[platform] = now
 
-            val refreshResult = provider.refreshSession(activeKugou)
+            val refreshResult = provider.refreshSession(activeAccount)
             val refreshErr = refreshResult.exceptionOrNull()
             if (refreshErr == null) {
-                val refreshed = refreshResult.getOrNull()?.account
-                if (refreshed != null) {
-                    userPreferences.upsertPlatformAccount(refreshed, activate = false)
-                }
+                saveRefreshed(activeAccount, refreshResult.getOrThrow().account)
                 return@withLock
             }
-            if (isExplicitKugouTokenInvalid(refreshErr)) {
-                expireKugouLocked(activeKugou, provider, "运行期续期", refreshErr)
+            if (provider.isSessionInvalid(refreshErr)) {
+                expirePlatformLocked(platform, activeAccount, provider, "运行期续期", refreshErr)
             } else {
-                AppLogger.w(TAG, "酷狗运行期续期遇到非致命异常，保留当前账号 accountId=${activeKugou.accountId.canonical}", refreshErr)
+                AppLogger.w(TAG, "${platform.displayName}运行期续期遇到非致命异常，保留当前账号 accountId=${activeAccount.accountId.canonical}", refreshErr)
             }
         }
     }
+
+    // 业务接口因凭据失去权限被拒时主动续期；返回可用于重试的账号，账号已更换或续期失败返回 null
+    suspend fun renewPlatformSession(rejected: StoredAccount): StoredAccount? =
+        platformMutexFor(rejected.platform).withLock {
+            val current = userPreferences.activeAccountOf(rejected.platform).first()
+                ?.takeIf { it.isSameLogin(rejected) }
+                ?: return@withLock null
+            // 等锁期间凭据已被其他流程续期
+            if (current.credentials != rejected.credentials) return@withLock current
+            val provider = platformSessionRegistry?.providerOf(rejected.platform) ?: return@withLock null
+            provider.refreshSession(current).fold(
+                onSuccess = { saveRefreshed(current, it.account) },
+                onFailure = {
+                    AppLogger.w(TAG, "${rejected.platform.displayName}凭据被拒后续期失败 accountId=${current.accountId.canonical}", it)
+                    null
+                }
+            )
+        }
+
+    private suspend fun platformMutexFor(platform: MusicPlatform): Mutex =
+        platformMutexGuard.withLock {
+            platformMutexes.getOrPut(platform) { Mutex() }
+        }
 
     private suspend fun verifyActiveLocked(
         onExpired: suspend () -> Unit,
         checkFallbackChain: Boolean
     ) {
         if (userPreferences.currentPlatform.first() == MusicPlatform.LOCAL) return
-        val visited = HashSet<Long>()
+        val visited = HashSet<AccountId>()
         repeat(UserPreferences.MAX_ACCOUNTS) {
-            val activeUid = userPreferences.activeUid.first() ?: return
-            if (!visited.add(activeUid)) return
-            if (isSessionInvalid()) {
-                val nextProfile = expireLocked(onExpired)
-                if (!checkFallbackChain || nextProfile == null) return
-            } else {
-                refreshIfDue()
+            val account = userPreferences.activeAccountOf(MusicPlatform.NETEASE).first() ?: return
+            if (!visited.add(account.accountId)) return
+            if (!isSessionInvalid(account)) {
+                refreshIfDue(account)
                 return
             }
+            expireLocked(account, onExpired)
+            if (!checkFallbackChain) return
         }
     }
 
-    // 启动时校验酷狗活跃账号：超 6 小时或首次校验刷新 token，并拉取最新资料/VIP；仅在明确 token 失效时移除酷狗账号，绝不影响网易云
-    private suspend fun verifyKugouAtStartupLocked() {
+    // 启动时校验非网易云平台活跃账号：超 6 小时或首次校验刷新凭证并拉取最新资料；仅明确失效时移除该平台账号
+    private suspend fun verifyPlatformAtStartupLocked(platform: MusicPlatform) {
         if (userPreferences.currentPlatform.first() == MusicPlatform.LOCAL) return
-        if (!isKugouEnabled()) return
-        ensureKugouModeSynced()
-        val provider = platformSessionRegistry?.providerOf(MusicPlatform.KUGOU) ?: return
+        if (!isPlatformEnabled(platform)) return
+        if (platform == MusicPlatform.KUGOU) {
+            ensureKugouModeSynced()
+        }
+        val provider = platformSessionRegistry?.providerOf(platform) ?: return
         val visited = HashSet<String>()
         repeat(UserPreferences.MAX_ACCOUNTS) {
-            val activeKugou = userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() ?: return
-            if (!visited.add(activeKugou.accountId.canonical)) return
+            val activeAccount = userPreferences.activeAccountOf(platform).first() ?: return
+            if (!visited.add(activeAccount.accountId.canonical)) return
 
-            var currentAccount = activeKugou
+            var currentAccount = activeAccount
             val refreshDue = currentAccount.lastLoginRefreshAt <= 0L ||
                 (nowMs() - currentAccount.lastLoginRefreshAt) >= REFRESH_INTERVAL_MS
 
@@ -197,74 +233,78 @@ class SessionMonitor(
                 val refreshResult = provider.refreshSession(currentAccount)
                 val refreshErr = refreshResult.exceptionOrNull()
                 if (refreshErr != null) {
-                    if (isExplicitKugouTokenInvalid(refreshErr)) {
-                        expireKugouLocked(currentAccount, provider, "启动续期", refreshErr)
+                    if (provider.isSessionInvalid(refreshErr)) {
+                        expirePlatformLocked(platform, currentAccount, provider, "启动续期", refreshErr)
                         return@repeat
                     }
-                    AppLogger.w(TAG, "酷狗会话续期遇到非致命异常，保留当前账号 accountId=${currentAccount.accountId.canonical}", refreshErr)
+                    AppLogger.w(TAG, "${platform.displayName}会话续期遇到非致命异常，保留当前账号 accountId=${currentAccount.accountId.canonical}", refreshErr)
                     return
                 }
-                currentAccount = refreshResult.getOrNull()?.account
-                    ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
-                    ?: currentAccount
+                // 续期期间账号已退出或重新登录时不再继续
+                currentAccount = saveRefreshed(currentAccount, refreshResult.getOrThrow().account) ?: return
             }
 
             val detailResult = provider.fetchUserDetail(currentAccount)
             val detailErr = detailResult.exceptionOrNull()
             if (detailErr != null) {
-                if (isExplicitKugouTokenInvalid(detailErr)) {
-                    expireKugouLocked(currentAccount, provider, "启动拉取资料", detailErr)
+                if (provider.isSessionInvalid(detailErr)) {
+                    expirePlatformLocked(platform, currentAccount, provider, "启动拉取资料", detailErr)
                     return@repeat
                 }
-                AppLogger.w(TAG, "酷狗拉取用户资料失败，保留当前账号 accountId=${currentAccount.accountId.canonical}", detailErr)
+                AppLogger.w(TAG, "${platform.displayName}拉取用户资料失败，保留当前账号 accountId=${currentAccount.accountId.canonical}", detailErr)
                 return
             }
 
             val detail = detailResult.getOrNull() ?: return
-            val updated = currentAccount.copy(
-                nickname = detail.nickname.ifBlank { currentAccount.nickname },
-                avatarUrl = detail.avatarUrl.ifBlank { currentAccount.avatarUrl },
-                vipLabel = detail.vipLabel,
-                lastLoginRefreshAt = if (currentAccount.lastLoginRefreshAt <= 0L) nowMs() else currentAccount.lastLoginRefreshAt
-            )
-            if (updated != currentAccount) {
-                userPreferences.upsertPlatformAccount(updated, activate = false)
-            }
+            userPreferences.updateAccount(currentAccount) { it.withDetail(detail) }
             return
         }
     }
 
-    private suspend fun expireKugouLocked(
+    // 续期结果只写回发起续期的那次登录，期间已退出或重新登录则丢弃
+    private suspend fun saveRefreshed(snapshot: StoredAccount, refreshed: StoredAccount): StoredAccount? =
+        userPreferences.updateAccount(snapshot) {
+            it.copy(
+                nickname = refreshed.nickname,
+                avatarUrl = refreshed.avatarUrl,
+                cookies = refreshed.cookies,
+                credentials = it.credentials + refreshed.credentials,
+                lastLoginRefreshAt = nowMs()
+            )
+        }
+
+    private suspend fun expirePlatformLocked(
+        platform: MusicPlatform,
         expiredAccount: StoredAccount,
         provider: PlatformAuthProvider,
         stage: String,
         reason: Throwable
     ) {
+        val wasActive =
+            userPreferences.activeAccountOf(platform).first()?.accountId == expiredAccount.accountId
+        // 请求期间账号已退出或重新登录，结果作废
+        if (!userPreferences.removeAccountIfCurrent(expiredAccount)) return
         val reasonDesc = (reason as? AppError.BizError)
             ?.let { "BizError(code=${it.code}, msg=${it.rawMsg})" }
             ?: reason::class.simpleName
         AppLogger.w(
             TAG,
-            "酷狗会话已明确失效，移除失效酷狗账号 accountId=${expiredAccount.accountId.canonical} stage=$stage reason=$reasonDesc",
+            "${platform.displayName}会话已明确失效，已移除账号 accountId=${expiredAccount.accountId.canonical} stage=$stage reason=$reasonDesc",
             reason
         )
-        runCatching { provider.logout(expiredAccount) }
-        val nextId = userPreferences.removePlatformAccount(expiredAccount.accountId)
-        metadataCache?.clearScope(MusicPlatform.KUGOU.key)
+        metadataCache?.clearScope(platform.key)
         metadataCache?.clearScope(expiredAccount.accountId.canonical)
-        val nextAccount = if (nextId != null) {
-            userPreferences.accountsOf(MusicPlatform.KUGOU).first().firstOrNull { it.accountId == nextId }
-        } else {
-            null
+        val nextAccount = userPreferences.activeAccountOf(platform).first()
+        if (wasActive) {
+            AccountEvents.notifyPlatformSwitched(
+                platform = platform,
+                previousAccountId = expiredAccount.accountId,
+                currentAccountId = nextAccount?.accountId,
+                reason = AccountSwitchReason.EXPIRED
+            )
         }
-        AccountEvents.notifyPlatformSwitched(
-            platform = MusicPlatform.KUGOU,
-            previousAccountId = expiredAccount.accountId,
-            currentAccountId = nextAccount?.accountId,
-            reason = AccountSwitchReason.EXPIRED
-        )
-        // 当前平台已无酷狗账号时回落到网易（有活跃账号用账号，否则为游客）
-        if (nextAccount == null && userPreferences.currentPlatform.first() == MusicPlatform.KUGOU) {
+        // 当前平台已无账号时回落到网易（有活跃账号用账号，否则为游客）
+        if (nextAccount == null && userPreferences.currentPlatform.first() == platform) {
             playbackControllerProvider()?.stopAndClearForAccountChange()
             userPreferences.setCurrentPlatform(MusicPlatform.NETEASE)
             val netease = userPreferences.activeAccountOf(MusicPlatform.NETEASE).first()?.accountId
@@ -277,90 +317,84 @@ class SessionMonitor(
         }
         _platformExpiredNotices.tryEmit(
             PlatformExpiredAccountNotice(
-                platform = MusicPlatform.KUGOU,
+                platform = platform,
                 expiredAccount = expiredAccount,
-                nextAccount = nextAccount
+                nextAccount = nextAccount,
+                wasActive = wasActive
             )
         )
+        runCatching { provider.logout(expiredAccount) }
     }
-
-    private suspend fun isLoggedInLocally(): Boolean = userPreferences.userProfile.first() != null
 
     // 服务端明确答复未登录才算失效，并隔一小段时间复核一次防止偶发返回；网络错误等无法判断时按仍有效处理
-    private suspend fun isSessionInvalid(): Boolean {
-        if (!queryInvalid()) return false
+    private suspend fun isSessionInvalid(account: StoredAccount): Boolean {
+        if (!queryInvalid(account)) return false
         delay(CONFIRM_DELAY_MS)
-        return queryInvalid()
+        return queryInvalid(account)
     }
 
-    private suspend fun queryInvalid(): Boolean = authRepository.getAccountInfo().first().fold(
-        onSuccess = { it.profile == null },
-        onFailure = { it is AppError.Unauthorized }
-    )
+    private suspend fun queryInvalid(account: StoredAccount): Boolean =
+        authRepository.getAccountInfo(account.cookies).first().fold(
+            onSuccess = { it.profile == null },
+            onFailure = { it is AppError.Unauthorized }
+        )
 
-    private suspend fun expireLocked(onExpired: suspend () -> Unit): UserProfile? {
-        val activeUid = userPreferences.activeUid.first() ?: return null
-        val expiredAccount = userPreferences.storedAccounts.first()
-            .firstOrNull { it.uid == activeUid }
-        val expiredProfile = expiredAccount?.toUserProfile()
-            ?: userPreferences.userProfile.first()
-            ?: UserProfile(uid = activeUid, nickname = "", avatarUrl = "")
-
-        AppLogger.w(TAG, "账户会话已失效，移除失效账户 uid=$activeUid")
+    private suspend fun expireLocked(expired: StoredAccount, onExpired: suspend () -> Unit) {
+        val wasActive =
+            userPreferences.activeAccountOf(MusicPlatform.NETEASE).first()?.accountId == expired.accountId
+        // 校验期间账号已退出或重新登录，结果作废
+        if (!userPreferences.removeAccountIfCurrent(expired)) return
+        AppLogger.w(TAG, "账户会话已失效，已移除 uid=${expired.uid}")
+        val nextAccount = userPreferences.activeAccountOf(MusicPlatform.NETEASE).first()
         // 后台网易账号失效不打断其他平台的播放
-        if (userPreferences.currentPlatform.first() == MusicPlatform.NETEASE) {
+        if (wasActive && userPreferences.currentPlatform.first() == MusicPlatform.NETEASE) {
             playbackControllerProvider()?.stopAndClearForAccountChange()
         }
-        // 必须在 removeAccount 前调用 logout，保证请求仍携带即将失效的账户凭据且不误注销回落账户
-        runCatching { authRepository.logout().first() }
-        val nextUid = userPreferences.removeAccount(activeUid)
-        clearNeteaseCacheScopes(activeUid, nextUid)
-
-        val nextAccount = if (nextUid != null) {
-            userPreferences.storedAccounts.first().firstOrNull { it.uid == nextUid }
-        } else {
-            null
+        clearNeteaseCacheScopes(expired.uid, nextAccount?.uid.takeIf { wasActive })
+        if (wasActive) {
+            AccountEvents.notifySwitched(
+                previousUid = expired.uid,
+                currentUid = nextAccount?.uid,
+                reason = AccountSwitchReason.EXPIRED
+            )
+            AccountEvents.notifyPlatformSwitched(
+                platform = MusicPlatform.NETEASE,
+                previousAccountId = expired.accountId,
+                currentAccountId = nextAccount?.accountId,
+                reason = AccountSwitchReason.EXPIRED
+            )
         }
-        val nextProfile = nextAccount?.toUserProfile()
-        AccountEvents.notifySwitched(
-            previousUid = activeUid,
-            currentUid = nextProfile?.uid,
-            reason = AccountSwitchReason.EXPIRED
-        )
-        AccountEvents.notifyPlatformSwitched(
-            platform = MusicPlatform.NETEASE,
-            previousAccountId = AccountId.netease(activeUid),
-            currentAccountId = nextProfile?.uid?.let { AccountId.netease(it) },
-            reason = AccountSwitchReason.EXPIRED
-        )
         _expiredNotices.tryEmit(
             ExpiredAccountNotice(
-                expiredProfile = expiredProfile,
-                nextProfile = nextProfile
+                expiredProfile = expired.toUserProfile(),
+                nextProfile = nextAccount?.toUserProfile(),
+                wasActive = wasActive
             )
         )
-        if (expiredAccount != null) {
-            _platformExpiredNotices.tryEmit(
-                PlatformExpiredAccountNotice(
-                    platform = MusicPlatform.NETEASE,
-                    expiredAccount = expiredAccount,
-                    nextAccount = nextAccount
-                )
+        _platformExpiredNotices.tryEmit(
+            PlatformExpiredAccountNotice(
+                platform = MusicPlatform.NETEASE,
+                expiredAccount = expired,
+                nextAccount = nextAccount,
+                wasActive = wasActive
             )
-        }
+        )
         onExpired()
-        return nextProfile
+        runCatching { authRepository.logout(expired.cookies).first() }
     }
 
-    private suspend fun refreshIfDue() {
-        if (nowMs() - userPreferences.lastLoginRefreshAt.first() < REFRESH_INTERVAL_MS) return
-        authRepository.refreshLogin().first()
+    private suspend fun refreshIfDue(account: StoredAccount) {
+        if (nowMs() - account.lastLoginRefreshAt < REFRESH_INTERVAL_MS) return
+        authRepository.refreshLogin(account.cookies).first()
             .onSuccess { headers ->
-                val merged = mergeCookies(userPreferences.cookies.first(), headers)
-                // 刷新响应异常时不覆盖现有会话
-                if (merged.contains("$SESSION_COOKIE=")) {
-                    userPreferences.saveCookies(merged)
-                    userPreferences.saveLastLoginRefreshAt(nowMs())
+                userPreferences.updateAccount(account) {
+                    val merged = mergeCookies(it.cookies, headers)
+                    // 刷新响应异常时不覆盖现有会话
+                    if (merged.contains("$SESSION_COOKIE=")) {
+                        it.copy(cookies = merged, lastLoginRefreshAt = nowMs())
+                    } else {
+                        it
+                    }
                 }
             }
             .onFailure { AppLogger.w(TAG, "登录续期失败", it) }
@@ -375,25 +409,4 @@ class SessionMonitor(
             cache.clearScope(AccountId.netease(uid).canonical)
         }
     }
-}
-
-// 判定酷狗异常是否为“服务端明确拒绝 token / 登录态失效”；网络波动与风控挑战不在此列，避免误踢账号
-internal fun isExplicitKugouTokenInvalid(error: Throwable?): Boolean {
-    if (error == null) return false
-    if (error is AppError.Unauthorized) return true
-    if (error is KugouRiskException || error is AppError.NetworkError || error is AppError.RiskControl) return false
-    if (error is AppError.BizError) {
-        if (error.code in KUGOU_EXPLICIT_TOKEN_INVALID_CODES) return true
-        val msg = error.rawMsg.orEmpty().lowercase()
-        val hasTokenInvalidWord = msg.contains("token") &&
-            (msg.contains("无效") || msg.contains("过期") || msg.contains("失效") ||
-                msg.contains("invalid") || msg.contains("expired"))
-        if (hasTokenInvalidWord) return true
-        if (msg.contains("登录已失效") || msg.contains("登录过期") ||
-            msg.contains("请重新登录") || msg.contains("请先登录")
-        ) {
-            return true
-        }
-    }
-    return false
 }

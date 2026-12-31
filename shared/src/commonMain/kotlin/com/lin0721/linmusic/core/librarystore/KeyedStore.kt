@@ -11,11 +11,13 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -33,6 +35,8 @@ private data class DiskEnvelope<V>(
 class KeyedStore<K : Any, V : Any>(
     private val serializer: KSerializer<V>,
     private val diskKey: (K) -> String,
+    // 数据所属账号的缓存目录
+    private val diskScope: suspend (K) -> String,
     private val fetcher: suspend (K) -> Result<V>,
     private val merge: (old: V, new: V) -> V = { _, new -> new },
     private val metadataCache: MetadataCache? = null,
@@ -208,6 +212,7 @@ class KeyedStore<K : Any, V : Any>(
         startEpoch: Long,
         startedDirtyVersion: Long?
     ): Result<V> {
+        val self = currentCoroutineContext().job
         var settled = false
         try {
             val result = try {
@@ -221,6 +226,8 @@ class KeyedStore<K : Any, V : Any>(
             val fetchedTime = nowMs()
             val shouldReRunDirty = synchronized(stateLock) {
                 settled = true
+                // 须先于发布移除，否则看到新数据后发起的刷新会并入本次已结束的请求
+                removeInFlightLocked(key, self)
                 if (epoch != startEpoch) return@synchronized false
                 entry.isRefreshing = false
                 result.fold(
@@ -255,13 +262,18 @@ class KeyedStore<K : Any, V : Any>(
             return result
         } finally {
             synchronized(stateLock) {
-                inFlightRefreshes.remove(key)
+                removeInFlightLocked(key, self)
                 if (!settled && epoch == startEpoch && entry.isRefreshing) {
                     entry.isRefreshing = false
                     publishLocked(entry)
                 }
             }
         }
+    }
+
+    // 清空内存后同键可能已有新请求，只移除自己的记录
+    private fun removeInFlightLocked(key: K, job: Job) {
+        if (inFlightRefreshes[key] === job) inFlightRefreshes.remove(key)
     }
 
     // 只标记过期、不立即请求，下次 observe 或 refresh 时才拉取；用于高频触发的场景
@@ -523,10 +535,12 @@ class KeyedStore<K : Any, V : Any>(
         var job: Job? = null
         job = scope.launch(ioDispatcher) {
             try {
+                // 先定目录再等去抖，等待期间切换账号也不会写进新账号目录
+                val cacheScope = diskScope(key)
                 if (diskWriteDebounceMs > 0L) delay(diskWriteDebounceMs)
                 val stillValid = synchronized(stateLock) { epoch == writeEpoch }
                 if (!stillValid) return@launch
-                cache.write(diskKey(key), envelopeSerializer, DiskEnvelope(data, fetchedAt))
+                cache.write(diskKey(key), envelopeSerializer, DiskEnvelope(data, fetchedAt), scope = cacheScope)
             } finally {
                 synchronized(stateLock) {
                     if (diskWriteJobs[key] === job) {
@@ -541,7 +555,7 @@ class KeyedStore<K : Any, V : Any>(
     private suspend fun readDiskIfAvailable(key: K): DiskEnvelope<V>? {
         val cache = metadataCache ?: return null
         return withContext(ioDispatcher) {
-            cache.read(diskKey(key), envelopeSerializer)
+            cache.read(diskKey(key), envelopeSerializer, scope = diskScope(key))
         }
     }
 

@@ -23,7 +23,14 @@ import com.lin0721.linmusic.core.network.toUserMessage
 import com.lin0721.linmusic.core.platform.AccountId
 import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.core.platform.PlatformMessages
+import com.lin0721.linmusic.core.platform.PlatformSpecialIds
 import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.platform.observeActiveAccounts
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.platform.UnifiedArtist
 import com.lin0721.linmusic.core.platform.toDeterministicLegacyId
 import com.lin0721.linmusic.core.platform.repository.PlatformAlbumRouter
@@ -50,6 +57,7 @@ import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.userartist.UserArtistRepository
 import com.lin0721.linmusic.core.userplaylist.UserPlaylist
 import com.lin0721.linmusic.core.userplaylist.UserPlaylistRepository
+import com.lin0721.linmusic.core.userplaylist.isPlaylistTopLimitReached
 import com.lin0721.linmusic.feature.artist.data.ArtistRepository
 import com.lin0721.linmusic.feature.create.data.CreateRepository
 import com.lin0721.linmusic.feature.create.data.playlistPrivacyOf
@@ -57,6 +65,7 @@ import com.lin0721.linmusic.feature.library.data.AlbumSubItem
 import com.lin0721.linmusic.feature.library.data.LibraryPreferences
 import com.lin0721.linmusic.feature.library.data.LibraryRepository
 import com.lin0721.linmusic.feature.playlist.data.PlaylistRepository
+import com.lin0721.linmusic.feature.playlist.domain.PlaylistQueueLoader
 import com.lin0721.linmusic.feature.playlist.domain.UpdatePlaylistCoverUseCase
 import com.lin0721.linmusic.feature.recent.data.RecentRepository
 import com.lin0721.linmusic.feature.recent.domain.RecentPlaylist
@@ -68,7 +77,6 @@ import java.text.Collator
 import java.util.Locale
 
 private const val TAG = "LibraryViewModel"
-const val KUGOU_RECENT_PLAYLIST_ID = "kugou_recent"
 
 // 中文排序用 Collator 而非裸字符串比较，Android 上 Locale.CHINA 的默认强度即按拼音排序
 private val zhCollator: Collator = Collator.getInstance(Locale.CHINA)
@@ -92,8 +100,12 @@ data class LibraryItem(
     val lastPlayTime: Long = 0,
     val platform: MusicPlatform = MusicPlatform.NETEASE,
     val entityId: String = id,
-    val overlayLikedHeart: Boolean = false
+    val overlayLikedHeart: Boolean = false,
+    val overlayRankIcon: Boolean = false
 )
+
+// 听歌排行封面取近一周排行第一首，type 取值同 loadUserRecord
+private const val RANK_COVER_RECORD_TYPE = 1
 
 enum class LibraryFilter {
     PLAYLIST, ALBUM, ARTIST
@@ -136,6 +148,8 @@ class LibraryViewModel(
     private val playbackPreferences: PlaybackPreferences? = null
 ) : ViewModel() {
 
+    private val playlistQueueLoader = PlaylistQueueLoader(playlistRepository, platformPlaylistRouter)
+
     private val listStore: LibraryListStore by lazy {
         libraryListStore ?: LibraryListStore(
             userPlaylistRepository = userPlaylistRepository,
@@ -151,6 +165,7 @@ class LibraryViewModel(
     // 置顶与自定义顺序按账户存，切换账户时重新读取
     private var prefsUid: Long? = null
     private val _pinnedIds = MutableStateFlow<Set<String>>(emptySet())
+    private val pinSyncingIds = mutableSetOf<String>()
 
     private val _uiState = MutableStateFlow<LibraryUiState>(LibraryUiState.Loading)
     val uiState: StateFlow<LibraryUiState> = _uiState.asStateFlow()
@@ -164,17 +179,20 @@ class LibraryViewModel(
         initialValue = null
     )
 
-    val kugouAccount: StateFlow<StoredAccount?> = userPreferences.activeAccountOf(MusicPlatform.KUGOU).stateIn(
+    private val platformEnablement: PlatformEnablement = PlatformEnablement(settingsPreferences)
+
+    val enabledPlatforms: StateFlow<Set<MusicPlatform>> = platformEnablement.observeEnabledPlatforms().stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = null
+        started = SharingStarted.Eagerly,
+        initialValue = BrowsablePlatforms.toSet()
     )
 
-    val isKugouEnabled: StateFlow<Boolean> = (settingsPreferences?.kugouPlatformEnabled ?: flowOf(true)).stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = true
-    )
+    val platformAccounts: StateFlow<Map<MusicPlatform, StoredAccount?>> =
+        userPreferences.observeActiveAccounts(BrowsablePlatforms).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
 
     val currentPlatform: StateFlow<MusicPlatform> = userPreferences.currentPlatform.stateIn(
         scope = viewModelScope,
@@ -182,16 +200,13 @@ class LibraryViewModel(
         initialValue = MusicPlatform.NETEASE
     )
 
-    val browsePlatform: StateFlow<MusicPlatform> = combine(
-        userPreferences.currentPlatform,
-        settingsPreferences?.kugouPlatformEnabled ?: flowOf(true)
-    ) { platform, kugouEnabled ->
-        if (platform == MusicPlatform.KUGOU && !kugouEnabled) MusicPlatform.NETEASE else platform
-    }.distinctUntilChanged().stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = MusicPlatform.NETEASE
-    )
+    val browsePlatform: StateFlow<MusicPlatform> = platformEnablement
+        .observeEffectivePlatform(userPreferences.currentPlatform)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = MusicPlatform.NETEASE
+        )
 
     // null 表示未筛选（默认展示全部），仅在用户点击某个分类胶囊后才收窄为对应类型
     private val _selectedFilter = MutableStateFlow<LibraryFilter?>(null)
@@ -222,6 +237,7 @@ class LibraryViewModel(
     private var latestUnifiedEntries: Map<PlaylistId, List<PlaylistUnifiedEntry>> = emptyMap()
     private var latestCoverMeta: Map<PlaylistId, PlaylistCoverMeta> = emptyMap()
     private val recentPlayTimesFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val rankCoverFlow = MutableStateFlow("")
     private val kugouRecentCoverFlow = MutableStateFlow("")
 
     init {
@@ -229,14 +245,18 @@ class LibraryViewModel(
             combine(
                 userPreferences.currentPlatform,
                 userPreferences.userProfile,
-                userPreferences.activeAccountOf(MusicPlatform.KUGOU),
-                settingsPreferences?.kugouPlatformEnabled ?: flowOf(true)
-            ) { currentPlatform, neteaseProfile, kugouAcc, kugouEnabled ->
-                val effectiveKugou = if (kugouEnabled) kugouAcc else null
-                Triple(currentPlatform, neteaseProfile, effectiveKugou)
+                userPreferences.observeActiveAccounts(ExternalBrowsablePlatforms),
+                platformEnablement.observeEnabledPlatforms()
+            ) { currentPlatform, neteaseProfile, accounts, enabled ->
+                val effectiveExternal = if (currentPlatform.usesPlatformRepository && currentPlatform in enabled) {
+                    accounts[currentPlatform]
+                } else {
+                    null
+                }
+                Triple(currentPlatform, neteaseProfile, effectiveExternal)
             }.distinctUntilChanged().collect { (currentPlatform, profile, effectiveKugouAcc) ->
                 val activeProfile = if (currentPlatform == MusicPlatform.NETEASE) profile else null
-                val activeKugou = if (currentPlatform == MusicPlatform.KUGOU) effectiveKugouAcc else null
+                val activeKugou = if (currentPlatform.usesPlatformRepository) effectiveKugouAcc else null
                 if (activeProfile != null || activeKugou != null) {
                     val newPrefsUid = activeProfile?.uid ?: activeKugou?.uid
                     if (newPrefsUid != null && prefsUid != newPrefsUid) {
@@ -334,6 +354,9 @@ class LibraryViewModel(
     private fun getPinnedIdsFromPrefs(): Set<String> =
         prefsUid?.let { libraryPreferences.pinnedIds(it) } ?: emptySet()
 
+    private fun getLocalOnlyPinnedIdsFromPrefs(): Set<String> =
+        prefsUid?.let { libraryPreferences.localOnlyPinnedIds(it) } ?: emptySet()
+
     private fun savePinnedIdsToPrefs(ids: Set<String>) {
         prefsUid?.let { libraryPreferences.setPinnedIds(it, ids) }
     }
@@ -383,7 +406,7 @@ class LibraryViewModel(
             return AccountId.netease(uid)
         }
         val kugouKey = lastLoadedKugouKey
-        if (lastLoadedPlatform == MusicPlatform.KUGOU && kugouKey != null) {
+        if (lastLoadedPlatform?.usesPlatformRepository == true && kugouKey != null) {
             return AccountId.parseOrNull(kugouKey)
         }
         return null
@@ -395,18 +418,19 @@ class LibraryViewModel(
     ) {
         val accountKey = when {
             profile != null -> "netease:${profile.uid}"
-            kugouAccount != null -> "kugou:${kugouAccount.accountId.canonical}"
+            kugouAccount != null -> "${kugouAccount.platform.key}:${kugouAccount.accountId.canonical}"
             else -> return
         }
         if (observedAccountKey == accountKey && libraryLoadJob?.isActive == true) {
             return
         }
         observedAccountKey = accountKey
-        lastLoadedPlatform = if (profile != null) MusicPlatform.NETEASE else MusicPlatform.KUGOU
+        lastLoadedPlatform = if (profile != null) MusicPlatform.NETEASE else kugouAccount?.platform
         lastLoadedUid = profile?.uid
         lastLoadedKugouKey = kugouAccount?.accountId?.canonical
         lastToastedArtistsError = null
         recentPlayTimesFlow.value = emptyMap()
+        rankCoverFlow.value = ""
         kugouRecentCoverFlow.value = ""
 
         libraryLoadJob?.cancel()
@@ -418,20 +442,25 @@ class LibraryViewModel(
                         .getOrNull()?.getOrNull().orEmpty()
                     recentPlayTimesFlow.value = recent.associate { it.id.toString() to it.playTime }
                 }
+                launch {
+                    val records = runCatchingCancellable { libraryRepository.getUserRecord(profile.uid, RANK_COVER_RECORD_TYPE).first() }
+                        .getOrNull()?.getOrNull().orEmpty()
+                    rankCoverFlow.value = records.firstOrNull()?.track?.al?.picUrl.orEmpty()
+                }
                 combine(
                     listStore.observeUserPlaylists(accountId),
                     listStore.observeFavoriteArtists(accountId),
                     listStore.observeCollectedAlbums(accountId),
                     listStore.observeUserSubcount(accountId),
-                    combine(recentPlayTimesFlow, AppI18n.stringsFlow) { recentPlayTimes, _ -> recentPlayTimes }
-                ) { playlistsSnap, artistsSnap, albumsSnap, subcountSnap, recentPlayTimes ->
-                    NeteaseLibrarySnapshotBundle(playlistsSnap, artistsSnap, albumsSnap, subcountSnap, recentPlayTimes)
+                    combine(recentPlayTimesFlow, rankCoverFlow, AppI18n.stringsFlow) { recentPlayTimes, rankCover, _ -> recentPlayTimes to rankCover }
+                ) { playlistsSnap, artistsSnap, albumsSnap, subcountSnap, (recentPlayTimes, rankCover) ->
+                    NeteaseLibrarySnapshotBundle(playlistsSnap, artistsSnap, albumsSnap, subcountSnap, recentPlayTimes, rankCover)
                 }.collect { bundle ->
                     applyNeteaseSnapshots(profile, bundle)
                 }
             } else if (kugouAccount != null) {
                 val accountId = kugouAccount.accountId
-                if (platformLibraryRouter != null) {
+                if (platformLibraryRouter != null && PlatformSpecialIds.recentPlaylistId(accountId.platform) != null) {
                     launch {
                         val cover = runCatchingCancellable {
                             platformLibraryRouter.getUserRecord(accountId, 0).first().getOrNull()
@@ -442,19 +471,25 @@ class LibraryViewModel(
                 }
                 val kugouPlayTimesFlow = if (playbackPreferences != null) {
                     playbackPreferences.recentPlaylists.map { list ->
-                        extractKugouPlayTimes(list, accountId.canonical)
+                        extractKugouPlayTimes(list, accountId.canonical, accountId.platform)
                     }
                 } else {
                     flowOf(emptyMap())
                 }
+                val albumsSnapFlow: Flow<Snapshot<List<UnifiedCollectedAlbum>>?> =
+                    if (accountId.platform == MusicPlatform.QQ) {
+                        listStore.observeCollectedAlbums(accountId)
+                    } else {
+                        flowOf(null)
+                    }
                 combine(
                     listStore.observeUserPlaylists(accountId),
                     listStore.observeFavoriteArtists(accountId),
+                    albumsSnapFlow,
                     kugouRecentCoverFlow,
-                    kugouPlayTimesFlow,
-                    AppI18n.stringsFlow
-                ) { playlistsSnap, artistsSnap, recentCover, recentPlayTimes, _ ->
-                    KugouLibrarySnapshotBundle(playlistsSnap, artistsSnap, recentCover, recentPlayTimes)
+                    combine(kugouPlayTimesFlow, AppI18n.stringsFlow) { playTimes, _ -> playTimes }
+                ) { playlistsSnap, artistsSnap, albumsSnap, recentCover, recentPlayTimes ->
+                    KugouLibrarySnapshotBundle(playlistsSnap, artistsSnap, recentCover, recentPlayTimes, albumsSnap)
                 }.collect { bundle ->
                     applyKugouSnapshots(kugouAccount, bundle)
                 }
@@ -464,26 +499,29 @@ class LibraryViewModel(
 
     private fun extractKugouPlayTimes(
         list: List<com.lin0721.linmusic.core.player.LocalRecentPlaylist>,
-        accountKey: String
+        accountKey: String,
+        platform: MusicPlatform = AccountId.parseOrNull(accountKey)?.platform ?: MusicPlatform.KUGOU
     ): Map<String, Long> = list
         .asSequence()
-        .filter { it.platform == MusicPlatform.KUGOU && (it.accountKey == null || it.accountKey == accountKey) }
+        .filter { it.platform == platform && (it.accountKey == null || it.accountKey == accountKey) }
         .filter { it.kind == PlaySource.Kind.PLAYLIST }
-        .associate { PlaylistId.of(MusicPlatform.KUGOU, it.effectiveRawId).canonical to it.playTime }
+        .associate { PlaylistId.of(platform, it.effectiveRawId).canonical to it.playTime }
 
     private data class NeteaseLibrarySnapshotBundle(
         val playlists: Snapshot<List<UnifiedUserPlaylist>>,
         val artists: Snapshot<List<UnifiedArtist>>,
         val albums: Snapshot<List<UnifiedCollectedAlbum>>,
         val subcount: Snapshot<UnifiedUserSubcount>,
-        val recentPlayTimes: Map<String, Long>
+        val recentPlayTimes: Map<String, Long>,
+        val rankCoverUrl: String = ""
     )
 
     private data class KugouLibrarySnapshotBundle(
         val playlists: Snapshot<List<UnifiedUserPlaylist>>,
         val artists: Snapshot<List<UnifiedArtist>>,
         val recentCover: String,
-        val recentPlayTimes: Map<String, Long> = emptyMap()
+        val recentPlayTimes: Map<String, Long> = emptyMap(),
+        val albums: Snapshot<List<UnifiedCollectedAlbum>>? = null
     )
 
     private suspend fun applyNeteaseSnapshots(
@@ -525,7 +563,13 @@ class LibraryViewModel(
                 .map { it.id.rawId }
                 .toSet()
             val currentLocalPinned = getPinnedIdsFromPrefs()
-            val updatedPinned = (currentLocalPinned - ownedPlaylistIds) + cloudPinnedIds
+            val savedLocalOnly = getLocalOnlyPinnedIdsFromPrefs()
+            // 已删除或已在云端置顶的不再单独记为本机置顶
+            val localOnlyPinned = savedLocalOnly.intersect(ownedPlaylistIds) - cloudPinnedIds
+            if (localOnlyPinned != savedLocalOnly) {
+                prefsUid?.let { libraryPreferences.setLocalOnlyPinnedIds(it, localOnlyPinned) }
+            }
+            val updatedPinned = (currentLocalPinned - ownedPlaylistIds) + cloudPinnedIds + localOnlyPinned
             if (_pinnedIds.value != updatedPinned) {
                 _pinnedIds.value = updatedPinned
                 savePinnedIdsToPrefs(updatedPinned)
@@ -568,7 +612,7 @@ class LibraryViewModel(
             id = "-2",
             title = libStrings.listenRankTitle,
             subtitle = libStrings.listenRankSubtitle,
-            coverUrl = "",
+            coverUrl = bundle.rankCoverUrl,
             type = LibraryItemType.PLAYLIST,
             updateTime = 0L,
             trackCount = 0,
@@ -577,7 +621,8 @@ class LibraryViewModel(
             isOwnedByMe = true,
             lastPlayTime = bundle.recentPlayTimes["-2"] ?: 0L,
             platform = MusicPlatform.NETEASE,
-            entityId = "-2"
+            entityId = "-2",
+            overlayRankIcon = bundle.rankCoverUrl.isNotBlank()
         )
         if (mappedPlaylists.isNotEmpty()) {
             mappedPlaylists.add(1, recordPlaylist)
@@ -652,10 +697,13 @@ class LibraryViewModel(
     ) {
         val playlists = bundle.playlists.data
         val artists = bundle.artists.data
-        val isRefreshing = bundle.playlists.isRefreshing || bundle.artists.isRefreshing
+        val albums = bundle.albums?.data
+        val isRefreshing = bundle.playlists.isRefreshing ||
+            bundle.artists.isRefreshing ||
+            bundle.albums?.isRefreshing == true
 
-        if (playlists == null && artists == null) {
-            val firstError = bundle.playlists.error ?: bundle.artists.error
+        if (playlists == null && artists == null && albums == null) {
+            val firstError = bundle.playlists.error ?: bundle.artists.error ?: bundle.albums?.error
             if (firstError != null && !isRefreshing) {
                 _uiState.value = LibraryUiState.Error(firstError.toUserMessage(resourceProvider))
             } else {
@@ -693,30 +741,33 @@ class LibraryViewModel(
                 isLikedSongs = playlist.isLikedPlaylist || (index == 0 && !playlist.isCollected),
                 isOwnedByMe = !playlist.isCollected,
                 lastPlayTime = bundle.recentPlayTimes[playlist.id.canonical] ?: 0L,
-                platform = MusicPlatform.KUGOU,
+                platform = playlist.id.platform,
                 entityId = playlist.id.canonical
             )
         }.toMutableList()
 
         val libStrings = AppI18n.current.library
-        val kugouRecentItem = LibraryItem(
-            id = KUGOU_RECENT_PLAYLIST_ID,
-            title = libStrings.recentPlayTitle,
-            subtitle = libStrings.recentPlaySubtitle,
-            coverUrl = bundle.recentCover,
-            type = LibraryItemType.PLAYLIST,
-            updateTime = 0L,
-            trackCount = 0,
-            playCount = 0L,
-            isLikedSongs = false,
-            isOwnedByMe = true,
-            platform = MusicPlatform.KUGOU,
-            entityId = KUGOU_RECENT_PLAYLIST_ID
-        )
-        if (mappedKugouPlaylists.isNotEmpty()) {
-            mappedKugouPlaylists.add(1, kugouRecentItem)
-        } else {
-            mappedKugouPlaylists.add(kugouRecentItem)
+        val recentId = PlatformSpecialIds.recentPlaylistId(kugouAccount.platform)
+        if (recentId != null) {
+            val recentItem = LibraryItem(
+                id = recentId,
+                title = libStrings.recentPlayTitle,
+                subtitle = libStrings.recentPlaySubtitle,
+                coverUrl = bundle.recentCover,
+                type = LibraryItemType.PLAYLIST,
+                updateTime = 0L,
+                trackCount = 0,
+                playCount = 0L,
+                isLikedSongs = false,
+                isOwnedByMe = true,
+                platform = kugouAccount.platform,
+                entityId = recentId
+            )
+            if (mappedKugouPlaylists.isNotEmpty()) {
+                mappedKugouPlaylists.add(1, recentItem)
+            } else {
+                mappedKugouPlaylists.add(recentItem)
+            }
         }
 
         val mappedKugouArtists = artists.orEmpty().mapNotNull { artist ->
@@ -728,8 +779,22 @@ class LibraryViewModel(
                 coverUrl = artist.avatarUrl.ifBlank { artist.picUrl },
                 type = LibraryItemType.ARTIST,
                 updateTime = 0L,
-                platform = MusicPlatform.KUGOU,
+                platform = kugouAccount.platform,
                 entityId = canonicalId
+            )
+        }
+
+        val mappedAlbums = albums.orEmpty().map { album ->
+            LibraryItem(
+                id = album.id.canonical,
+                title = album.name,
+                subtitle = libStrings.albumSubtitleWithArtists(album.artists.joinToString(" • ") { it.name }),
+                coverUrl = album.coverUrl,
+                type = LibraryItemType.ALBUM,
+                updateTime = album.subTimeMs,
+                trackCount = album.size,
+                platform = album.id.platform,
+                entityId = album.id.canonical
             )
         }
 
@@ -742,7 +807,7 @@ class LibraryViewModel(
         val prevSuccess = _uiState.value as? LibraryUiState.Success
         val combinedItems = mergeOrderedIfEqual(
             prevSuccess?.allItems.orEmpty(),
-            mappedKugouPlaylists + mappedKugouArtists
+            mappedKugouPlaylists + mappedKugouArtists + mappedAlbums
         ) { it.id }
 
         _uiState.update { state ->
@@ -751,7 +816,7 @@ class LibraryViewModel(
                 filteredItems = (state as? LibraryUiState.Success)?.filteredItems ?: emptyList(),
                 artistCount = mappedKugouArtists.size,
                 playlistCount = playlistList.size,
-                albumCount = 0,
+                albumCount = mappedAlbums.size,
                 kugouPlaylistCount = playlistList.size,
                 kugouArtistCount = mappedKugouArtists.size
             )
@@ -771,9 +836,9 @@ class LibraryViewModel(
             } else {
                 null
             }
-            val kugouEnabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
-            val effectiveKugouAcc = if (targetPlatform == MusicPlatform.KUGOU && kugouEnabled) {
-                kugouAccountOverride ?: kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+            val platformEnabled = platformEnablement.isEnabled(targetPlatform)
+            val effectiveKugouAcc = if (targetPlatform.usesPlatformRepository && platformEnabled) {
+                kugouAccountOverride ?: platformAccounts.value[targetPlatform] ?: userPreferences.activeAccountOf(targetPlatform).first()
             } else {
                 null
             }
@@ -866,8 +931,8 @@ class LibraryViewModel(
     }
 
     private fun resolvePlaylistItemCover(item: LibraryItem): LibraryItem {
-        return when (item.platform) {
-            MusicPlatform.NETEASE -> {
+        return when {
+            item.platform == MusicPlatform.NETEASE -> {
                 val meta = rawNeteaseMeta[item.id] ?: return item
                 val numericId = item.id.toLongOrNull() ?: return item
                 val pid = PlaylistId.netease(numericId)
@@ -889,7 +954,7 @@ class LibraryViewModel(
                 )
                 item.copy(coverUrl = resolved.coverUrl, overlayLikedHeart = resolved.overlayLikedHeart)
             }
-            MusicPlatform.KUGOU -> {
+            item.platform.usesPlatformRepository -> {
                 val meta = rawKugouMeta[item.entityId] ?: return item
                 val pid = PlaylistId.parseOrNull(item.entityId) ?: return item
                 val resolved = PlaylistCoverResolver.resolveKugouListCover(
@@ -909,11 +974,12 @@ class LibraryViewModel(
     // 监听歌单播放事件后刷新最近播放时间，并触发列表重排
     private suspend fun refreshRecentPlaylists() {
         val current = _uiState.value as? LibraryUiState.Success ?: return
-        if (lastLoadedPlatform == MusicPlatform.KUGOU) {
+        val loadedPlatform = lastLoadedPlatform
+        if (loadedPlatform?.usesPlatformRepository == true) {
             val kugouKey = lastLoadedKugouKey
             val kugouAcc = kugouKey?.let(AccountId::parseOrNull)
-                ?: kugouAccount.value?.accountId
-                ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()?.accountId
+                ?: platformAccounts.value[loadedPlatform]?.accountId
+                ?: userPreferences.activeAccountOf(loadedPlatform).first()?.accountId
             val recentPlayTimes = if (playbackPreferences != null && kugouAcc != null) {
                 runCatchingCancellable {
                     extractKugouPlayTimes(playbackPreferences.recentPlaylists.first(), kugouAcc.canonical)
@@ -921,7 +987,8 @@ class LibraryViewModel(
             } else {
                 emptyMap()
             }
-            val recentCover = if (platformLibraryRouter != null && kugouAcc != null) {
+            val recentId = PlatformSpecialIds.recentPlaylistId(loadedPlatform)
+            val recentCover = if (recentId != null && platformLibraryRouter != null && kugouAcc != null) {
                 runCatchingCancellable {
                     platformLibraryRouter.getUserRecord(kugouAcc, 0).first().getOrNull()
                         ?.firstOrNull()?.track?.let { it.coverUrl.ifBlank { it.album?.coverUrl.orEmpty() } }
@@ -932,7 +999,7 @@ class LibraryViewModel(
             if (recentCover.isNotBlank()) kugouRecentCoverFlow.value = recentCover
             var changed = false
             val updatedAll = current.allItems.map { item ->
-                if (item.entityId == KUGOU_RECENT_PLAYLIST_ID && recentCover.isNotBlank() && recentCover != item.coverUrl) {
+                if (recentId != null && item.entityId == recentId && recentCover.isNotBlank() && recentCover != item.coverUrl) {
                     changed = true
                     item.copy(coverUrl = recentCover)
                 } else {
@@ -968,77 +1035,100 @@ class LibraryViewModel(
     }
 
     fun togglePin(itemId: String) {
-        val currentPinned = _pinnedIds.value.toMutableSet()
-        val willPin = !currentPinned.contains(itemId)
-        if (willPin) {
-            currentPinned.add(itemId)
-        } else {
-            currentPinned.remove(itemId)
-        }
-        _pinnedIds.value = currentPinned
-        savePinnedIdsToPrefs(currentPinned)
-        applyFilterAndSort()
+        if (itemId in pinSyncingIds) return
+        val item = (_uiState.value as? LibraryUiState.Success)?.allItems?.firstOrNull { it.id == itemId } ?: return
+        val uid = prefsUid
+        val willPin = itemId !in _pinnedIds.value
+        val target = if (itemId in getLocalOnlyPinnedIdsFromPrefs()) null else cloudPinTarget(item)
+        setPinnedLocally(uid, itemId, willPin)
 
-        val item = (_uiState.value as? LibraryUiState.Success)?.allItems?.firstOrNull { it.id == itemId }
-        val title = item?.title
-        if (title != null) {
-            viewModelScope.launch {
-                val libStrings = AppI18n.current.library
-                _toastEvent.emit(if (willPin) libStrings.toastPinned(title) else libStrings.toastUnpinned(title))
-            }
-        }
-
-        val playlistId = itemId.toLongOrNull()
-        if (playlistId != null && playlistId > 0 && item?.type == LibraryItemType.PLAYLIST) {
-            if (item.isOwnedByMe) {
-                val uid = lastLoadedUid ?: userProfile.value?.uid
-                viewModelScope.launch {
-                    val result = if (uid != null) {
-                        listStore.setPlaylistTop(
-                            AccountId.netease(uid),
-                            PlaylistId.netease(playlistId),
-                            willPin
-                        ) { userPlaylistRepository.setPlaylistTop(playlistId, willPin).first() }
-                    } else {
-                        userPlaylistRepository.setPlaylistTop(playlistId, willPin).first()
-                    }
-                    result.onSuccess {
-                        syncPlaylistOrderToCloud()
-                    }.onFailure { e ->
-                        AppLogger.w(TAG, "云端歌单置顶状态同步失败", e)
-                        _toastEvent.emit(e.toUserMessage(resourceProvider))
-                    }
-                }
-            } else {
+        if (target == null) {
+            viewModelScope.launch { emitPinToast(item.title, willPin) }
+            if (item.platform == MusicPlatform.NETEASE && item.type == LibraryItemType.PLAYLIST && !item.isOwnedByMe) {
                 syncPlaylistOrderToCloud()
             }
-        } else if (item?.platform == MusicPlatform.KUGOU &&
-            item.type == LibraryItemType.PLAYLIST &&
-            item.isOwnedByMe &&
-            item.entityId != KUGOU_RECENT_PLAYLIST_ID
-        ) {
-            val kugouPid = PlaylistId.parseOrNull(item.entityId)
-            val kugouAcc = kugouAccount.value
-            if (kugouPid != null && kugouPid.rawId.toLongOrNull() != null && platformLibraryRouter != null) {
-                viewModelScope.launch {
-                    val result = if (kugouAcc != null) {
-                        listStore.setPlaylistTop(kugouAcc.accountId, kugouPid, willPin) {
-                            platformLibraryRouter.setPlaylistTop(kugouPid, willPin).first()
-                        }
-                    } else {
-                        platformLibraryRouter.setPlaylistTop(kugouPid, willPin).first()
+            return
+        }
+
+        pinSyncingIds += itemId
+        viewModelScope.launch {
+            try {
+                val error = pushPinToCloud(uid, itemId, target, willPin).exceptionOrNull()
+                when {
+                    error == null -> {
+                        if (item.platform == MusicPlatform.NETEASE && prefsUid == uid) syncPlaylistOrderToCloud()
+                        emitPinToast(item.title, willPin)
                     }
-                    result.onFailure { e ->
-                        AppLogger.w(TAG, "酷狗云端歌单置顶同步失败", e)
+                    willPin && error.isPlaylistTopLimitReached() -> {
+                        setPinnedLocally(uid, itemId, true)
+                        _toastEvent.emit(AppI18n.current.library.toastPinnedLocalOnly(item.title))
+                    }
+                    else -> {
+                        AppLogger.w(TAG, "云端歌单置顶状态同步失败", error)
+                        setPinnedLocally(uid, itemId, !willPin)
+                        _toastEvent.emit(error.toUserMessage(resourceProvider))
                     }
                 }
+            } finally {
+                pinSyncingIds -= itemId
             }
         }
     }
 
+    // 返回 null 表示该条目只在本机置顶；QQ 仓库暂不支持置顶歌单
+    private fun cloudPinTarget(item: LibraryItem): PlaylistId? {
+        if (item.type != LibraryItemType.PLAYLIST || !item.isOwnedByMe) return null
+        return when (item.platform) {
+            MusicPlatform.NETEASE -> item.id.toLongOrNull()?.takeIf { it > 0 }?.let { PlaylistId.netease(it) }
+            MusicPlatform.KUGOU -> PlaylistId.parseOrNull(item.entityId)?.takeIf {
+                platformLibraryRouter != null &&
+                    it.rawId.toLongOrNull() != null &&
+                    PlatformSpecialIds.recentPlaylistPlatformOf(item.entityId) == null
+            }
+            else -> null
+        }
+    }
+
+    private suspend fun pushPinToCloud(uid: Long?, itemId: String, target: PlaylistId, pin: Boolean): Result<Unit> {
+        val remoteCall: suspend () -> Result<Unit> = {
+            val neteaseId = target.rawId.toLongOrNull()?.takeIf { target.platform == MusicPlatform.NETEASE }
+            val result = when {
+                neteaseId != null -> userPlaylistRepository.setPlaylistTop(neteaseId, pin).first()
+                platformLibraryRouter != null -> platformLibraryRouter.setPlaylistTop(target, pin).first()
+                else -> Result.failure(IllegalStateException("平台仓库不可用"))
+            }
+            // 须先于列表缓存回滚登记，否则回滚后的快照会清掉本机置顶
+            if (pin && uid != null && result.exceptionOrNull()?.isPlaylistTopLimitReached() == true) {
+                libraryPreferences.setLocalOnlyPinnedIds(uid, libraryPreferences.localOnlyPinnedIds(uid) + itemId)
+            }
+            result
+        }
+        val accountId = activeAccountId()?.takeIf { it.platform == target.platform }
+        return if (accountId != null) listStore.setPlaylistTop(accountId, target, pin, remoteCall) else remoteCall()
+    }
+
+    // 请求期间可能切换账户，按发起时的账户落盘
+    private fun setPinnedLocally(uid: Long?, itemId: String, pinned: Boolean) {
+        if (uid != null) {
+            val saved = libraryPreferences.pinnedIds(uid)
+            libraryPreferences.setPinnedIds(uid, if (pinned) saved + itemId else saved - itemId)
+            val localOnly = libraryPreferences.localOnlyPinnedIds(uid)
+            if (!pinned && itemId in localOnly) libraryPreferences.setLocalOnlyPinnedIds(uid, localOnly - itemId)
+        }
+        if (prefsUid == uid) {
+            _pinnedIds.update { if (pinned) it + itemId else it - itemId }
+            applyFilterAndSort()
+        }
+    }
+
+    private suspend fun emitPinToast(title: String, pinned: Boolean) {
+        val libStrings = AppI18n.current.library
+        _toastEvent.emit(if (pinned) libStrings.toastPinned(title) else libStrings.toastUnpinned(title))
+    }
+
     private fun syncPlaylistOrderToCloud() {
         val state = _uiState.value as? LibraryUiState.Success ?: return
-        val currentPinned = _pinnedIds.value
+        val currentPinned = _pinnedIds.value - getLocalOnlyPinnedIdsFromPrefs()
         val allPlaylists = state.allItems.filter { it.type == LibraryItemType.PLAYLIST }
         val customOrderMap = getCustomPlaylistOrderFromPrefs().mapIndexed { index, id -> id to index }.toMap()
 
@@ -1105,10 +1195,10 @@ class LibraryViewModel(
             return
         }
         viewModelScope.launch {
-            if (platform == MusicPlatform.KUGOU) {
-                val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+            if (platform.usesPlatformRepository) {
+                val enabled = platformEnablement.isEnabled(platform)
                 if (!enabled || platformPlaylistRouter == null) {
-                    _toastEvent.emit(AppI18n.current.library.toastKugouDisabled)
+                    _toastEvent.emit(PlatformMessages.libraryDisabledToast(platform))
                     return@launch
                 }
             }
@@ -1117,7 +1207,7 @@ class LibraryViewModel(
                 return@launch
             }
             router.createPlaylist(platform, name, isPrivate).first().onSuccess { playlist ->
-                val kugouAcc = kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+                val kugouAcc = platformAccounts.value[platform] ?: userPreferences.activeAccountOf(platform).first()
                 if (kugouAcc != null) {
                     listStore.onPlaylistCreated(
                         kugouAcc.accountId,
@@ -1220,6 +1310,15 @@ class LibraryViewModel(
         }
     }
 
+    fun reorderUnpinnedPlaylists(unpinnedOrderedIds: List<String>) {
+        val state = _uiState.value as? LibraryUiState.Success ?: return
+        // 仅本机置顶的歌单在云端仍是普通歌单，保留其原有位置
+        val pinned = _pinnedIds.value - getLocalOnlyPinnedIdsFromPrefs()
+        val pinnedPlaylists = state.allItems.filter { it.type == LibraryItemType.PLAYLIST && it.id in pinned }
+        val unpinnedPlaylists = getPlaylistsForReorder().filter { it.id !in pinned }
+        savePlaylistOrder(pinnedPlaylists + applyPartialOrder(unpinnedPlaylists, unpinnedOrderedIds))
+    }
+
     // 拖拽调整排序页的初始顺序：沿用已保存的自定义顺序，未纳入过的条目排在最前面
     fun getPlaylistsForReorder(): List<LibraryItem> {
         val state = _uiState.value as? LibraryUiState.Success ?: return emptyList()
@@ -1256,9 +1355,9 @@ class LibraryViewModel(
             return
         }
         val pid = PlaylistId.parseOrNull(item.entityId) ?: return
-        if (item.entityId == KUGOU_RECENT_PLAYLIST_ID || platformPlaylistRouter == null) return
+        if (PlatformSpecialIds.recentPlaylistPlatformOf(item.entityId) != null || platformPlaylistRouter == null) return
         viewModelScope.launch {
-            val kugouAcc = kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+            val kugouAcc = platformAccounts.value[pid.platform] ?: userPreferences.activeAccountOf(pid.platform).first()
             val result = if (kugouAcc != null) {
                 listStore.deletePlaylist(kugouAcc.accountId, pid) {
                     platformPlaylistRouter.deletePlaylist(pid).first()
@@ -1342,7 +1441,7 @@ class LibraryViewModel(
             return
         }
         viewModelScope.launch {
-            val kugouAcc = kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+            val kugouAcc = platformAccounts.value[item.platform] ?: userPreferences.activeAccountOf(item.platform).first()
             when (item.type) {
                 LibraryItemType.PLAYLIST -> {
                     val pid = PlaylistId.parseOrNull(item.entityId) ?: return@launch
@@ -1378,7 +1477,24 @@ class LibraryViewModel(
                     }
                 }
                 LibraryItemType.ALBUM -> {
-                    _toastEvent.emit(AppI18n.current.library.toastPlatformUncollectAlbumUnsupported)
+                    val aid = AlbumId.parseOrNull(item.entityId)
+                    val router = platformAlbumRouter
+                    if (item.platform == MusicPlatform.QQ && aid != null && router != null) {
+                        val result = if (kugouAcc != null) {
+                            listStore.setAlbumSubscribed(kugouAcc.accountId, aid, false) {
+                                router.subscribeAlbum(aid, false).first()
+                            }
+                        } else {
+                            router.subscribeAlbum(aid, false).first()
+                        }
+                        result.onSuccess {
+                            _toastEvent.emit(AppI18n.current.library.toastAlbumUncollected)
+                        }.onFailure { e ->
+                            _toastEvent.emit(e.toUserMessage(resourceProvider))
+                        }
+                    } else {
+                        _toastEvent.emit(AppI18n.current.library.toastPlatformUncollectAlbumUnsupported)
+                    }
                 }
             }
         }
@@ -1391,17 +1507,18 @@ class LibraryViewModel(
         level: String,
         batchTag: String = "library_${if (isAlbum) "ALBUM" else "PLAYLIST"}_$entityId"
     ) {
-        if (entityId == KUGOU_RECENT_PLAYLIST_ID) {
+        if (entityId == PlatformSpecialIds.KUGOU_RECENT_PLAYLIST_ID) {
+            val targetPlatform = PlatformSpecialIds.recentPlaylistPlatformOf(entityId) ?: MusicPlatform.KUGOU
             viewModelScope.launch {
-                val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+                val enabled = platformEnablement.isEnabled(targetPlatform)
                 if (!enabled) {
-                    _toastEvent.emit("酷狗音乐平台已关闭")
+                    _toastEvent.emit(PlatformMessages.playlistDisabledToast(targetPlatform))
                     return@launch
                 }
                 val router = platformLibraryRouter ?: return@launch
-                val account = kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+                val account = platformAccounts.value[targetPlatform] ?: userPreferences.activeAccountOf(targetPlatform).first()
                 if (account == null) {
-                    _toastEvent.emit("请先登录酷狗账号")
+                    _toastEvent.emit(PlatformMessages.loginPlatformFirstPlaylistToast(targetPlatform))
                     return@launch
                 }
                 val records = router.getUserRecord(account.accountId, 0).first().getOrElse { e ->
@@ -1427,9 +1544,11 @@ class LibraryViewModel(
             return
         }
         viewModelScope.launch {
-            val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+            val targetPlatform = (if (isAlbum) AlbumId.parseOrNull(entityId)?.platform else PlaylistId.parseOrNull(entityId)?.platform)
+                ?: MusicPlatform.KUGOU
+            val enabled = platformEnablement.isEnabled(targetPlatform)
             if (!enabled) {
-                _toastEvent.emit("酷狗音乐平台已关闭")
+                _toastEvent.emit(PlatformMessages.playlistDisabledToast(targetPlatform))
                 return@launch
             }
             if (isAlbum) {
@@ -1483,7 +1602,7 @@ class LibraryViewModel(
 
     // 批量下载歌单或专辑
     fun downloadLibraryItem(item: LibraryItem, level: String) {
-        if (item.platform == MusicPlatform.KUGOU || item.entityId == KUGOU_RECENT_PLAYLIST_ID) {
+        if (item.platform.usesPlatformRepository || item.entityId == PlatformSpecialIds.KUGOU_RECENT_PLAYLIST_ID) {
             if (item.type == LibraryItemType.ARTIST) {
                 viewModelScope.launch { _toastEvent.emit("暂不支持下载歌手") }
                 return
@@ -1553,9 +1672,9 @@ class LibraryViewModel(
 
     // 播放媒体库条目（歌单、专辑或艺人热门曲）
     fun playLibraryItem(item: LibraryItem) {
-        if (item.platform == MusicPlatform.KUGOU || item.entityId == KUGOU_RECENT_PLAYLIST_ID) {
+        if (item.platform.usesPlatformRepository || item.entityId == PlatformSpecialIds.KUGOU_RECENT_PLAYLIST_ID) {
             viewModelScope.launch {
-                val (queueItems, source) = resolveKugouLibraryItemQueue(item) ?: return@launch
+                val (queueItems, source) = resolveKugouLibraryItemQueue(item, allowPartial = true) ?: return@launch
                 playerManager.playQueue(queueItems, 0, item.title, source)
             }
             return
@@ -1567,29 +1686,26 @@ class LibraryViewModel(
         }
         viewModelScope.launch {
             when (item.type) {
-                LibraryItemType.PLAYLIST, LibraryItemType.ALBUM -> {
-                    val isAlbum = item.type == LibraryItemType.ALBUM
-                    val detailFlow = if (isAlbum) playlistRepository.getAlbumDetail(id) else playlistRepository.getPlaylistDetail(id)
-                    val detail = detailFlow.first().getOrElse {
+                LibraryItemType.PLAYLIST -> {
+                    val loaded = playlistQueueLoader
+                        .load(PlaylistId.netease(id), allowPartial = true)
+                        .getOrElse {
+                            _toastEvent.emit(it.toUserMessage(resourceProvider))
+                            return@launch
+                        }
+                    playerManager.playQueue(loaded.items, 0, loaded.source.name, loaded.source)
+                }
+                LibraryItemType.ALBUM -> {
+                    val detail = playlistRepository.getAlbumDetail(id).first().getOrElse {
                         _toastEvent.emit(it.toUserMessage(resourceProvider))
                         return@launch
                     }
-                    val tracks = if (!isAlbum && detail.trackIds.size > detail.tracks.size) {
-                        playlistRepository.loadAllTracks(detail).first().getOrElse { detail.tracks }
-                    } else {
-                        detail.tracks
-                    }
-                    if (tracks.isEmpty()) {
-                        val libStrings = AppI18n.current.library
-                        _toastEvent.emit(
-                            if (isAlbum) libStrings.toastNoPlayableAlbumTracks
-                            else libStrings.toastNoPlayablePlaylistTracks
-                        )
+                    if (detail.tracks.isEmpty()) {
+                        _toastEvent.emit(AppI18n.current.library.toastNoPlayableAlbumTracks)
                         return@launch
                     }
-                    val queueItems = tracks.map { QueueItem(it.id, it.name, it.ar.joinToString("/") { ar -> ar.name }, it.al.picUrl) }
-                    val kind = if (isAlbum) PlaySource.Kind.ALBUM else PlaySource.Kind.PLAYLIST
-                    playerManager.playQueue(queueItems, 0, detail.name, PlaySource(kind, detail.id, detail.name, detail.coverImgUrl))
+                    val queueItems = detail.tracks.map { QueueItem(it.id, it.name, it.ar.joinToString("/") { ar -> ar.name }, it.al.picUrl) }
+                    playerManager.playQueue(queueItems, 0, detail.name, PlaySource(PlaySource.Kind.ALBUM, detail.id, detail.name, detail.coverImgUrl))
                 }
                 LibraryItemType.ARTIST -> {
                     artistRepository.getArtistTopSongs(id).first().onSuccess { songs ->
@@ -1609,7 +1725,7 @@ class LibraryViewModel(
 
     // 全部加入下一首播放
     fun addLibraryItemToPlayNext(item: LibraryItem) {
-        if (item.platform == MusicPlatform.KUGOU || item.entityId == KUGOU_RECENT_PLAYLIST_ID) {
+        if (item.platform.usesPlatformRepository || item.entityId == PlatformSpecialIds.KUGOU_RECENT_PLAYLIST_ID) {
             viewModelScope.launch {
                 val (queueItems, _) = resolveKugouLibraryItemQueue(item) ?: return@launch
                 playerManager.addToPlayNext(queueItems)
@@ -1624,27 +1740,26 @@ class LibraryViewModel(
         }
         viewModelScope.launch {
             when (item.type) {
-                LibraryItemType.PLAYLIST, LibraryItemType.ALBUM -> {
-                    val isAlbum = item.type == LibraryItemType.ALBUM
-                    val detailFlow = if (isAlbum) playlistRepository.getAlbumDetail(id) else playlistRepository.getPlaylistDetail(id)
-                    val detail = detailFlow.first().getOrElse {
+                LibraryItemType.PLAYLIST -> {
+                    val loaded = playlistQueueLoader
+                        .load(PlaylistId.netease(id), allowPartial = true)
+                        .getOrElse {
+                            _toastEvent.emit(it.toUserMessage(resourceProvider))
+                            return@launch
+                        }
+                    playerManager.addToPlayNext(loaded.items)
+                    _toastEvent.emit(AppI18n.current.library.toastAddedToPlayNext)
+                }
+                LibraryItemType.ALBUM -> {
+                    val detail = playlistRepository.getAlbumDetail(id).first().getOrElse {
                         _toastEvent.emit(it.toUserMessage(resourceProvider))
                         return@launch
                     }
-                    val tracks = if (!isAlbum && detail.trackIds.size > detail.tracks.size) {
-                        playlistRepository.loadAllTracks(detail).first().getOrElse { detail.tracks }
-                    } else {
-                        detail.tracks
-                    }
-                    if (tracks.isEmpty()) {
-                        val libStrings = AppI18n.current.library
-                        _toastEvent.emit(
-                            if (isAlbum) libStrings.toastNoPlayableAlbumTracks
-                            else libStrings.toastNoPlayablePlaylistTracks
-                        )
+                    if (detail.tracks.isEmpty()) {
+                        _toastEvent.emit(AppI18n.current.library.toastNoPlayableAlbumTracks)
                         return@launch
                     }
-                    val queueItems = tracks.map { QueueItem(it.id, it.name, it.ar.joinToString("/") { ar -> ar.name }, it.al.picUrl) }
+                    val queueItems = detail.tracks.map { QueueItem(it.id, it.name, it.ar.joinToString("/") { ar -> ar.name }, it.al.picUrl) }
                     playerManager.addToPlayNext(queueItems)
                     _toastEvent.emit(AppI18n.current.library.toastAddedToPlayNext)
                 }
@@ -1665,17 +1780,21 @@ class LibraryViewModel(
         }
     }
 
-    private suspend fun resolveKugouLibraryItemQueue(item: LibraryItem): Pair<List<QueueItem>, PlaySource?>? {
-        val enabled = settingsPreferences?.kugouPlatformEnabled?.first() ?: true
+    private suspend fun resolveKugouLibraryItemQueue(
+        item: LibraryItem,
+        allowPartial: Boolean = false
+    ): Pair<List<QueueItem>, PlaySource?>? {
+        val targetPlatform = item.platform
+        val enabled = platformEnablement.isEnabled(targetPlatform)
         if (!enabled) {
-            _toastEvent.emit(AppI18n.current.search.kugouDisabledError)
+            _toastEvent.emit(PlatformMessages.searchDisabledError(targetPlatform))
             return null
         }
-        if (item.entityId == KUGOU_RECENT_PLAYLIST_ID) {
+        if (PlatformSpecialIds.recentPlaylistPlatformOf(item.entityId) != null) {
             val router = platformLibraryRouter ?: return null
-            val account = kugouAccount.value ?: userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
+            val account = platformAccounts.value[targetPlatform] ?: userPreferences.activeAccountOf(targetPlatform).first()
             if (account == null) {
-                _toastEvent.emit(AppI18n.current.home.toastLoginKugouFirst)
+                _toastEvent.emit(PlatformMessages.loginPlatformFirstHomeToast(targetPlatform))
                 return null
             }
             val records = router.getUserRecord(account.accountId, 0).first().getOrElse {
@@ -1692,30 +1811,14 @@ class LibraryViewModel(
         when (item.type) {
             LibraryItemType.PLAYLIST -> {
                 val pid = PlaylistId.parseOrNull(item.entityId) ?: return null
-                val router = platformPlaylistRouter ?: return null
-                val detail = router.getPlaylistDetail(pid).first().getOrElse {
-                    _toastEvent.emit(it.toUserMessage(resourceProvider))
-                    return null
-                }
-                val tracks = if (detail.trackIds.size > detail.tracks.size) {
-                    router.loadAllTracks(detail).first().getOrElse { detail.tracks }
-                } else {
-                    detail.tracks
-                }
-                if (tracks.isEmpty()) {
-                    _toastEvent.emit(AppI18n.current.library.toastNoPlayablePlaylistTracks)
-                    return null
-                }
-                val queueItems = tracks.map { QueueItem.fromUnified(it) }
-                val source = PlaySource(
-                    PlaySource.Kind.PLAYLIST,
-                    pid.toDeterministicLegacyId(),
-                    detail.name,
-                    detail.coverUrl,
-                    platform = pid.platform,
-                    rawId = pid.rawId
-                )
-                return queueItems to source
+                val loaded = playlistQueueLoader
+                    .load(pid, allowPartial = allowPartial)
+                    .getOrElse {
+                        _toastEvent.emit(it.toUserMessage(resourceProvider))
+                        return null
+                    }
+                loaded.partialError?.let { _toastEvent.emit(it.toUserMessage(resourceProvider)) }
+                return loaded.items to loaded.source
             }
             LibraryItemType.ARTIST -> {
                 val aid = ArtistId.parseOrNull(item.entityId) ?: return null
@@ -1731,6 +1834,28 @@ class LibraryViewModel(
                 return songs.map { QueueItem.fromUnified(it) } to null
             }
             LibraryItemType.ALBUM -> {
+                val aid = AlbumId.parseOrNull(item.entityId)
+                val router = platformAlbumRouter
+                if (item.platform == MusicPlatform.QQ && aid != null && router != null) {
+                    val detail = router.getAlbumDetail(aid).first().getOrElse {
+                        _toastEvent.emit(it.toUserMessage(resourceProvider))
+                        return null
+                    }
+                    if (detail.tracks.isEmpty()) {
+                        _toastEvent.emit(AppI18n.current.library.toastNoPlayableAlbumTracks)
+                        return null
+                    }
+                    val queueItems = detail.tracks.map { QueueItem.fromUnified(it) }
+                    val source = PlaySource(
+                        PlaySource.Kind.ALBUM,
+                        aid.toDeterministicLegacyId(),
+                        detail.name,
+                        detail.coverUrl,
+                        platform = aid.platform,
+                        rawId = aid.rawId
+                    )
+                    return queueItems to source
+                }
                 _toastEvent.emit(AppI18n.current.library.toastPlatformPlayAlbumUnsupported)
                 return null
             }
@@ -1883,4 +2008,13 @@ class LibraryViewModel(
             }
         }
     }
+}
+
+// 只在 orderedIds 涉及的位置上换序，被筛选隐藏的条目留在原位
+internal fun applyPartialOrder(items: List<LibraryItem>, orderedIds: List<String>): List<LibraryItem> {
+    val byId = items.associateBy { it.id }
+    val moved = orderedIds.distinct().mapNotNull(byId::get)
+    val movedIds = moved.mapTo(HashSet()) { it.id }
+    val next = moved.iterator()
+    return items.map { if (it.id in movedIds) next.next() else it }
 }

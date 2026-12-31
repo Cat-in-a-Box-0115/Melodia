@@ -12,6 +12,7 @@ import com.lin0721.linmusic.core.player.PlatformPlaybackRouter
 import com.lin0721.linmusic.core.player.data.LyricsCache
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.podcast.ui.InMemoryPreferencesStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -201,6 +202,10 @@ class KugouPlaybackServiceTest {
         val newBody = json.parseToJsonElement(reqNew.body.readUtf8()).jsonObject
         val trackerParam = newBody["tracker_param"]!!.jsonObject
         assertEquals(expectedTrackerKey, trackerParam["key"]!!.jsonPrimitive.content)
+        // 服务端按字符串反序列化，数字会 20010
+        val aaidElement = newBody["resource"]!!.jsonObject["album_audio_id"]!!.jsonPrimitive
+        assertTrue(aaidElement.isString)
+        assertEquals("988834222", aaidElement.content)
 
         assertTrue(newRes.isFreeTrial)
         assertEquals("https://cdn.kugou.com/preview_trial.mp3", newRes.url)
@@ -209,7 +214,12 @@ class KugouPlaybackServiceTest {
         assertEquals(229_000L, newRes.durationMs)
         assertEquals(-11.5, newRes.volume ?: 0.0, 0.001)
 
-        // 测试备选 /v5/url
+        // 测试备选 /v5/url：先换单曲票据再带票据取直链
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"status":1,"error_code":0,"data":{"auth":"song_auth_xyz","open_time":1787673734}}"""
+            )
+        )
         server.enqueue(
             MockResponse().setResponseCode(200).setBody(
                 """
@@ -227,13 +237,27 @@ class KugouPlaybackServiceTest {
         val legacyRes = playbackService.getSongUrlLegacy(
             hash = hash,
             albumId = "215644565",
+            albumAudioId = 988834222L,
             quality = UnifiedAudioQuality.STANDARD
         ).getOrThrow()
+
+        val reqTicket = server.takeRequest()
+        assertEquals("/v1/authorization", reqTicket.requestUrl?.encodedPath)
+        assertEquals("trackercdngz.kugou.com", reqTicket.getHeader("x-router"))
+        assertEquals("kg_auth", reqTicket.requestUrl?.queryParameter("authorization"))
+        assertEquals("51", reqTicket.requestUrl?.queryParameter("module_id"))
+        assertEquals("988834222", reqTicket.requestUrl?.queryParameter("album_audio_id"))
+        assertEquals(hash.lowercase(), reqTicket.requestUrl?.queryParameter("hash"))
 
         val reqLegacy = server.takeRequest()
         assertEquals("/v5/url", reqLegacy.requestUrl?.encodedPath)
         assertEquals("trackercdn.kugou.com", reqLegacy.getHeader("x-router"))
-        assertEquals("11430", reqLegacy.requestUrl?.queryParameter("clientver"))
+        assertEquals("11561", reqLegacy.requestUrl?.queryParameter("clientver"))
+        assertEquals("song_auth_xyz", reqLegacy.requestUrl?.queryParameter("auth"))
+        assertEquals("1787673734", reqLegacy.requestUrl?.queryParameter("open_time"))
+        assertEquals("51", reqLegacy.requestUrl?.queryParameter("module_id"))
+        assertEquals("0", reqLegacy.requestUrl?.queryParameter("need_ogg"))
+        assertEquals("988834222", reqLegacy.requestUrl?.queryParameter("album_audio_id"))
         // notSignature = true
         // song_url.js 传的 notSign 不被 request.js 识别，参考实现实际会签名
         assertNotNull(reqLegacy.requestUrl?.queryParameter("signature"))
@@ -242,6 +266,50 @@ class KugouPlaybackServiceTest {
         assertFalse(legacyRes.isFreeTrial)
         assertEquals("https://trackercdn.kugou.com/full_song.mp3", legacyRes.url)
         assertEquals(UnifiedAudioQuality.STANDARD, legacyRes.unifiedQuality)
+    }
+
+    @Test
+    fun `getSongUrlLegacy 带票据请求高音质无链接时降到 128 重试，取票失败时退回无票据请求`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"status":1,"error_code":0,"data":{"auth":"song_auth_xyz","open_time":1787673734}}"""
+            )
+        )
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":2,"error_code":0}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"status":1,"quality":"128","extName":"mp3","url":["https://trackercdn.kugou.com/full_128.mp3"]}"""
+            )
+        )
+        val downgraded = playbackService.getSongUrlLegacy(
+            hash = "AA11",
+            quality = UnifiedAudioQuality.LOSSLESS
+        ).getOrThrow()
+        assertEquals("/v1/authorization", server.takeRequest().requestUrl?.encodedPath)
+        assertEquals("flac", server.takeRequest().requestUrl?.queryParameter("quality"))
+        val retry = server.takeRequest().requestUrl
+        assertEquals("128", retry?.queryParameter("quality"))
+        assertEquals("song_auth_xyz", retry?.queryParameter("auth"))
+        assertEquals("https://trackercdn.kugou.com/full_128.mp3", downgraded.url)
+        assertEquals(UnifiedAudioQuality.STANDARD, downgraded.unifiedQuality)
+
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"status":0,"error_code":20028}"""))
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"status":1,"quality":"320","url":["https://trackercdn.kugou.com/full_320.mp3"]}"""
+            )
+        )
+        val noTicket = playbackService.getSongUrlLegacy(
+            hash = "AA11",
+            quality = UnifiedAudioQuality.EXHIGH
+        ).getOrThrow()
+        assertEquals("/v1/authorization", server.takeRequest().requestUrl?.encodedPath)
+        val plain = server.takeRequest().requestUrl
+        assertEquals("/v5/url", plain?.encodedPath)
+        assertEquals("11430", plain?.queryParameter("clientver"))
+        assertNull(plain?.queryParameter("auth"))
+        assertEquals("https://trackercdn.kugou.com/full_320.mp3", noTicket.url)
+        assertEquals(3 + 2, server.requestCount)
     }
 
     @Test
@@ -588,6 +656,81 @@ class KugouPlaybackServiceTest {
         )
         serviceWithVerify.getSongUrlNew(hash = "B5E3CA48FC0D01F01DB0B6BBA570480F").getOrThrow()
         assertEquals(2, verifyCalls.get())
+    }
+
+    @Test
+    fun `verifyPlaybackAuth 使用并写回指定账号的凭据`() = runTest {
+        val background = StoredAccount(
+            uid = 1001L,
+            nickname = "备用酷狗号",
+            platform = MusicPlatform.KUGOU,
+            platformUid = "1001",
+            credentials = mapOf("token" to "token_1001", "userid" to "1001")
+        )
+        userPreferences.upsertPlatformAccount(background, activate = false)
+        val account = userPreferences.accountsOf(MusicPlatform.KUGOU).first().first { it.uid == 1001L }
+        server.enqueue(MockResponse().setBody("""{"status":1,"error_code":0,"data":{"auth":"auth_1001"}}"""))
+
+        val auth = KugouAuthService(
+            config = config,
+            deviceStore = deviceStore,
+            gatewayClient = gatewayClient,
+            userPreferences = userPreferences,
+            nowMs = { clockMs }
+        ).verifyPlaybackAuth(account).getOrThrow()
+
+        assertEquals("auth_1001", auth)
+        val url = server.takeRequest().requestUrl!!
+        assertEquals("token_1001", url.queryParameter("token"))
+        assertEquals("1001", url.queryParameter("userid"))
+        assertEquals(
+            mapOf("889900" to "kg_auth", "1001" to "auth_1001"),
+            userPreferences.accountsOf(MusicPlatform.KUGOU).first()
+                .associate { it.effectivePlatformUid to it.credentials["auth"] }
+        )
+    }
+
+    @Test
+    fun `重新登录后立即重新校验 auth 不受旧登录冷却限制`() = runTest {
+        suspend fun login(token: String) {
+            userPreferences.upsertPlatformAccount(
+                StoredAccount(
+                    uid = 889900L,
+                    nickname = "酷狗测试用户",
+                    platform = MusicPlatform.KUGOU,
+                    platformUid = "889900",
+                    credentials = mapOf("userid" to "889900", "token" to token)
+                )
+            )
+        }
+
+        val verifiedTokens = mutableListOf<String?>()
+        val service = KugouPlaybackService(
+            config = config,
+            deviceStore = deviceStore,
+            gatewayClient = gatewayClient,
+            userPreferences = userPreferences,
+            nowMs = { clockMs },
+            verifyPlaybackAuth = { account ->
+                verifiedTokens += account.credentials["token"]
+                Result.failure(IllegalStateException("临时失败"))
+            }
+        )
+        repeat(3) {
+            server.enqueue(
+                MockResponse().setBody(
+                    """{"status":1,"data":{"quality":"128","url":["https://cdn.kugou.com/128.mp3"]}}"""
+                )
+            )
+        }
+
+        val hash = "B5E3CA48FC0D01F01DB0B6BBA570480F"
+        login("t1")
+        repeat(2) { service.getSongUrlNew(hash = hash).getOrThrow() }
+        login("t2")
+        service.getSongUrlNew(hash = hash).getOrThrow()
+
+        assertEquals(listOf<String?>("t1", "t2"), verifiedTokens)
     }
 
     private fun encodeKrcBase64(plainText: String): String {

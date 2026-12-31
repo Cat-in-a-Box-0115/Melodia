@@ -10,7 +10,6 @@ interface PlaylistStrings {
     val typePlaylist: String
     val typeAlbum: String
     val loadFailed: String
-    val madeForYouLabel: String
     val recordStatsSubtitle: String
     val expandDescriptionDesc: String
     val subscribeDesc: String
@@ -22,6 +21,9 @@ interface PlaylistStrings {
     val shufflePlay: String
     val playDesc: String
     val pauseDesc: String
+    val playWorkDesc: String
+    val expandAllWorks: String
+    val collapseAllWorks: String
     val locatePlayingDesc: String
     val doneAction: String
     val reorderSongsTitle: String
@@ -50,10 +52,12 @@ interface PlaylistStrings {
     val recordAllTime: String
     val dailyRecommendTitle: String
     val kugouDailyDescription: String
+    val qqDailyDescription: String
     val neteaseDailyDescription: String
     val listenRankTitle: String
     val listenRankDescription: String
     val kugouRankDefaultName: String
+    val qqRankDefaultName: String
 
     // 推荐歌曲与添加音乐弹窗
     val recommendedSongsTitle: String
@@ -111,7 +115,9 @@ interface PlaylistStrings {
     val toastNoDownloadablePlaylistTracks: String
     val toastPlaylistSubscribed: String
     val toastKugouDisabled: String
+    val toastQqDisabled: String
     val toastLoginKugouFirst: String
+    val toastLoginQqFirst: String
     val toastLoginRequired: String
     val toastLoginFirst: String
     val toastSongNotFound: String
@@ -146,6 +152,8 @@ interface PlaylistStrings {
     val coverUploadMissingDocId: String
 
     fun sortKeyLabel(key: PlaylistSortKey): String
+    fun workRoleLabel(role: String): String
+    fun workMovementCount(count: Int): String
     fun totalDurationHoursMinutes(hours: Long, minutes: Long): String
     fun totalDurationMinutes(minutes: Long): String
     fun totalDurationSeconds(seconds: Long): String
@@ -175,4 +183,18 @@ interface PlaylistStrings {
     fun toastSubscribedChanged(subscribed: Boolean, isAlbum: Boolean): String
     fun toastNameUpdatedDescFailed(reason: String): String
     fun toastDescUpdatedNameFailed(reason: String): String
+    val rankFilterAll: String
+    val rankFilterRecentYear: String
+    val rankFilterNewEntry: String
+    val rankPeriodEmptyError: String
+    fun rankPeriodIssue(issue: Int): String
+    fun rankPeriodWeek(week: Int): String
+    fun rankDaysOnChart(days: Int): String
+    fun rankDaysShort(days: Int): String
+    val rankTrendNewShort: String
+    val categorySortHot: String
+    val categorySortFeatured: String
+    val categorySortRecommended: String
+    val categorySortHottest: String
+    val categorySortNewest: String
 }

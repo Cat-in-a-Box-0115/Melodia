@@ -1,5 +1,9 @@
 package com.lin0721.linmusic.feature.player.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.lin0721.linmusic.core.preferences.PlayerCardEntry
 import com.lin0721.linmusic.core.preferences.PlayerCardEntries
 import com.lin0721.linmusic.core.plugin.PluginCardView
@@ -15,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -29,6 +34,7 @@ import com.lin0721.linmusic.core.ui.theme.LocalUiMotion
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.PlayerBackdropPalette
 import com.lin0721.linmusic.core.ui.theme.uiTween
+import com.lin0721.linmusic.feature.player.presentation.hasDisplayableLyrics
 
 private const val EDIT_CARDS_KEY = "edit_cards"
 
@@ -39,14 +45,17 @@ internal data class VisibleInfoCards(val cards: List<FullPlayerCard>, val allSet
 internal fun visibleInfoCards(
     songState: PlayerSongDetailState,
     commentsState: CommentsState,
-    cardLayout: List<FullPlayerCardSetting>
+    cardLayout: List<FullPlayerCardSetting>,
+    aiGuideAvailable: Boolean = false
 ): VisibleInfoCards {
-    val lyrics = songState.lyrics
-    val isPureMusic = lyrics.size == 1 && lyrics[0].text == "纯音乐"
-
     // 每格 (是否已出结论, 结论是否要展示)
     fun slotState(card: FullPlayerCard): Pair<Boolean, Boolean> = when (card) {
-        FullPlayerCard.LYRICS -> Pair(!songState.isLyricsLoading, lyrics.isNotEmpty() && !isPureMusic)
+        FullPlayerCard.LYRICS -> {
+            val hasLyrics = hasDisplayableLyrics(songState.lyrics)
+            // 导听要等全部歌词来源结束才顶替歌词卡，避免歌词晚到时先闪出导听
+            val settled = !songState.isLyricsLoading && (hasLyrics || !aiGuideAvailable || !songState.isMiniLyricLoading)
+            Pair(settled, hasLyrics || aiGuideAvailable)
+        }
         FullPlayerCard.COMMENTS_PREVIEW -> Pair(commentsState !is CommentsState.Loading, true)
         FullPlayerCard.SONG_DETAIL -> Pair(!songState.isSongWikiLoading, songState.songWiki != null)
         FullPlayerCard.MUSIC_MEMORY -> Pair(!songState.isSongWikiLoading, songState.songWiki?.musicMemory != null)
@@ -77,6 +86,7 @@ fun LazyListScope.fullPlayerInfoSection(
     commentsState: CommentsState,
     currentLyricIndex: Int,
     animateLyricsMesh: Boolean,
+    showLyricsCardTranslation: Boolean = true,
     cardLayout: List<FullPlayerCardSetting>,
     // 含插件卡片的完整顺序
     cardEntries: List<PlayerCardEntry>,
@@ -87,9 +97,15 @@ fun LazyListScope.fullPlayerInfoSection(
     onArtistClick: (Long) -> Unit,
     onEditCardsClick: () -> Unit,
     onAlbumClick: (Long) -> Unit = {},
-    onSelectArtist: (Int) -> Unit = {}
+    onSelectArtist: (Int) -> Unit = {},
+    aiGuideAvailable: Boolean = false,
+    aiGuideViewModel: AiGuideViewModel? = null,
+    showAiGuideInCard: Boolean = false,
+    onToggleAiGuideInCard: (() -> Unit)? = null,
+    onOpenFullScreenAiGuide: () -> Unit = onOpenFullScreenLyrics,
+    onOpenAiGuideSettings: () -> Unit = {}
 ) {
-    val visible = visibleInfoCards(songState, commentsState, cardLayout)
+    val visible = visibleInfoCards(songState, commentsState, cardLayout, aiGuideAvailable = aiGuideAvailable)
     for (entry in PlayerCardEntries.ordered(cardEntries, visible.cards, visible.allSettled)) {
         val card = entry.card
         if (card == null) {
@@ -105,13 +121,20 @@ fun LazyListScope.fullPlayerInfoSection(
                     commentsState = commentsState,
                     currentLyricIndex = currentLyricIndex,
                     animateLyricsMesh = animateLyricsMesh,
+                    showLyricsCardTranslation = showLyricsCardTranslation,
                     onOpenFullScreenLyrics = onOpenFullScreenLyrics,
                     onCommentsClick = onCommentsClick,
                     onRetryComments = onRetryComments,
                     onFollowArtistClick = onFollowArtistClick,
                     onArtistClick = onArtistClick,
                     onAlbumClick = onAlbumClick,
-                    onSelectArtist = onSelectArtist
+                    onSelectArtist = onSelectArtist,
+                    aiGuideAvailable = aiGuideAvailable,
+                    aiGuideViewModel = aiGuideViewModel,
+                    showAiGuideInCard = showAiGuideInCard,
+                    onToggleAiGuideInCard = onToggleAiGuideInCard,
+                    onOpenFullScreenAiGuide = onOpenFullScreenAiGuide,
+                    onOpenAiGuideSettings = onOpenAiGuideSettings
                 )
             }
         }
@@ -133,9 +156,11 @@ fun LazyListScope.fullPlayerInfoGrid(
     onArtistClick: (Long) -> Unit,
     onAlbumClick: (Long) -> Unit,
     onSelectArtist: (Int) -> Unit,
-    onEditCardsClick: () -> Unit
+    onEditCardsClick: () -> Unit,
+    // 为空用主题卡片色
+    cardColor: Color? = null
 ) {
-    val visible = visibleInfoCards(songState, commentsState, cardLayout)
+    val visible = visibleInfoCards(songState, commentsState, cardLayout, aiGuideAvailable = false)
     val cards = visible.cards - FullPlayerCard.LYRICS
     val pairedCards = listOf(FullPlayerCard.ABOUT_ARTIST, FullPlayerCard.SONG_DETAIL)
     val rows = buildList {
@@ -161,8 +186,17 @@ fun LazyListScope.fullPlayerInfoGrid(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.Top
                 ) {
-                    for (card in row) {
-                        Box(modifier = Modifier.weight(1f)) {
+                    row.forEachIndexed { index, card ->
+                        // 卡片自带左右外边距，并排时相邻两侧各让出一半，横竖间距才一致
+                        val inner = if (row.size > 1) MelodiaSpacing.md / 2 else 0.dp
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .extendHorizontally(
+                                    start = if (index > 0) inner else 0.dp,
+                                    end = if (index < row.lastIndex) inner else 0.dp
+                                )
+                        ) {
                             FullPlayerInfoCard(
                                 card = card,
                                 songState = songState,
@@ -176,7 +210,8 @@ fun LazyListScope.fullPlayerInfoGrid(
                                 onFollowArtistClick = onFollowArtistClick,
                                 onArtistClick = onArtistClick,
                                 onAlbumClick = onAlbumClick,
-                                onSelectArtist = onSelectArtist
+                                onSelectArtist = onSelectArtist,
+                                cardColor = cardColor ?: MaterialTheme.colorScheme.surface
                             )
                         }
                     }
@@ -189,6 +224,14 @@ fun LazyListScope.fullPlayerInfoGrid(
         .filter { it.card == null }
         .forEach { pluginCardItem(it.key) }
     if (visible.allSettled) editCardsItem(onEditCardsClick)
+}
+
+// 内容向两侧多占一截，自身仍按原宽度参与排布
+internal fun Modifier.extendHorizontally(start: Dp, end: Dp): Modifier = layout { measurable, constraints ->
+    val startPx = start.roundToPx()
+    val width = constraints.maxWidth + startPx + end.roundToPx()
+    val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
+    layout(constraints.maxWidth, placeable.height) { placeable.placeRelative(-startPx, 0) }
 }
 
 private fun LazyListScope.pluginCardItem(key: String) {
@@ -223,64 +266,91 @@ private fun FullPlayerInfoCard(
     commentsState: CommentsState,
     currentLyricIndex: Int,
     animateLyricsMesh: Boolean,
+    showLyricsCardTranslation: Boolean = true,
     onOpenFullScreenLyrics: () -> Unit,
     onCommentsClick: () -> Unit,
     onRetryComments: () -> Unit,
     onFollowArtistClick: (Long?) -> Unit,
     onArtistClick: (Long) -> Unit,
     onAlbumClick: (Long) -> Unit,
-    onSelectArtist: (Int) -> Unit
+    onSelectArtist: (Int) -> Unit,
+    aiGuideAvailable: Boolean = false,
+    aiGuideViewModel: AiGuideViewModel? = null,
+    showAiGuideInCard: Boolean = false,
+    onToggleAiGuideInCard: (() -> Unit)? = null,
+    onOpenFullScreenAiGuide: () -> Unit = onOpenFullScreenLyrics,
+    onOpenAiGuideSettings: () -> Unit = {},
+    cardColor: Color = MaterialTheme.colorScheme.surface
 ) {
     when (card) {
         // 歌词卡在浅色页面里保持有色底白字
         FullPlayerCard.LYRICS -> ImmersiveTheme(colors.base) {
-            LyricsCard(
-                lyrics = songState.lyrics,
-                currentIndex = currentLyricIndex,
-                isLoading = false,
-                base = colors.base,
-                animateMesh = animateLyricsMesh,
-                isAmll = songState.lyricsSource == LyricsSource.AMLL,
-                isQrc = (songState.lyricsSource == LyricsSource.QQ || songState.lyricsSource == LyricsSource.KUGOU) && songState.lyrics.any { it.words.isNotEmpty() },
-                onOpenFullScreen = onOpenFullScreenLyrics
-            )
+            val hasLyrics = hasDisplayableLyrics(songState.lyrics)
+            if (!hasLyrics && aiGuideAvailable && aiGuideViewModel != null) {
+                AiGuideCard(
+                    base = colors.base,
+                    animateMesh = animateLyricsMesh,
+                    viewModel = aiGuideViewModel,
+                    onViewFull = onOpenFullScreenAiGuide,
+                    onOpenSettings = onOpenAiGuideSettings
+                )
+            } else {
+                LyricsCard(
+                    lyrics = songState.lyrics,
+                    currentIndex = currentLyricIndex,
+                    isLoading = false,
+                    base = colors.base,
+                    animateMesh = animateLyricsMesh,
+                    isAmll = songState.lyricsSource == LyricsSource.AMLL,
+                    isQrc = (songState.lyricsSource == LyricsSource.QQ || songState.lyricsSource == LyricsSource.KUGOU) && songState.lyrics.any { it.words.isNotEmpty() },
+                    showTranslation = showLyricsCardTranslation,
+                    onOpenFullScreen = onOpenFullScreenLyrics,
+                    aiGuideViewModel = if (aiGuideAvailable) aiGuideViewModel else null,
+                    showAiGuide = aiGuideAvailable && showAiGuideInCard,
+                    onToggleAiGuide = if (aiGuideAvailable && hasLyrics) onToggleAiGuideInCard else null,
+                    onOpenFullScreenAiGuide = onOpenFullScreenAiGuide,
+                    onOpenAiGuideSettings = onOpenAiGuideSettings
+                )
+            }
         }
         FullPlayerCard.COMMENTS_PREVIEW -> CommentsPreviewCard(
             commentsState = commentsState,
-            cardColor = MaterialTheme.colorScheme.surface,
+            cardColor = cardColor,
             onClick = onCommentsClick,
             onRetry = onRetryComments
         )
         FullPlayerCard.SONG_DETAIL -> SongDetailCard(
             songWiki = songState.songWiki,
             songDetail = songState.songDetail,
-            cardColor = MaterialTheme.colorScheme.surface,
+            cardColor = cardColor,
             onAlbumClick = onAlbumClick
         )
         FullPlayerCard.MUSIC_MEMORY -> songState.songWiki?.musicMemory?.let { memory ->
             MusicMemoryCard(
                 memory = memory,
-                cardColor = MaterialTheme.colorScheme.surface
+                cardColor = cardColor
             )
         }
         FullPlayerCard.ABOUT_ARTIST -> {
             val artistDetail = songState.artistDetail
             if (songState.artists.isNotEmpty()) {
-                AboutArtistPagerCard(
-                    artists = songState.artists,
-                    selectedIndex = songState.selectedArtistIndex,
-                    onSelectArtist = onSelectArtist,
-                    onFollowArtistClick = { artistId -> onFollowArtistClick(artistId) },
-                    cardColor = MaterialTheme.colorScheme.surface,
-                    onArtistClick = onArtistClick
-                )
+                key(songState.songId) {
+                    AboutArtistPagerCard(
+                        artists = songState.artists,
+                        selectedIndex = songState.selectedArtistIndex,
+                        onSelectArtist = onSelectArtist,
+                        onFollowArtistClick = { artistId -> onFollowArtistClick(artistId) },
+                        cardColor = cardColor,
+                        onArtistClick = onArtistClick
+                    )
+                }
             } else if (artistDetail != null) {
                 AboutArtistCard(
                     artistDetail = artistDetail,
                     fansCount = songState.artistFansCount,
                     isFollowed = songState.isArtistFollowed,
                     onFollowClick = { onFollowArtistClick(artistDetail.id) },
-                    cardColor = MaterialTheme.colorScheme.surface,
+                    cardColor = cardColor,
                     onClick = { onArtistClick(artistDetail.id) }
                 )
             }
@@ -288,13 +358,13 @@ private fun FullPlayerInfoCard(
         FullPlayerCard.ARTIST_ALBUMS -> ArtistAlbumsCard(
             albums = songState.artistAlbums,
             artistName = songState.currentArtistItem?.artistName ?: songState.artistDetail?.name,
-            cardColor = MaterialTheme.colorScheme.surface,
+            cardColor = cardColor,
             onAlbumClick = onAlbumClick
         )
         FullPlayerCard.SIMILAR_ARTISTS -> SimilarArtistsCard(
             artists = songState.similarArtists,
             isLoading = false,
-            cardColor = MaterialTheme.colorScheme.surface,
+            cardColor = cardColor,
             onArtistClick = onArtistClick
         )
     }
@@ -304,7 +374,8 @@ private fun FullPlayerInfoCard(
 // 卡片与大封面共用同一套动效，保持整页打开时的视觉节奏一致
 @Composable
 fun LazyItemScope.FullPlayerItemEnterAnimation(content: @Composable () -> Unit) {
-    val visibleState = remember { MutableTransitionState(false) }
+    val skipEnter = LocalSkipPlayerItemEnter.current
+    val visibleState = remember { MutableTransitionState(skipEnter()) }
     visibleState.targetState = true
     AnimatedVisibility(
         visibleState = visibleState,

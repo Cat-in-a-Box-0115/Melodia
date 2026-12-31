@@ -34,6 +34,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +57,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -81,6 +84,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LookaheadScope
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -94,7 +98,9 @@ import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.lin0721.linmusic.core.i18n.AppI18n
+import com.lin0721.linmusic.core.ui.theme.themedShadow
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.desktop.data.LibraryMode
@@ -111,8 +117,10 @@ import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
 import com.lin0721.linmusic.desktop.ui.components.TooltipSide
+import com.lin0721.linmusic.desktop.ui.components.detectLongPressReorder
 import com.lin0721.linmusic.desktop.ui.components.trackTextInputFocus
 import com.lin0721.linmusic.desktop.ui.components.uiTween
+import com.lin0721.linmusic.desktop.ui.player.rememberQueueReorderState
 import com.lin0721.linmusic.desktop.ui.local.LocalLibraryDesktopViewModel
 import com.lin0721.linmusic.desktop.ui.local.LocalLibraryFilter
 import com.lin0721.linmusic.desktop.ui.local.LocalLibrarySortOrder
@@ -124,7 +132,8 @@ import com.lin0721.linmusic.desktop.ui.theme.DesktopColors
 import com.lin0721.linmusic.desktop.ui.track.LocalCurrentAccountPlatform
 import com.lin0721.linmusic.desktop.ui.track.DangerColor
 import com.lin0721.linmusic.core.source.MusicPlatform
-import com.lin0721.linmusic.feature.library.ui.KUGOU_RECENT_PLAYLIST_ID
+import com.lin0721.linmusic.core.platform.PlatformSpecialIds
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.feature.library.ui.LibraryFilter
 import com.lin0721.linmusic.feature.library.ui.LibraryItem
 import com.lin0721.linmusic.feature.library.ui.LibraryItemType
@@ -142,8 +151,10 @@ import com.lin0721.linmusic.core.ui.icons.Edit
 import com.lin0721.linmusic.core.ui.icons.Link
 import com.lin0721.linmusic.core.ui.icons.PushPin
 import com.lin0721.linmusic.core.ui.icons.SidebarCollapse
+import java.util.Collections
 
 private const val VIEW_SWITCH_MS = 150
+private val LibraryRowShape = RoundedCornerShape(6.dp)
 private val SearchHeight = FilterChipDefaults.Height
 private val ShadowHeight = 8.dp
 // 网格单元内边距：越小封面越大
@@ -179,7 +190,7 @@ fun LibrarySidebar(
     onModeChange: (LibraryMode) -> Unit,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
-    onFilterToggle: (LibraryFilter) -> Unit,
+    onFilterSelect: (LibraryFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
     extras: LibraryExtrasEntry,
     shortcutsState: LibraryShortcutsState,
@@ -224,7 +235,7 @@ fun LibrarySidebar(
                     onItemClick = onItemClick,
                     viewMode = viewMode,
                     onViewModeChange = onViewModeChange,
-                    onFilterToggle = onFilterToggle,
+                    onFilterSelect = onFilterSelect,
                     onSortOrderChange = onSortOrderChange,
                     extras = extras,
                     localViewModel = localViewModel,
@@ -249,7 +260,7 @@ fun LibraryExpanded(
     onModeChange: (LibraryMode) -> Unit,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
-    onFilterToggle: (LibraryFilter) -> Unit,
+    onFilterSelect: (LibraryFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
     extras: LibraryExtrasEntry,
     shortcutsState: LibraryShortcutsState,
@@ -295,7 +306,7 @@ fun LibraryExpanded(
                 onItemClick = onItemClick,
                 viewMode = viewMode,
                 onViewModeChange = onViewModeChange,
-                onFilterToggle = onFilterToggle,
+                onFilterSelect = onFilterSelect,
                 onSortOrderChange = onSortOrderChange,
                 extras = extras,
                 localViewModel = localViewModel,
@@ -317,7 +328,7 @@ private fun LibraryBody(
     onItemClick: (LibraryItem) -> Unit,
     viewMode: LibraryViewMode,
     onViewModeChange: (LibraryViewMode) -> Unit,
-    onFilterToggle: (LibraryFilter) -> Unit,
+    onFilterSelect: (LibraryFilter) -> Unit,
     onSortOrderChange: (LibrarySortOrder) -> Unit,
     extras: LibraryExtrasEntry,
     localViewModel: LocalLibraryDesktopViewModel?,
@@ -365,7 +376,7 @@ private fun LibraryBody(
         val localQuery by localViewModel.sidebarQuery.collectAsState()
         val localSort by localViewModel.sidebarSortOrder.collectAsState()
         filterChips = LocalLibraryFilter.entries.map { f ->
-            LibraryFilterChipItem(f.label, localFilter == f) { localViewModel.toggleSidebarFilter(f) }
+            LibraryFilterChipItem(f.label, localFilter == f) { localViewModel.selectSidebarFilter(f) }
         }
         query = localQuery
         onQueryChange = localViewModel::updateSidebarQuery
@@ -375,13 +386,13 @@ private fun LibraryBody(
     } else {
         filterChips = buildList {
             LibraryFilters.forEach { (filter, label) ->
-                add(LibraryFilterChipItem(label, extras.selected == null && onlineFilter == filter) { onFilterToggle(filter) })
+                add(LibraryFilterChipItem(label, extras.selected == null && onlineFilter == filter) { onFilterSelect(filter) })
             }
             add(LibraryFilterChipItem(LOCAL_FILTER_LABEL, extras.selected == LibraryExtraFilter.LOCAL) {
-                extras.onToggle(LibraryExtraFilter.LOCAL)
+                extras.onSelect(LibraryExtraFilter.LOCAL)
             })
             add(LibraryFilterChipItem(CLOUD_FILTER_LABEL, extras.selected == LibraryExtraFilter.CLOUD) {
-                extras.onToggle(LibraryExtraFilter.CLOUD)
+                extras.onSelect(LibraryExtraFilter.CLOUD)
             })
         }
         query = onlineQuery
@@ -629,7 +640,13 @@ private fun LibraryItems(
     val navigator = LocalDesktopNavigator.current
     val isLocalMode = localViewModel != null
     val uiState by viewModel.uiState.collectAsState()
+    val onlineSort by viewModel.sortOrder.collectAsState()
     val query by if (localViewModel != null) localViewModel.sidebarQuery.collectAsState() else viewModel.searchQuery.collectAsState()
+    val reorderEnabled = localViewModel == null &&
+        isLoggedIn &&
+        onlineSort == LibrarySortOrder.CUSTOM &&
+        query.isBlank() &&
+        extras.selected == null
     val displayItems = if (localViewModel != null) {
         rememberLocalLibraryDisplayItems(localViewModel, extras)
     } else {
@@ -681,8 +698,8 @@ private fun LibraryItems(
                 ) { mode ->
                     CompositionLocalProvider(LocalLibraryCoverTransition provides coverTransition?.nested(this)) {
                         when (mode) {
-                            LibraryViewMode.COMPACT_LIST -> LibraryList(displayItems, openItem, viewModel, handlers, compact = true)
-                            LibraryViewMode.LIST -> LibraryList(displayItems, openItem, viewModel, handlers, compact = false)
+                            LibraryViewMode.COMPACT_LIST -> LibraryList(displayItems, openItem, viewModel, handlers, compact = true, reorderEnabled = reorderEnabled)
+                            LibraryViewMode.LIST -> LibraryList(displayItems, openItem, viewModel, handlers, compact = false, reorderEnabled = reorderEnabled)
                             LibraryViewMode.SMALL_GRID -> LibraryGrid(displayItems, openItem, viewModel, handlers, edgePadding, smallTileMinWidth, small = true)
                             LibraryViewMode.LARGE_GRID -> LibraryGrid(displayItems, openItem, viewModel, handlers, edgePadding, cardMinWidth, small = false)
                         }
@@ -718,7 +735,7 @@ internal fun rememberLibraryItemHandlers(
 
     editingItem?.let { item ->
         val entityId = item.entityId.ifBlank { item.id }
-        if (entityId != KUGOU_RECENT_PLAYLIST_ID && (entityId.toLongOrNull() != null || entityId.contains(':'))) {
+        if (PlatformSpecialIds.recentPlaylistPlatformOf(entityId) == null && (entityId.toLongOrNull() != null || entityId.contains(':'))) {
             EditPlaylistDialog(
                 initialName = item.title,
                 initialDescription = "",
@@ -738,7 +755,7 @@ internal fun rememberLibraryItemHandlers(
 
     deletingItem?.let { item ->
         val entityId = item.entityId.ifBlank { item.id }
-        if (entityId != KUGOU_RECENT_PLAYLIST_ID) {
+        if (PlatformSpecialIds.recentPlaylistPlatformOf(entityId) == null) {
             DesktopDialog(
                 title = S.library.deletePlaylistTitle,
                 onDismiss = { deletingItem = null },
@@ -818,22 +835,163 @@ internal val LazyListState.isScrolled: Boolean get() = firstVisibleItemIndex > 0
 
 internal val LazyGridState.isScrolled: Boolean get() = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
 
+// 未置顶的网易云歌单可拖动（含听歌排行等特殊条目），排除本地歌单与云盘
+internal fun isReorderableLibraryItem(item: LibraryItem): Boolean =
+    !item.isPinned &&
+        item.type == LibraryItemType.PLAYLIST &&
+        item.platform == MusicPlatform.NETEASE &&
+        item.localPlaylistId() == null &&
+        !item.isCloud
+
+// CUSTOM 排序下未置顶网易歌单是连续一段，返回闭区间 [first, last]
+internal fun findReorderableRange(items: List<LibraryItem>): IntRange? {
+    val start = items.indexOfFirst(::isReorderableLibraryItem)
+    if (start < 0) return null
+    var end = start
+    while (end + 1 < items.size && isReorderableLibraryItem(items[end + 1])) {
+        end += 1
+    }
+    return start..end
+}
+
+internal fun applyReorderDraft(
+    items: List<LibraryItem>,
+    range: IntRange,
+    draftIds: List<String>
+): List<LibraryItem> {
+    if (range.first < 0 || range.last >= items.size || range.first > range.last) return items
+    val segment = items.subList(range.first, range.last + 1)
+    if (draftIds.size != segment.size) return items
+    val byId = segment.associateBy { it.id }
+    if (draftIds.any { it !in byId }) return items
+    val reordered = draftIds.map { byId.getValue(it) }
+    return buildList(items.size) {
+        addAll(items.subList(0, range.first))
+        addAll(reordered)
+        addAll(items.subList(range.last + 1, items.size))
+    }
+}
+
 @Composable
 private fun LibraryList(
     items: List<LibraryItem>,
     onItemClick: (LibraryItem) -> Unit,
     viewModel: LibraryViewModel,
     handlers: LibraryItemHandlers,
-    compact: Boolean
+    compact: Boolean,
+    reorderEnabled: Boolean
 ) {
     val listState = rememberAnchoredListState(items)
     val scrolled by remember { derivedStateOf { listState.isScrolled } }
+    val scope = rememberCoroutineScope()
+    val reorderRange = remember(items) { findReorderableRange(items) }
+    val currentSegmentIds = remember(items, reorderRange) {
+        reorderRange?.let { items.subList(it.first, it.last + 1).map(LibraryItem::id) }
+    }
+    val canReorder = reorderEnabled && reorderRange != null && reorderRange.first < reorderRange.last
+    // 草稿只存 id 顺序，展示时套用到最新 items，避免拖动中丢失封面/曲数更新
+    var draftIds by remember { mutableStateOf<List<String>?>(null) }
+    var awaitingOrderIds by remember { mutableStateOf<List<String>?>(null) }
+
+    val shown = remember(items, reorderRange, draftIds) {
+        val pending = draftIds
+        if (pending != null && reorderRange != null) applyReorderDraft(items, reorderRange, pending) else items
+    }
+
+    val reorder = rememberQueueReorderState(
+        listState = listState,
+        upcomingStart = reorderRange?.first ?: 0,
+        queueSize = reorderRange?.let { it.last + 1 } ?: 0,
+        upcomingFirstLazyIndex = reorderRange?.first ?: 0,
+        onMove = { from, to ->
+            val range = reorderRange ?: return@rememberQueueReorderState
+            val base = draftIds ?: currentSegmentIds ?: return@rememberQueueReorderState
+            val fromSeg = from - range.first
+            val toSeg = to - range.first
+            if (fromSeg !in base.indices || toSeg !in base.indices) return@rememberQueueReorderState
+            draftIds = base.toMutableList().also { Collections.swap(it, fromSeg, toSeg) }
+        }
+    )
+
+    // 启用条件失效或可拖歌单集合增删时立即取消拖动并丢弃草稿
+    LaunchedEffect(canReorder, currentSegmentIds, draftIds) {
+        val pending = draftIds ?: return@LaunchedEffect
+        val validSet = currentSegmentIds != null && pending.size == currentSegmentIds.size && pending.toSet() == currentSegmentIds.toSet()
+        if (!canReorder || !validSet) {
+            reorder.cancel()
+            draftIds = null
+            awaitingOrderIds = null
+        } else if (awaitingOrderIds != null && currentSegmentIds == awaitingOrderIds) {
+            draftIds = null
+            awaitingOrderIds = null
+        }
+    }
+
+    LaunchedEffect(reorder.isDragging) {
+        if (reorder.isDragging) reorder.runEdgeScroll()
+    }
+
+    val commitOrder = {
+        reorder.end(reorder.draggedIndex, scope)
+        val pending = draftIds
+        if (pending != null && currentSegmentIds != null && pending != currentSegmentIds) {
+            awaitingOrderIds = pending
+            viewModel.reorderUnpinnedPlaylists(pending)
+        } else {
+            draftIds = null
+            awaitingOrderIds = null
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         HoverScrollbarBox(listState) {
             LazyColumn(Modifier.fillMaxSize(), state = listState) {
-                items(items, key = { it.id }) { item ->
-                    LibraryContextMenuBox(item, viewModel, handlers) {
-                        if (compact) LibraryCompactRow(item) { onItemClick(item) } else LibraryRow(item) { onItemClick(item) }
+                itemsIndexed(shown, key = { _, item -> item.id }) { index, item ->
+                    val inRange = reorderRange != null && index in reorderRange
+                    val dragging = inRange && reorder.draggedIndex == index
+                    val settling = inRange && reorder.settlingIndex == index
+                    val lifted = dragging || settling
+                    val dragOffsetY = if (inRange) reorder.offsetOf(index) else 0f
+                    val currentIndex by rememberUpdatedState(index)
+                    val currentReorder by rememberUpdatedState(reorder)
+                    val currentCommit by rememberUpdatedState(commitOrder)
+
+                    val itemModifier = Modifier
+                        .then(
+                            if (lifted) {
+                                Modifier.zIndex(1f).graphicsLayer { translationY = dragOffsetY }
+                            } else if (LocalUiMotion.current.enabled) {
+                                Modifier.animateItem()
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (inRange && (canReorder || dragging)) {
+                                Modifier.pointerInput(item.id) {
+                                    detectLongPressReorder(
+                                        onDragStart = {
+                                            awaitingOrderIds = null
+                                            currentReorder.start(currentIndex)
+                                        },
+                                        // 换位后同一帧内行下标尚未更新，以拖动状态自身的下标为准
+                                        onDrag = { delta ->
+                                            if (currentReorder.isDragging) currentReorder.drag(currentReorder.draggedIndex, delta)
+                                        },
+                                        onDragEnd = { currentCommit() }
+                                    )
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
+
+                    LibraryContextMenuBox(item, viewModel, handlers, modifier = itemModifier) {
+                        if (compact) {
+                            LibraryCompactRow(item, dragging) { onItemClick(item) }
+                        } else {
+                            LibraryRow(item, dragging) { onItemClick(item) }
+                        }
                     }
                 }
             }
@@ -906,8 +1064,10 @@ private fun LibraryItemMenu(
     onDismiss: () -> Unit
 ) {
     val navigator = LocalDesktopNavigator.current
-    val isKugouRecent = item.entityId == KUGOU_RECENT_PLAYLIST_ID || item.id == KUGOU_RECENT_PLAYLIST_ID
+    val isSpecialRecent = PlatformSpecialIds.recentPlaylistPlatformOf(item.entityId) != null ||
+        PlatformSpecialIds.recentPlaylistPlatformOf(item.id) != null
     val isNetease = item.platform == MusicPlatform.NETEASE
+    val isQq = item.platform == MusicPlatform.QQ
     DesktopMenu(expanded = expanded, onDismiss = onDismiss, offset = offset) {
         MenuItem(S.playlist.playDesc, icon = MelodiaIcons.Play, onClick = {
             onDismiss()
@@ -917,13 +1077,13 @@ private fun LibraryItemMenu(
             onDismiss()
             viewModel.addLibraryItemToPlayNext(item)
         })
-        if (item.type != LibraryItemType.ARTIST && isNetease && !isKugouRecent) {
+        if (item.type != LibraryItemType.ARTIST && (isNetease || isQq) && !isSpecialRecent) {
             DownloadQualitySubMenu(
                 onDismissParent = onDismiss,
                 onSelectQuality = { level -> viewModel.downloadLibraryItem(item, level) }
             )
         }
-        if (item.isOwnedByMe && !item.isLikedSongs && !isKugouRecent && item.type == LibraryItemType.PLAYLIST) {
+        if (item.isOwnedByMe && !item.isLikedSongs && !isSpecialRecent && item.type == LibraryItemType.PLAYLIST) {
             MenuItem(S.playlist.editPlaylistInfoTitle, icon = MelodiaIcons.Edit, onClick = {
                 onDismiss()
                 onEdit()
@@ -952,7 +1112,7 @@ private fun LibraryItemMenu(
                 }
             )
         }
-        if (!item.isLikedSongs && !isKugouRecent && (isNetease || item.type != LibraryItemType.ALBUM)) {
+        if (!item.isLikedSongs && !isSpecialRecent && (isNetease || isQq || item.type != LibraryItemType.ALBUM)) {
             MenuDivider()
             val isOwned = item.isOwnedByMe && item.type == LibraryItemType.PLAYLIST
             MenuItem(
@@ -1039,9 +1199,16 @@ internal fun LibraryContextMenuBox(
 }
 
 @Composable
-private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
+private fun LibraryRow(
+    item: LibraryItem,
+    dragging: Boolean,
+    onClick: () -> Unit
+) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).clip(RoundedCornerShape(6.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp)
+            .then(if (dragging) Modifier.themedShadow(8.dp, LibraryRowShape) else Modifier)
+            .clip(LibraryRowShape)
+            .background(if (dragging) DesktopColors.Surface else Color.Transparent)
             .clickable(onClick = onClick).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1050,7 +1217,8 @@ private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
             48.dp,
             modifier = Modifier.libraryCoverElement(item.id),
             shape = coverShape(item),
-            overlayLikedHeart = item.overlayLikedHeart
+            overlayLikedHeart = item.overlayLikedHeart,
+            overlayRankIcon = item.overlayRankIcon
         )
         Column(Modifier.padding(start = 12.dp)) {
             Text(
@@ -1067,14 +1235,21 @@ private fun LibraryRow(item: LibraryItem, onClick: () -> Unit) {
 
 // 紧凑列表：单行标题 + 类型，无封面
 @Composable
-private fun LibraryCompactRow(item: LibraryItem, onClick: () -> Unit) {
+private fun LibraryCompactRow(
+    item: LibraryItem,
+    dragging: Boolean,
+    onClick: () -> Unit
+) {
     val isPureLocal = LocalPureLocalMode.current
-    val showKugouBadge = !isPureLocal && !item.isLocal && !item.isCloud &&
-        item.platform == MusicPlatform.KUGOU &&
+    val showPlatformBadge = !isPureLocal && !item.isLocal && !item.isCloud &&
+        item.platform.usesPlatformRepository &&
         item.platform != LocalCurrentAccountPlatform.current &&
-        LocalDesktopNavigator.current.isKugouEnabled
+        item.platform in LocalDesktopNavigator.current.enabledPlatforms
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(36.dp).clip(RoundedCornerShape(6.dp))
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).height(36.dp)
+            .then(if (dragging) Modifier.themedShadow(8.dp, LibraryRowShape) else Modifier)
+            .clip(LibraryRowShape)
+            .background(if (dragging) DesktopColors.Surface else Color.Transparent)
             .clickable(onClick = onClick).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1096,9 +1271,9 @@ private fun LibraryCompactRow(item: LibraryItem, onClick: () -> Unit) {
             Spacer(Modifier.width(LocalBadgeSpacing))
             LocalPlaylistBadge()
         } else {
-            if (showKugouBadge) {
+            if (showPlatformBadge) {
                 Spacer(Modifier.width(LocalBadgeSpacing))
-                KugouItemBadge()
+                PlatformItemBadge(item.platform)
             }
             Text(" · ${typeLabel(item.type)}", color = DesktopColors.TextGray, fontSize = 13.sp, maxLines = 1, softWrap = false)
         }
@@ -1131,7 +1306,8 @@ private fun LibraryCoverTile(item: LibraryItem, onClick: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().aspectRatio(1f).libraryCoverElement(item.id),
                 shape = shape,
                 requestSize = GridCoverRequestSize,
-                overlayLikedHeart = item.overlayLikedHeart
+                overlayLikedHeart = item.overlayLikedHeart,
+                overlayRankIcon = item.overlayRankIcon
             )
         }
     }
@@ -1146,7 +1322,8 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit) {
             modifier = Modifier.fillMaxWidth().aspectRatio(1f).libraryCoverElement(item.id),
             shape = coverShape(item),
             requestSize = GridCoverRequestSize,
-            overlayLikedHeart = item.overlayLikedHeart
+            overlayLikedHeart = item.overlayLikedHeart,
+            overlayRankIcon = item.overlayRankIcon
         )
         Text(
             item.title,
@@ -1189,10 +1366,10 @@ internal fun LibraryItemTooltipCard(item: LibraryItem) {
 @Composable
 internal fun LibrarySubtitle(item: LibraryItem, lineHeight: TextUnit = TextUnit.Unspecified) {
     val isPureLocal = LocalPureLocalMode.current
-    val showKugouBadge = !isPureLocal && !item.isLocal && !item.isCloud &&
-        item.platform == MusicPlatform.KUGOU &&
+    val showPlatformBadge = !isPureLocal && !item.isLocal && !item.isCloud &&
+        item.platform.usesPlatformRepository &&
         item.platform != LocalCurrentAccountPlatform.current &&
-        LocalDesktopNavigator.current.isKugouEnabled
+        item.platform in LocalDesktopNavigator.current.enabledPlatforms
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (item.isPinned) {
             Icon(MelodiaIcons.PushPin, S.library.pinnedDesc, tint = DesktopColors.Accent, modifier = Modifier.size(13.dp))
@@ -1202,8 +1379,8 @@ internal fun LibrarySubtitle(item: LibraryItem, lineHeight: TextUnit = TextUnit.
             if (item.isLocal) {
                 LocalPlaylistBadge()
                 Spacer(Modifier.width(LocalBadgeSpacing))
-            } else if (showKugouBadge) {
-                KugouItemBadge()
+            } else if (showPlatformBadge) {
+                PlatformItemBadge(item.platform)
                 Spacer(Modifier.width(LocalBadgeSpacing))
             }
         }

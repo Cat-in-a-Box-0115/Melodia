@@ -18,7 +18,9 @@ data class KugouTrackMeta(
     val isCloudTrack: Boolean = false,
     val cloudAudioId: Long? = null,
     val cloudName: String? = null,
-    val cloudKvId: Long? = null
+    val cloudKvId: Long? = null,
+    val climaxStartMs: Long? = null,
+    val climaxEndMs: Long? = null
 )
 
 // 跨平台统一音质档位枚举，串联网易音质码、酷狗音质码与 UI 徽标/排序
@@ -79,11 +81,23 @@ enum class UnifiedAudioQuality(
                 else -> null
             }
 
+        // QQ 音乐明文文件类型码映射
+        fun fromQqCode(code: String?): UnifiedAudioQuality? =
+            when (code?.trim()?.lowercase()) {
+                "ai00", "master" -> MASTER
+                "rs01", "hires" -> HIRES
+                "f000", "flac" -> LOSSLESS
+                "m800", "o800", "320" -> EXHIGH
+                "m500", "c400", "128" -> STANDARD
+                else -> null
+            }
+
         fun fromCode(code: String?, platform: MusicPlatform? = null): UnifiedAudioQuality? =
             when (platform) {
                 MusicPlatform.KUGOU -> fromKugouCode(code) ?: fromNeteaseCode(code)
+                MusicPlatform.QQ -> fromQqCode(code) ?: fromNeteaseCode(code)
                 MusicPlatform.NETEASE -> fromNeteaseCode(code) ?: fromKugouCode(code)
-                else -> fromNeteaseCode(code) ?: fromKugouCode(code)
+                else -> fromNeteaseCode(code) ?: fromKugouCode(code) ?: fromQqCode(code)
             }
 
         fun fromQualityBadge(badge: QualityBadge?): UnifiedAudioQuality? = when (badge) {
@@ -139,7 +153,8 @@ data class UnifiedTrack(
     val playable: Boolean = true,
     val kugouMeta: KugouTrackMeta? = null,
     val qqSongId: Long? = null,
-    val localUri: String? = null
+    val localUri: String? = null,
+    val translatedName: String? = null
 ) {
     val platform: MusicPlatform
         get() = id.platform
@@ -162,7 +177,10 @@ data class UnifiedPlaylist(
     val isAlbum: Boolean = false,
     val tags: List<String> = emptyList(),
     val listVer: Long = 0L,
-    val hasCustomCover: Boolean = false
+    val hasCustomCover: Boolean = false,
+    val nextPageCursor: String? = null,
+    // 区分未携带分页信息的旧缓存与已取完但含无效曲目的歌单
+    val pagingInitialized: Boolean = false
 ) {
     val platform: MusicPlatform
         get() = id.platform
@@ -187,7 +205,8 @@ data class UnifiedComment(
     val liked: Boolean = false,
     val replyCount: Int = 0,
     val parentCommentId: String? = null,
-    val repliedTo: List<UnifiedRepliedComment> = emptyList()
+    val repliedTo: List<UnifiedRepliedComment> = emptyList(),
+    val isSelf: Boolean = false
 )
 
 @Serializable

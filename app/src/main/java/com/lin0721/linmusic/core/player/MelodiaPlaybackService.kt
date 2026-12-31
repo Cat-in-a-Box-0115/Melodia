@@ -10,10 +10,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.widget.Toast
 import androidx.annotation.OptIn
@@ -56,6 +60,10 @@ import com.lin0721.linmusic.core.lanlink.LanLinkAndroidClient
 import com.lin0721.linmusic.core.lanlink.PlaybackTarget
 import com.lin0721.linmusic.core.lanlink.RoutingPlaybackController
 import com.lin0721.linmusic.core.log.AppLogger
+import com.lin0721.linmusic.core.decrypt.EncryptedAudioDecryptor
+import com.lin0721.linmusic.core.player.decrypt.DecryptingDataSource
+import com.lin0721.linmusic.core.player.decrypt.EncryptedStreamRegistry
+import com.lin0721.linmusic.core.player.equalizer.EqualizerRepository
 import com.lin0721.linmusic.core.player.external.EXTRA_LYRIC_INFO
 import com.lin0721.linmusic.core.player.external.ExternalLyricCoordinator
 import com.lin0721.linmusic.core.player.external.FlymeStatusBarLyric
@@ -67,6 +75,7 @@ import com.lin0721.linmusic.core.preferences.NotificationButtonSetting
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.songlike.SongLikeRepository
 import com.lin0721.linmusic.core.widget.WidgetUpdateCoordinator
+import com.lin0721.linmusic.feature.recognition.service.ProjectionConsentActivity
 import com.google.common.util.concurrent.FutureCallback
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -101,6 +110,7 @@ private const val ACTION_SEEK_FORWARD_15 = "ACTION_SEEK_FORWARD_15"
 private const val ACTION_TOGGLE_HEART_MODE = "ACTION_TOGGLE_HEART_MODE"
 private const val REQUEST_CODE_SLEEP_TIMER = 1003
 private const val SEEK_STEP_SECONDS = 15L
+private const val REMOTE_SHUTDOWN_TIMEOUT_MS = 800L
 private const val ACTION_PREPARE_FOREGROUND = "com.lin0721.linmusic.action.PREPARE_FOREGROUND"
 private const val ACTION_STOP_PENDING_FOREGROUND = "com.lin0721.linmusic.action.STOP_PENDING_FOREGROUND"
 private const val ACTION_ENSURE_LANLINK_KEEPALIVE = "com.lin0721.linmusic.action.ENSURE_LANLINK_KEEPALIVE"
@@ -165,6 +175,7 @@ class MelodiaPlaybackService : MediaSessionService() {
     private val lanLinkClient: LanLinkAndroidClient by inject()
     private val lanLinkMediaRouteCoordinator: LanLinkMediaRouteCoordinator by inject()
     private val settingsPreferences: SettingsPreferences by inject()
+    private val equalizerRepository: EqualizerRepository by inject()
     private val userPreferences: UserPreferences by inject()
     private val songLikeRepository: SongLikeRepository by inject()
     private val currentTrackLike: CurrentTrackLike by inject()
@@ -172,6 +183,8 @@ class MelodiaPlaybackService : MediaSessionService() {
     private val externalLyricCoordinator: ExternalLyricCoordinator by inject()
     private val externalInterruptionResumeController: ExternalInterruptionResumeController by inject()
     private val sleepTimerRequests: SleepTimerRequests by inject()
+    private val encryptedStreamRegistry: EncryptedStreamRegistry by inject()
+    private val encryptedAudioDecryptor: EncryptedAudioDecryptor by inject()
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var isLikedListLoaded = false
@@ -185,6 +198,7 @@ class MelodiaPlaybackService : MediaSessionService() {
     private var isPodcast = false
     private var currentPlayMode = PlayMode.LIST_LOOP
     private var isPendingForegroundActive = false
+    private var isShuttingDown = false
     private var isLanLinkKeepaliveEnabled = true
     private var isKeepaliveForegroundActive = false
     private var currentKeepalivePeerName: String? = null
@@ -194,6 +208,11 @@ class MelodiaPlaybackService : MediaSessionService() {
     private var remoteSessionPlayer: RemoteSessionPlayer? = null
     private var dlnaSessionPlayer: DlnaSessionPlayer? = null
     private var usbAudio: UsbAudioDeviceManager? = null
+    private val equalizerState = EqualizerSharedState()
+    private var sharedAudioSessionId = AudioManager.ERROR
+    private var isAudioEffectSessionOpen = false
+    private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var usbAvailabilityListener: (() -> Unit)? = null
     private var mediaSession: MediaSession? = null
     private var sessionActivityPendingIntent: PendingIntent? = null
     private var currentCoverBitmap: Bitmap? = null
@@ -262,6 +281,9 @@ class MelodiaPlaybackService : MediaSessionService() {
         super.onCreate()
         AppLogger.i(TAG, "Service onCreate instanceId=${System.identityHashCode(this)}")
 
+        // 上次退出时互联客户端已停，进程仍存活时需重新启动
+        lanLinkClient.start()
+
         ensureNotificationChannel()
         setMediaNotificationProvider(MelodiaNotificationProvider())
 
@@ -328,13 +350,6 @@ class MelodiaPlaybackService : MediaSessionService() {
             }
         }
 
-        serviceScope.launch {
-            routingPlaybackController.intelligencePreferred.collect {
-                updateMediaSessionButtons()
-                triggerNotificationUpdate()
-            }
-        }
-
         // 允许跨协议重定向（如 HTTPS 到 HTTP）
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -346,15 +361,27 @@ class MelodiaPlaybackService : MediaSessionService() {
                 settingsPreferences.streamCacheEnabled.first()
             }
             if (streamSaveEnabled) {
-                defaultDataSourceFactory.createDataSource()
+                DecryptingDataSource(
+                    upstream = defaultDataSourceFactory.createDataSource(),
+                    registry = encryptedStreamRegistry,
+                    decryptor = encryptedAudioDecryptor
+                )
             } else {
                 val maxSize = runBlocking {
                     settingsPreferences.audioCacheMaxSize.first()
                 }
                 val cache = AudioCacheManager.getCache(this@MelodiaPlaybackService, maxSize)
+                // 解密层置于播放缓存之下，缓存内始终保存明文
+                val decryptUpstreamFactory = androidx.media3.datasource.DataSource.Factory {
+                    DecryptingDataSource(
+                        upstream = defaultDataSourceFactory.createDataSource(),
+                        registry = encryptedStreamRegistry,
+                        decryptor = encryptedAudioDecryptor
+                    )
+                }
                 val cachedSource = CacheDataSource.Factory()
                     .setCache(cache)
-                    .setUpstreamDataSourceFactory(defaultDataSourceFactory)
+                    .setUpstreamDataSourceFactory(decryptUpstreamFactory)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                     .createDataSource()
                 NetworkCacheRoutingDataSource(cachedSource, defaultDataSourceFactory.createDataSource())
@@ -374,8 +401,8 @@ class MelodiaPlaybackService : MediaSessionService() {
             manager.onDeviceDetached = { crossfadePlayer?.pause() }
             this.usbAudio = manager
         }
-        val primaryGainState = TrackGainState()
-        val secondaryGainState = TrackGainState()
+        val primaryGainState = TrackGainState(equalizerState = equalizerState)
+        val secondaryGainState = TrackGainState(equalizerState = equalizerState)
         val primaryPlayer = ExoPlayer.Builder(this, MelodiaRenderersFactory(this, usbAudio, primaryGainState))
             .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(buildMelodiaLoadControl())
@@ -386,6 +413,14 @@ class MelodiaPlaybackService : MediaSessionService() {
             .setLoadControl(buildMelodiaLoadControl())
             .setHandleAudioBecomingNoisy(true)
             .build()
+        val audioManager = getSystemService(AudioManager::class.java)
+        val sessionId = audioManager?.generateAudioSessionId() ?: AudioManager.ERROR
+        sharedAudioSessionId = sessionId
+        SystemAudioEffectHelper.currentAudioSessionId = sessionId
+        if (sessionId != AudioManager.ERROR) {
+            primaryPlayer.audioSessionId = sessionId
+            secondaryPlayer.audioSessionId = sessionId
+        }
         val sessionPlayer = CrossfadePlayer(
             primary = primaryPlayer,
             secondary = secondaryPlayer,
@@ -397,6 +432,18 @@ class MelodiaPlaybackService : MediaSessionService() {
         sessionPlayer.setMetadataTransformer { mediaId, base ->
             externalLyricCoordinator.applyToMediaMetadata(mediaId, base.buildUpon(), base)
         }
+        sessionPlayer.addListener(object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !isAudioEffectSessionOpen) {
+                    SystemAudioEffectHelper.sendAudioEffectControlSession(
+                        context = this@MelodiaPlaybackService,
+                        open = true,
+                        audioSessionId = sharedAudioSessionId
+                    )
+                    isAudioEffectSessionOpen = true
+                }
+            }
+        })
         crossfadePlayer = sessionPlayer
         playerManager.attachLocalPlayer(sessionPlayer)
         playerManager.setPlaybackPositionSource(sessionPlayer::currentPositionSample)
@@ -422,20 +469,61 @@ class MelodiaPlaybackService : MediaSessionService() {
         serviceScope.launch {
             settingsPreferences.exclusiveOutput.collect { usbAudio.setEnabled(it) }
         }
-        // 卸载会绕过输出层增益与变速处理器，交叉淡化、音量平衡或播客倍速时都不能卸载
+        // 卸载会绕过输出层增益、均衡器与变速处理器，交叉淡化、音量平衡、均衡器或播客倍速时都不能卸载
         serviceScope.launch {
             combine(
-                settingsPreferences.audioOffload,
-                settingsPreferences.crossfadeEnabled,
-                settingsPreferences.loudnessNormalizationEnabled,
+                combine(
+                    settingsPreferences.audioOffload,
+                    settingsPreferences.crossfadeEnabled,
+                    settingsPreferences.loudnessNormalizationEnabled,
+                    settingsPreferences.eqEnabled
+                ) { offload, crossfade, loudness, eqEnabled ->
+                    offload && !crossfade && !loudness && !eqEnabled
+                },
                 routingPlaybackController.playContext,
                 routingPlaybackController.playbackSpeed
-            ) { offload, crossfade, loudness, ctx, speed ->
+            ) { baseAllowed, ctx, speed ->
                 val podcastSpeedActive = ctx == PlaybackController.CONTEXT_PODCAST && speed != 1.0f
-                offload && !crossfade && !loudness && !podcastSpeedActive
+                baseAllowed && !podcastSpeedActive
             }.distinctUntilChanged().collect { enabled ->
                 primaryPlayer.setAudioOffloadEnabled(enabled)
                 secondaryPlayer.setAudioOffloadEnabled(enabled)
+            }
+        }
+        val refreshActiveDevice = {
+            val (key, name) = resolveCurrentEqualizerDevice(
+                audioManager = audioManager,
+                usbAudio = usbAudio,
+                preferredDeviceId = playerManager.preferredOutputDeviceId.value
+            )
+            equalizerRepository.setActiveDevice(key, name)
+        }
+        refreshActiveDevice()
+        val deviceCallback = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) = refreshActiveDevice()
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) = refreshActiveDevice()
+        }
+        audioManager?.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+        audioDeviceCallback = deviceCallback
+        val usbListener: () -> Unit = { refreshActiveDevice() }
+        usbAudio.addAvailabilityListener(usbListener)
+        usbAvailabilityListener = usbListener
+        serviceScope.launch {
+            playerManager.preferredOutputDeviceId.collect { refreshActiveDevice() }
+        }
+        serviceScope.launch {
+            var firstSync = true
+            combine(equalizerRepository.config, equalizerRepository.activeDeviceKey) { cfg, key ->
+                cfg.enabled to cfg.profileForDevice(key)
+            }.distinctUntilChanged().collect { (enabled, profile) ->
+                equalizerState.update(
+                    enabled = enabled,
+                    gains = profile.gains,
+                    frequencies = profile.frequencies,
+                    qs = profile.qs,
+                    snap = firstSync
+                )
+                firstSync = false
             }
         }
 
@@ -668,15 +756,10 @@ class MelodiaPlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val keepAlive = shouldKeepServiceOnTaskRemoved(
-            mediaPlaybackForegroundActive = isMediaPlaybackForegroundActive(),
-            keepaliveEnabled = isLanLinkKeepaliveEnabled,
-            lanLinkEnabled = lanLinkClient.enabled.value,
-            hasConnectedPeer = lanLinkClient.connectedDevice.value != null,
-            hasPairedDevices = lanLinkClient.pairedDevices.value.isNotEmpty()
-        )
-        if (keepAlive) return
-        super.onTaskRemoved(rootIntent)
+        // 录屏授权跳板页有独立任务，它被移除不代表用户划掉应用
+        if (rootIntent?.component?.className == ProjectionConsentActivity::class.java.name) return
+        AppLogger.i(TAG, "应用卡片被划掉，停止播放并退出服务")
+        shutdownPlayback()
     }
 
     // 系统「继续播放」卡片只取元数据，不需要播放地址
@@ -886,6 +969,23 @@ class MelodiaPlaybackService : MediaSessionService() {
         crossfadePlayer?.release()
         crossfadePlayer = null
         player = null
+        audioDeviceCallback?.let { cb ->
+            getSystemService(AudioManager::class.java)?.unregisterAudioDeviceCallback(cb)
+        }
+        audioDeviceCallback = null
+        usbAvailabilityListener?.let { listener ->
+            usbAudio?.removeAvailabilityListener(listener)
+        }
+        usbAvailabilityListener = null
+        if (isAudioEffectSessionOpen) {
+            SystemAudioEffectHelper.sendAudioEffectControlSession(
+                context = this,
+                open = false,
+                audioSessionId = sharedAudioSessionId
+            )
+            isAudioEffectSessionOpen = false
+        }
+        SystemAudioEffectHelper.currentAudioSessionId = AudioManager.ERROR
         usbAudio?.stop()
         usbAudio = null
         super.onDestroy()
@@ -994,7 +1094,7 @@ class MelodiaPlaybackService : MediaSessionService() {
                 .setSessionCommand(SessionCommand(ACTION_SEEK_FORWARD_15, Bundle()))
                 .setDisplayName(system.notificationSeekForward)
             NotificationButton.HEART_MODE -> {
-                val active = routingPlaybackController.intelligencePreferred.value
+                val active = routingPlaybackController.playContext.value == PlaybackController.CONTEXT_INTELLIGENCE
                 CommandButton.Builder(CommandButton.ICON_UNDEFINED)
                     .setCustomIconResId(if (active) R.drawable.ic_heart_mode_filled else R.drawable.ic_heart_mode)
                     .setSessionCommand(SessionCommand(ACTION_TOGGLE_HEART_MODE, Bundle()))
@@ -1103,14 +1203,25 @@ class MelodiaPlaybackService : MediaSessionService() {
     }
 
     private fun closeAppFromNotification() {
-        serviceScope.launch {
-            runCatching {
-                withTimeoutOrNull(800L) {
-                    lanLinkClient.shutdownWithBye("user_close_app")
-                }
+        shutdownPlayback {
+            getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
+                runCatching { task.finishAndRemoveTask() }
             }
-            playerManager.pause()
-            crossfadePlayer?.pause()
+        }
+    }
+
+    private fun shutdownPlayback(beforeStop: () -> Unit = {}) {
+        if (isShuttingDown) return
+        isShuttingDown = true
+        playerManager.pause()
+        crossfadePlayer?.pause()
+        // 投屏停止与互联告别是阻塞网络调用，放到独立作用域，超时后不再等待
+        val remoteShutdown = CoroutineScope(Dispatchers.IO).launch {
+            launch { runCatching { dlnaCastManager.stopCasting() } }
+            launch { runCatching { lanLinkClient.shutdownWithBye("user_close_app") } }
+        }
+        serviceScope.launch {
+            withTimeoutOrNull(REMOTE_SHUTDOWN_TIMEOUT_MS) { remoteShutdown.join() }
             playerManager.saveStateNowAndDisconnect()
             playerManager.release()
             crossfadePlayer?.stop()
@@ -1121,10 +1232,10 @@ class MelodiaPlaybackService : MediaSessionService() {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.cancel(CONNECTED_NOTIFICATION_ID)
             manager?.cancel(NOTIFICATION_ID)
-            getSystemService(ActivityManager::class.java)?.appTasks?.forEach { task ->
-                runCatching { task.finishAndRemoveTask() }
-            }
+            beforeStop()
             stopSelf()
+            // 外部控制器仍绑定时实例不会销毁，需允许再次退出
+            isShuttingDown = false
         }
     }
 
@@ -1231,6 +1342,7 @@ class MelodiaPlaybackService : MediaSessionService() {
                     return SessionResult.RESULT_SUCCESS
                 }
                 Player.COMMAND_PLAY_PAUSE -> {
+                    playerManager.cancelPlayAwaitingNetwork()
                     if (isLocalPlayer && externalInterruptionResumeController.isAwaitingResumeActive() && session.player.playWhenReady == false) {
                         externalInterruptionResumeController.onExplicitUserPause()
                     }
@@ -1443,7 +1555,7 @@ class MelodiaPlaybackService : MediaSessionService() {
                         Bundle.EMPTY
                     )
                     NotificationButton.HEART_MODE -> {
-                        val active = routingPlaybackController.intelligencePreferred.value
+                        val active = routingPlaybackController.playContext.value == PlaybackController.CONTEXT_INTELLIGENCE
                         actionFactory.createCustomAction(
                             session,
                             IconCompat.createWithResource(

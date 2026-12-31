@@ -34,6 +34,7 @@ import com.lin0721.linmusic.core.ui.interaction.pressable
 import com.lin0721.linmusic.core.ui.theme.ContentSwitchDurationMs
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaPress
+import com.lin0721.linmusic.core.ui.theme.MelodiaShortSideInsets
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.uiTween
 import com.lin0721.linmusic.feature.message.domain.PrivateConversation
@@ -71,8 +72,8 @@ fun ProfileSidebar(
     onSelectGuest: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateToProfile: (uid: Long) -> Unit,
-    canOpenKugouProfile: Boolean = false,
-    onNavigateToKugouProfile: () -> Unit = {},
+    canOpenPlatformProfile: Boolean = false,
+    onNavigateToPlatformProfile: (MusicPlatform) -> Unit = {},
     onNavigateToRecentPlay: () -> Unit,
     onNavigateToListenData: () -> Unit,
     onNavigateToCloud: () -> Unit,
@@ -109,6 +110,7 @@ fun ProfileSidebar(
             .width(310.dp)
             .background(MelodiaColors.ShellFill)
             .statusBarsPadding() // 避开状态栏
+            .windowInsetsPadding(MelodiaShortSideInsets.only(WindowInsetsSides.Start))
             .verticalScroll(rememberScrollState())
             .padding(bottom = MelodiaSpacing.lg)
     ) {
@@ -129,8 +131,8 @@ fun ProfileSidebar(
             onSelectAccount = onSelectAccount,
             onSelectGuest = onSelectGuest,
             onNavigateToProfile = onNavigateToProfile,
-            canOpenKugouProfile = canOpenKugouProfile,
-            onNavigateToKugouProfile = onNavigateToKugouProfile
+            canOpenPlatformProfile = canOpenPlatformProfile,
+            onNavigateToPlatformProfile = onNavigateToPlatformProfile
         )
 
         Spacer(modifier = Modifier.height(MelodiaSpacing.sm))
@@ -200,8 +202,8 @@ private fun AccountCard(
     onSelectAccount: (StoredAccount) -> Unit,
     onSelectGuest: () -> Unit,
     onNavigateToProfile: (uid: Long) -> Unit,
-    canOpenKugouProfile: Boolean = false,
-    onNavigateToKugouProfile: () -> Unit = {}
+    canOpenPlatformProfile: Boolean = false,
+    onNavigateToPlatformProfile: (MusicPlatform) -> Unit = {}
 ) {
     var expanded by rememberSaveable(currentAccountId?.canonical, isLocalMode) { mutableStateOf(false) }
     val arrowRotation by animateFloatAsState(
@@ -224,7 +226,7 @@ private fun AccountCard(
     val subtitle = when {
         isLocalMode -> navStrings.sidebarTapToSwitchAccount
         current?.platform == MusicPlatform.NETEASE -> navStrings.sidebarViewProfile
-        current?.platform == MusicPlatform.KUGOU && canOpenKugouProfile -> navStrings.sidebarViewProfile
+        current?.platform != null && current.platform != MusicPlatform.NETEASE && canOpenPlatformProfile -> navStrings.sidebarViewProfile
         current != null -> PlatformBrand.fullName(current.platform, commonStrings)
         hasAccounts -> navStrings.sidebarTapToSwitchAccount
         else -> navStrings.sidebarTapToLogin
@@ -243,7 +245,7 @@ private fun AccountCard(
                 .pressable(MelodiaPress.Row) {
                     when {
                         current?.platform == MusicPlatform.NETEASE -> onNavigateToProfile(current.uid)
-                        current?.platform == MusicPlatform.KUGOU && canOpenKugouProfile -> onNavigateToKugouProfile()
+                        current?.platform != null && current.platform != MusicPlatform.NETEASE && canOpenPlatformProfile -> onNavigateToPlatformProfile(current.platform)
                         hasAccounts || isLocalMode -> expanded = !expanded
                         else -> onLogin()
                     }

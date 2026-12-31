@@ -1,8 +1,15 @@
 package com.lin0721.linmusic.di
 
-import com.lin0721.linmusic.core.auth.KugouLoginViewModel
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.auth.PlatformLoginViewModel
 import com.lin0721.linmusic.core.auth.LoginViewModel
 import com.lin0721.linmusic.core.kugou.KugouAuthProvider
+import com.lin0721.linmusic.feature.settings.ui.AiGuideSettingsViewModel
+import com.lin0721.linmusic.core.qq.QqAuthProvider
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
+import com.lin0721.linmusic.core.platform.repository.PlatformLibraryRouter
+import com.lin0721.linmusic.feature.settings.ui.EqualizerViewModel
 import com.lin0721.linmusic.feature.settings.ui.SettingsViewModel
 import com.lin0721.linmusic.core.onboarding.OnboardingCoverSource
 import com.lin0721.linmusic.feature.onboarding.OnboardingViewModel
@@ -10,9 +17,17 @@ import java.io.File
 import org.koin.android.ext.koin.androidContext
 import com.lin0721.linmusic.feature.home.ui.DailyRecommendViewModel
 import com.lin0721.linmusic.feature.home.ui.HomeViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouCategoryPlaylistsViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouFollowNewViewModel
-import com.lin0721.linmusic.feature.music.ui.KugouMusicViewModel
+import com.lin0721.linmusic.feature.home.ui.PlatformPersonalFmViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformArtistLibraryViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformCategoryPlaylistsViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformSceneDetailViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformFollowNewViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformMusicViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformNewReleaseViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformRadioViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformRankViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformSceneViewModel
+import com.lin0721.linmusic.feature.music.ui.PlatformStyleRecommendViewModel
 import com.lin0721.linmusic.feature.music.ui.MusicViewModel
 import com.lin0721.linmusic.feature.music.ui.StyleDetailViewModel
 import com.lin0721.linmusic.feature.podcast.ui.PodcastCategoryViewModel
@@ -26,6 +41,7 @@ import com.lin0721.linmusic.feature.localmusic.ui.LocalMusicViewModel
 import com.lin0721.linmusic.feature.localmusic.ui.settings.LocalMusicSettingsViewModel
 import com.lin0721.linmusic.feature.localmusic.ui.tageditor.LocalTagEditorViewModel
 import com.lin0721.linmusic.feature.newworks.ui.NewWorksViewModel
+import com.lin0721.linmusic.feature.player.ui.AiGuideViewModel
 import com.lin0721.linmusic.feature.player.ui.PlayerViewModel
 import com.lin0721.linmusic.feature.playlist.ui.PlaylistViewModel
 import com.lin0721.linmusic.feature.profile.ui.FollowListViewModel
@@ -34,7 +50,7 @@ import com.lin0721.linmusic.feature.listentogether.ui.RoomSongPickerViewModel
 import com.lin0721.linmusic.feature.message.ui.MessageViewModel
 import com.lin0721.linmusic.feature.message.ui.PrivateChatViewModel
 import com.lin0721.linmusic.feature.message.ui.ShareToFriendViewModel
-import com.lin0721.linmusic.feature.profile.ui.KugouProfileViewModel
+import com.lin0721.linmusic.feature.profile.ui.PlatformProfileViewModel
 import com.lin0721.linmusic.feature.profile.ui.ProfileViewModel
 import com.lin0721.linmusic.feature.recent.ui.RecentPlayViewModel
 import com.lin0721.linmusic.feature.cloud.ui.CloudViewModel
@@ -42,9 +58,9 @@ import com.lin0721.linmusic.feature.downloads.ui.DownloadsViewModel
 import com.lin0721.linmusic.feature.artist.ui.ArtistViewModel
 import com.lin0721.linmusic.core.source.PlatformSearchProvider
 import com.lin0721.linmusic.feature.search.ui.SearchViewModel
-import com.lin0721.linmusic.feature.search.ui.PlaylistCategoryViewModel
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.module.dsl.viewModelOf
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 /**
@@ -86,9 +102,54 @@ val viewModelModule = module {
         )
     }
     viewModelOf(::MusicViewModel)
-    viewModel { KugouMusicViewModel(get(), get(), get(), getOrNull()) }
-    viewModel { KugouFollowNewViewModel(get(), get(), get(), get(), get(), get(), get(), getOrNull()) }
-    viewModel { KugouCategoryPlaylistsViewModel(get(), get(), get(), getOrNull()) }
+    BrowsablePlatforms.forEach { platform ->
+        viewModel(qualifier = named(platform.name)) {
+            PlatformCategoryPlaylistsViewModel(get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+    }
+    ExternalBrowsablePlatforms.forEach { platform ->
+        viewModel(qualifier = named(platform.name)) {
+            PlatformMusicViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull(), coverCache = get(named(platform.name)))
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformFollowNewViewModel(get(), get(), get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformRankViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformNewReleaseViewModel(get(), get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformStyleRecommendViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformPersonalFmViewModel(get(), get(), get(), get(), get(), platform = platform)
+        }
+        viewModel(qualifier = named(platform.name)) {
+            PlatformRadioViewModel(get(), get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+        }
+        if (platform == MusicPlatform.KUGOU) {
+            viewModel(qualifier = named(platform.name)) {
+                PlatformSceneViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+            }
+        }
+        if (platform == MusicPlatform.QQ) {
+            viewModel(qualifier = named(platform.name)) {
+                PlatformArtistLibraryViewModel(get(), get(), get(), platform = platform, settingsPreferences = getOrNull(), enablement = getOrNull())
+            }
+        }
+    }
+    viewModel { params ->
+        PlatformSceneDetailViewModel(
+            scene = params.get(),
+            discoverRepository = get(),
+            playbackController = get(),
+            resourceProvider = get(),
+            settingsPreferences = getOrNull(),
+            enablement = getOrNull()
+        )
+    }
     viewModel { DailyRecommendViewModel(get(), get(), get(), get(), get(), getOrNull(), artistAvatarResolver = getOrNull()) }
     viewModelOf(::StyleDetailViewModel)
     viewModelOf(::PodcastHomeViewModel)
@@ -131,7 +192,8 @@ val viewModelModule = module {
             platformDiscoverRouter = getOrNull(),
             playlistContentStore = getOrNull(),
             libraryListStore = getOrNull(),
-            artistAvatarResolver = getOrNull()
+            artistAvatarResolver = getOrNull(),
+            albumWorkRepository = getOrNull()
         )
     }
     viewModelOf(::ArtistViewModel)
@@ -159,7 +221,6 @@ val viewModelModule = module {
             platformAlbumRepository = getOrNull()
         )
     }
-    viewModelOf(::PlaylistCategoryViewModel)
     viewModel {
         LibraryViewModel(
             syncProfileAfterLoginUseCase = get(),
@@ -203,7 +264,7 @@ val viewModelModule = module {
     }
     viewModelOf(::CloudViewModel)
     viewModelOf(::DownloadsViewModel)
-    viewModelOf(::ListenDataViewModel)
+    viewModel { ListenDataViewModel(get(), get(), get(), getOrNull()) }
     viewModelOf(::LocalMusicViewModel)
     viewModelOf(::LocalMusicSettingsViewModel)
     viewModelOf(::LocalTagEditorViewModel)
@@ -232,14 +293,26 @@ val viewModelModule = module {
             kugouArtistService = getOrNull(),
             kugouTrackLinkResolver = getOrNull(),
             libraryListStore = getOrNull(),
-            artistAvatarResolver = getOrNull()
+            artistAvatarResolver = getOrNull(),
+            platformArtistRouter = getOrNull(),
+            qqPlaybackService = getOrNull(),
+            trackWorkSource = getOrNull()
         )
     }
     viewModelOf(::SettingsViewModel)
+    viewModel { AiGuideSettingsViewModel(get(), get()) }
+    viewModel { AiGuideViewModel(get(), get()) }
+    viewModelOf(::EqualizerViewModel)
     viewModelOf(::LoginViewModel)
     single { OnboardingCoverSource.fromRepository(get(), File(androidContext().cacheDir, "onboarding_covers.json")) }
     viewModelOf(::OnboardingViewModel)
-    viewModel { KugouLoginViewModel(get<KugouAuthProvider>(), get(), get()) }
+    viewModel { (platform: MusicPlatform) ->
+        val authProvider = when (platform) {
+            MusicPlatform.QQ -> get<QqAuthProvider>()
+            else -> get<KugouAuthProvider>()
+        }
+        PlatformLoginViewModel(authProvider, get(), get())
+    }
 
     viewModelOf(::MessageViewModel)
     viewModelOf(::PrivateChatViewModel)
@@ -247,7 +320,13 @@ val viewModelModule = module {
     viewModelOf(::ListenTogetherViewModel)
     viewModelOf(::RoomSongPickerViewModel)
     viewModelOf(::ProfileViewModel)
-    viewModel { KugouProfileViewModel(get(), get<KugouAuthProvider>(), get()) }
+    viewModel { (platform: MusicPlatform) ->
+        val authProvider = when (platform) {
+            MusicPlatform.QQ -> get<QqAuthProvider>()
+            else -> get<KugouAuthProvider>()
+        }
+        PlatformProfileViewModel(get(), authProvider, get<PlatformLibraryRouter>(), get())
+    }
     viewModelOf(::FollowListViewModel)
 
 }

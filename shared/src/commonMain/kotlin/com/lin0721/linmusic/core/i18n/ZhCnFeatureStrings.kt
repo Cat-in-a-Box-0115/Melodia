@@ -6,7 +6,7 @@ import com.lin0721.linmusic.core.i18n.strings.SearchStrings
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.feature.search.domain.SearchType
-import com.lin0721.linmusic.feature.search.ui.KugouSearchType
+import com.lin0721.linmusic.feature.search.ui.PlatformSearchType
 import java.util.Locale
 
 internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
@@ -17,7 +17,6 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
     override val filterMusic = "音乐"
     override val filterPodcast = "播客"
     override val filterLatest = "最新"
-    override val filterFollowNew = "关注新发"
     override val localModeTitle = "本地模式"
     override val localModeSubtitle = "当前处于完全离线状态，仅展示本地音乐与已下载内容"
     override val openLocalMusic = "打开本地音乐"
@@ -60,14 +59,8 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
     override val musicRoamingSubtitle = "无限探索相似歌曲"
 
     override val shelfRecommendPlaylists = "推荐歌单"
-    override val shelfDiscoverNewSongs = "发现新歌"
-    override val shelfNewSongExpress = "新歌速递"
     override val shelfStyleRecommend = "风格推荐"
-    override val shelfNewAlbums = "新碟上架"
-    override val shelfKugouToplists = "酷狗排行榜"
-    override val sourceKugouDiscover = "酷狗发现"
     override val toastDailyNoSongs = "每日推荐暂无歌曲"
-    override val toastDiscoverNoSongs = "暂无可播放的发现推荐歌曲"
     override val toastAddedToPlayNext = "已添加至下一首播放"
     override val toastToplistEmpty = "榜单暂无曲目"
     override val toastLoggedOut = "已退出当前账户"
@@ -78,6 +71,7 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
     override val toastHeartModeFailed = "获取心动推荐失败"
     override val toastPlaySongFirst = "请先播放一首歌曲"
     override val toastLoginKugouFirst = "请先登录酷狗账号"
+    override val toastLoginQqFirst = "请先登录 QQ 音乐账号"
     override val toastLoginAccountFirst = "请先登录账号"
     override val toastPersonalFmEmpty = "暂无可播放的私人FM歌曲"
 
@@ -87,7 +81,6 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
     override val dailyNoMatchingSongs = "没有匹配的歌曲"
     override val dailyEmptySongs = "暂无推荐歌曲"
     override val dailyAddedToLiked = "已添加到我喜欢的音乐"
-    override val dailyActionFailed = "操作失败"
     override val dailyMoreActionsDesc = "更多操作"
     override val dailyMoreDesc = "更多"
     override val dailyAddToPlaylist = "添加到播放列表"
@@ -133,6 +126,9 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
         PersonalFmMode.EXERCISE -> fmModeExerciseName
         PersonalFmMode.FOCUS -> fmModeFocusName
         PersonalFmMode.NIGHT_EMO -> fmModeNightEmoName
+        PersonalFmMode.KUGOU_NORMAL -> mode.displayName
+        PersonalFmMode.KUGOU_SMALL -> mode.displayName
+        PersonalFmMode.KUGOU_CLIMAX -> mode.displayName
     }
 
     override fun fmModeDesc(mode: PersonalFmMode) = when (mode) {
@@ -142,9 +138,11 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
         PersonalFmMode.EXERCISE -> fmModeExerciseDesc
         PersonalFmMode.FOCUS -> fmModeFocusDesc
         PersonalFmMode.NIGHT_EMO -> fmModeNightEmoDesc
+        PersonalFmMode.KUGOU_NORMAL -> mode.description
+        PersonalFmMode.KUGOU_SMALL -> mode.description
+        PersonalFmMode.KUGOU_CLIMAX -> mode.description
     }
 
-    override fun shelfStyleRecommendTitled(title: String) = "风格推荐 · $title"
     override fun toastWelcomeBack(nickname: String) = "登录成功，欢迎回来，${nickname}！"
     override fun toastRoamingTrackStarted(songName: String) = "已为您开启《${songName}》的漫游"
     override fun toastHeartModeFromTrack(songName: String) = "已从《${songName}》开启心动模式"
@@ -170,6 +168,57 @@ internal val ZhCnHomeStrings: HomeStrings = object : HomeStrings {
     override fun dailySongCountPrefix(count: Int) = "$count 首 · "
     override fun dailyHistoryContext(date: String) = "历史日推 · $date"
     override fun dailyStyleContext(styleName: String) = "风格日推 · $styleName"
+
+    override val tabRecommend = "推荐"
+    override val tabRank = "榜单"
+    override val tabNew = "新歌"
+    override val tabCategory = "分类"
+    override val dailyForYouToday = "今天为你"
+    override val collapse = "收起"
+    override val rankGroupHot = "热门"
+    override val rankGroupGenre = "曲风"
+    override val rankGroupRegion = "地区"
+    override val rankGroupFeature = "特色"
+    override val rankGroupGlobal = "全球"
+    override val playAll = "播放全部"
+    override val rankTrendNew = "新上榜"
+    override val rankTrendSame = "持平"
+    override val newSongsAllTab = "全部新歌"
+    override val followedArtistsTab = "关注的歌手"
+    override val newAlbumsSection = "新碟"
+    override val newAlbumsThisWeek = "本周新碟"
+    override val regionMainland = "内地"
+    override val regionHkTw = "港台"
+    override val regionWestern = "欧美"
+    override val regionJapan = "日本"
+    override val regionKorea = "韩国"
+    override val todayLabel = "今天"
+    override val guessYouLikeTitle = "猜你喜欢"
+    override val guessYouLikeSubtitle = "一首接一首连着放"
+    override val goToLogin = "去登录"
+    override val qqDailyLoginPrompt = "登录 QQ 音乐后，每天在这里更新 30 首"
+    override val emptyContent = "没有取到内容"
+    override val fmUpNext = "接下来"
+
+    override fun dailyDateWeekdayCount(month: Int, day: Int, weekdayLabel: String, count: Int) =
+        "${month}月${day}日 $weekdayLabel，$count 首"
+
+    override fun expandAllSongs(count: Int) = "展开全部 $count 首"
+    override fun viewAllSongs(count: Int) = "看全部 $count 首"
+    override fun playCountLabel(formattedCount: String) = "$formattedCount 次播放"
+    override fun viewAllAlbums(count: Int) = "看全部 $count 张"
+    override fun fullRankSongCount(count: Int) = "完整榜单 $count 首"
+    override fun newAlbumCount(count: Int) = "$count 张新碟"
+    override fun fmClimaxRange(start: String, end: String) = "高潮 $start – $end"
+
+    override val radioTab = "电台"
+    override val radioRecommendGroup = "推荐电台"
+    override val radioEmptyTracks = "电台没有可播放的歌曲"
+    override val artistFilterGender = "性别"
+    override val artistFilterInitial = "首字母"
+
+    override fun artistCount(count: Int) = "$count 位歌手"
+    override fun sceneSongCount(countText: String) = "$countText 首"
 }
 
 internal val ZhCnLibraryStrings: LibraryStrings = object : LibraryStrings {
@@ -228,6 +277,7 @@ internal val ZhCnLibraryStrings: LibraryStrings = object : LibraryStrings {
     override val recentPlaySubtitle = "最近听歌记录"
     override val toastPlaylistCreated = "歌单创建成功！"
     override val toastKugouDisabled = "酷狗音乐平台未启用"
+    override val toastQqDisabled = "QQ 音乐平台未启用"
     override val toastPlatformCreatePlaylistUnsupported = "暂不支持该平台创建歌单"
     override val toastLoginSyncingLibrary = "登录成功，正在同步乐库..."
     override val toastPlaylistOrderSaved = "歌单排序已保存"
@@ -265,6 +315,7 @@ internal val ZhCnLibraryStrings: LibraryStrings = object : LibraryStrings {
     override fun kugouCollectedPlaylistSubtitle(owner: String) = "收藏歌单" + if (owner.isNotBlank()) " · $owner" else ""
     override fun kugouPlaylistSubtitle(owner: String) = "歌单" + if (owner.isNotBlank()) " · $owner" else ""
     override fun toastPinned(title: String) = "已置顶: $title"
+    override fun toastPinnedLocalOnly(title: String) = "云端置顶数量已达上限，仅在本机置顶: $title"
     override fun toastUnpinned(title: String) = "已取消置顶: $title"
 }
 
@@ -281,12 +332,10 @@ internal val ZhCnSearchStrings: SearchStrings = object : SearchStrings {
     override val suggestionAlbum = "专辑"
     override val suggestionSong = "单曲"
     override val searchInNetease = "在网易云中搜索"
-    override val loginKugouFirstToast = "请先登录酷狗账号"
 
     override val hotSearchHeader = "热搜榜"
     override val hotTagsHeader = "精品歌单"
     override val hotSearchNo1Tag = "热搜 No.1"
-    override val categoryEmptyTitle = "该分类下暂时没有歌单"
 
     override val typeComplex = "综合"
     override val typeSong = "单曲"
@@ -302,7 +351,6 @@ internal val ZhCnSearchStrings: SearchStrings = object : SearchStrings {
 
     override val searchSourceLabel = "搜索"
     override val toastLoginSyncing = "登录成功，正在同步数据..."
-    override val kugouHotLoadFailed = "酷狗热搜加载失败"
     override val externalServiceNotFound = "未找到该平台搜索服务"
     override val searchFailed = "搜索失败"
     override val noAudioSourcePlugin = "当前平台暂无可用换源插件"
@@ -343,7 +391,6 @@ internal val ZhCnSearchStrings: SearchStrings = object : SearchStrings {
         else -> count.toString()
     }
 
-    override fun categoryTotalPlaylists(total: Int) = "共 $total 个精品歌单"
     override fun externalEmptyTitle(platformName: String) = "在${platformName}未找到相关歌曲"
     override fun externalResultCount(platformName: String, count: Int) = "在 $platformName 找到 $count 首歌曲"
     override fun resultEmptyTitle(typeLabel: String) = "没有找到相关$typeLabel"
@@ -361,14 +408,17 @@ internal val ZhCnSearchStrings: SearchStrings = object : SearchStrings {
         SearchType.LYRIC -> typeLyric
     }
 
-    override fun kugouSearchTypeLabel(type: KugouSearchType) = when (type) {
-        KugouSearchType.COMPLEX -> typeComplex
-        KugouSearchType.SONG -> typeSong
-        KugouSearchType.PLAYLIST -> typePlaylist
-        KugouSearchType.ALBUM -> typeAlbum
-        KugouSearchType.ARTIST -> typeArtist
-        KugouSearchType.LYRIC -> typeLyric
+    override fun platformSearchTypeLabel(type: PlatformSearchType) = when (type) {
+        PlatformSearchType.COMPLEX -> typeComplex
+        PlatformSearchType.SONG -> typeSong
+        PlatformSearchType.PLAYLIST -> typePlaylist
+        PlatformSearchType.ALBUM -> typeAlbum
+        PlatformSearchType.ARTIST -> typeArtist
+        PlatformSearchType.LYRIC -> typeLyric
     }
+
+    override fun platformHotLoadFailed(platformName: String) = "${platformName}热搜加载失败"
+    override fun hotSearchUpdatedAt(time: String) = "$time 更新"
 
     override fun platformDisplayName(platform: MusicPlatform) = when (platform) {
         MusicPlatform.NETEASE -> platformNameNetease

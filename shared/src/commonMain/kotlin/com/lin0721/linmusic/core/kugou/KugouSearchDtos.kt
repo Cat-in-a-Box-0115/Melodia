@@ -115,6 +115,7 @@ data class KugouSearchResultPage(
     val type: KugouSearchType,
     val totalCount: Int = 0,
     val hasMore: Boolean = false,
+    val rawFetchedCount: Int = 0,
     val songs: List<KugouTrackItemDto> = emptyList(),
     val albums: List<KugouSearchAlbumDto> = emptyList(),
     val artists: List<KugouSearchArtistDto> = emptyList(),
@@ -128,7 +129,9 @@ data class KugouComplexSearchResult(
     val songs: List<KugouTrackItemDto> = emptyList(),
     val albums: List<KugouSearchAlbumDto> = emptyList(),
     val artists: List<KugouSearchArtistDto> = emptyList(),
-    val playlists: List<KugouSearchPlaylistDto> = emptyList()
+    val playlists: List<KugouSearchPlaylistDto> = emptyList(),
+    val rawSongsCount: Int = songs.size,
+    val totalSongs: Int = 0
 )
 
 @Serializable
@@ -137,6 +140,18 @@ data class KugouHotSearchItem(
     val reason: String = "",
     val iconUrl: String? = null,
     val jumpUrl: String = ""
+)
+
+@Serializable
+data class KugouHotSearchBoard(
+    val name: String,
+    val items: List<KugouHotSearchItem>
+)
+
+@Serializable
+data class KugouHotSearchBoards(
+    val boards: List<KugouHotSearchBoard>,
+    val updatedAt: Long = 0L
 )
 
 @Serializable

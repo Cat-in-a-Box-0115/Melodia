@@ -9,6 +9,8 @@ import com.lin0721.linmusic.core.preferences.FullPlayerCardSetting
 import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
 import com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.preferences.TabletLandscapeStyle
+import com.lin0721.linmusic.core.preferences.TabletPortraitStyle
 import com.lin0721.linmusic.core.auth.StoredAccount
 import com.lin0721.linmusic.core.auth.UserPreferences
 import com.lin0721.linmusic.core.kugou.KugouArtistLink
@@ -17,7 +19,13 @@ import com.lin0721.linmusic.core.kugou.KugouTrackLinkResolver
 import com.lin0721.linmusic.core.kugou.KugouTrackLinks
 import com.lin0721.linmusic.core.librarystore.LibraryListStore
 import com.lin0721.linmusic.core.platform.AccountId
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.core.platform.PlatformMessages
+import com.lin0721.linmusic.core.platform.observeActiveAccounts
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.toDeterministicLegacyId
 import com.lin0721.linmusic.core.platform.UnifiedArtist
 import com.lin0721.linmusic.core.download.CLOUD_ORIGINAL_LEVEL
 import com.lin0721.linmusic.core.download.DownloadTrackInfo
@@ -42,18 +50,28 @@ import com.lin0721.linmusic.core.ui.components.CollectPromptEvent
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectItem
 import com.lin0721.linmusic.core.ui.components.PlaylistCollectState
 import com.lin0721.linmusic.feature.playlist.domain.SongCollectDelegate
+import com.lin0721.linmusic.feature.playlist.domain.TrackWorkInfo
+import com.lin0721.linmusic.feature.podcast.domain.PodcastProgram
 import com.lin0721.linmusic.feature.podcast.domain.PodcastProgressEntry
+import com.lin0721.linmusic.feature.podcast.domain.playPodcastPrograms
 import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerController
 import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerState
+import com.lin0721.linmusic.feature.podcast.ui.PodcastRadioContentState
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import com.lin0721.linmusic.feature.player.data.PlayerRepository
 import com.lin0721.linmusic.core.player.PersonalFmMode
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
+import com.lin0721.linmusic.feature.player.domain.CurrentTrackWorkSource
 import com.lin0721.linmusic.feature.player.domain.SongWikiData
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -83,9 +101,14 @@ import com.lin0721.linmusic.core.network.toUserMessage
 import com.lin0721.linmusic.core.platform.repository.ArtistAvatarKey
 import com.lin0721.linmusic.core.platform.repository.ArtistAvatarResolver
 import com.lin0721.linmusic.core.platform.repository.CommentTarget
+import com.lin0721.linmusic.core.platform.repository.PlatformArtistRouter
 import com.lin0721.linmusic.core.platform.repository.PlatformCommentRouter
 import com.lin0721.linmusic.core.platform.repository.PlatformDiscoverRouter
+import com.lin0721.linmusic.core.qq.QqPlaybackService
+import com.lin0721.linmusic.core.model.PlatformQualityOptions
 import com.lin0721.linmusic.core.source.MusicPlatform
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.flatMapLatest
 
 // 单个艺人的完整状态数据
 data class ArtistCardItem(
@@ -100,6 +123,7 @@ data class ArtistCardItem(
 
 // 当前播放歌曲的详情聚合状态：歌词/歌曲详情/歌手资料等异步分别到达，各自保留独立的 loading/nullable 语义
 data class PlayerSongDetailState(
+    val songId: Long = -1L,
     val songDetail: Track? = null,
     val lyrics: List<LyricLine> = emptyList(),
     val lyricsSource: LyricsSource? = null,
@@ -124,7 +148,11 @@ data class PlayerSongDetailState(
     val isKugou: Boolean = false,
     val albumName: String = "",
     // 酷狗曲目的专辑与歌手规范 id，供歌名、歌手跳转
-    val kugouLinks: KugouTrackLinks? = null
+    val kugouLinks: KugouTrackLinks? = null,
+    // QQ 歌手卡片 id 到规范 id 的映射，QQ 歌手 MID 无法还原自数字 id
+    val artistEntityIds: Map<Long, String> = emptyMap(),
+    // QQ 曲目所属专辑的规范 id
+    val albumEntityId: String? = null
 ) {
     val resolvedAlbumName: String
         get() = songDetail?.al?.name?.takeIf { it.isNotBlank() }
@@ -132,6 +160,10 @@ data class PlayerSongDetailState(
             ?: kugouLinks?.albumName?.takeIf { it.isNotBlank() }
             ?: songWiki?.album?.takeIf { it.isNotBlank() }
             ?: ""
+
+    // 切歌瞬间详情可能仍属上一首，多源歌词也会先后到达；两者都确定后才能断定当前歌曲有无歌词
+    fun areLyricsSettledFor(songId: Long?): Boolean =
+        this.songId == songId && !isLyricsLoading && !isMiniLyricLoading
 
     val currentArtistItem: ArtistCardItem?
         get() = artists.getOrNull(selectedArtistIndex) ?: artists.firstOrNull()
@@ -168,48 +200,100 @@ class PlayerViewModel(
     private val kugouArtistService: KugouArtistService? = null,
     private val kugouTrackLinkResolver: KugouTrackLinkResolver? = null,
     private val libraryListStore: LibraryListStore? = null,
-    private val artistAvatarResolver: ArtistAvatarResolver? = null
+    private val artistAvatarResolver: ArtistAvatarResolver? = null,
+    private val platformEnablement: PlatformEnablement = PlatformEnablement(settingsPreferences),
+    private val platformArtistRouter: PlatformArtistRouter? = null,
+    private val qqPlaybackService: QqPlaybackService? = null,
+    trackWorkSource: CurrentTrackWorkSource? = null
 ) : ViewModel() {
 
-    // 监听 WiFi 下的播放音质设置
-    val wifiQuality = settingsPreferences.wifiQuality.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "lossless"
-    )
+    // 当前正在播放曲目所属的音质设置平台（非三大平台统一归到网易云）
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentQualityPlatform: StateFlow<MusicPlatform> = playerManager.currentQueueItem
+        .map { item -> PlatformQualityOptions.normalizePlatform(item?.effectivePlatform) }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = MusicPlatform.NETEASE
+        )
 
-    // 监听移动网络下的播放音质设置
-    val mobileQuality = settingsPreferences.mobileQuality.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "standard"
-    )
+    // 监听 WiFi 下的播放音质设置（跟随当前歌曲所属平台）
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val wifiQuality = currentQualityPlatform
+        .flatMapLatest { settingsPreferences.wifiQuality(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = PlatformQualityOptions.DEFAULT_WIFI_QUALITY
+        )
+
+    // 监听移动网络下的播放音质设置（跟随当前歌曲所属平台）
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val mobileQuality = currentQualityPlatform
+        .flatMapLatest { settingsPreferences.mobileQuality(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = PlatformQualityOptions.DEFAULT_MOBILE_QUALITY
+        )
 
     // 判断当前是否连接 WiFi
     fun isWifiConnected(): Boolean = networkStateProvider.isWifiConnected()
 
-    val personalFmMode: StateFlow<PersonalFmMode> = settingsPreferences.personalFmMode.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Eagerly,
-        initialValue = PersonalFmMode.DEFAULT
-    )
+    // 不在放私人 FM 时为 null
+    private val currentFmPlatform: Flow<MusicPlatform?> = combine(
+        playerManager.playContext,
+        playerManager.currentQueueItem
+    ) { context, item ->
+        if (context == PlaybackController.CONTEXT_PERSONAL_FM) {
+            item?.effectivePlatform ?: MusicPlatform.NETEASE
+        } else {
+            null
+        }
+    }.distinctUntilChanged()
 
-    // 根据网络状态动态获取并组合成当前的活动播放音质 Flow
-    val activeQuality: StateFlow<String> = settingsPreferences.wifiQuality
-        .combine(settingsPreferences.mobileQuality) { wifi, mobile ->
-            if (isWifiConnected()) wifi else mobile
+    // 可选模式跟随正在放的平台，不支持选模式的平台为空
+    val personalFmModes: StateFlow<List<PersonalFmMode>> = currentFmPlatform
+        .map { platform -> platform?.let(PersonalFmMode::modesOf).orEmpty() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = emptyList()
+        )
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val personalFmMode: StateFlow<PersonalFmMode> = currentFmPlatform
+        .flatMapLatest { platform -> settingsPreferences.personalFmModeOf(platform ?: MusicPlatform.NETEASE) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = PersonalFmMode.DEFAULT
+        )
+
+    // 根据网络状态与当前歌曲平台动态组合活动播放音质 Flow
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeQuality: StateFlow<String> = currentQualityPlatform
+        .flatMapLatest { platform ->
+            settingsPreferences.wifiQuality(platform)
+                .combine(settingsPreferences.mobileQuality(platform)) { wifi, mobile ->
+                    if (isWifiConnected()) wifi else mobile
+                }
         }.stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = "standard"
+            initialValue = PlatformQualityOptions.DEFAULT_MOBILE_QUALITY
         )
 
-    // 监听默认下载音质与下载前询问开关
-    val defaultDownloadQuality: StateFlow<String> = settingsPreferences.downloadQuality.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = "lossless"
-    )
+    // 监听默认下载音质与下载前询问开关（跟随当前歌曲所属平台）
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val defaultDownloadQuality: StateFlow<String> = currentQualityPlatform
+        .flatMapLatest { settingsPreferences.downloadQuality(it) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = PlatformQualityOptions.DEFAULT_DOWNLOAD_QUALITY
+        )
 
     val askDownloadQuality: StateFlow<Boolean> = settingsPreferences.askDownloadQuality.stateIn(
         scope = viewModelScope,
@@ -233,9 +317,9 @@ class PlayerViewModel(
             val currentItem = playerManager.currentQueueItem.value
                 ?.takeIf { songId == 0L || it.songId == songId }
                 ?: playerManager.queue.value.firstOrNull { it.songId == songId }
-            val kugouItem = currentItem?.takeIf { !isPodcast && it.effectivePlatform == MusicPlatform.KUGOU }
-            if (kugouItem != null) {
-                val base = kugouItem.toUnifiedTrack().toDownloadTrackInfo()
+            val platformItem = currentItem?.takeIf { !isPodcast && platformEnablement.routesToRepository(it.effectivePlatform) }
+            if (platformItem != null) {
+                val base = platformItem.toUnifiedTrack().toDownloadTrackInfo()
                 val resolvedAlbum = albumName.ifBlank {
                     base.albumName.ifBlank { _songDetailState.value.resolvedAlbumName }
                 }
@@ -295,6 +379,21 @@ class PlayerViewModel(
         initialValue = PlayerButtonLayout.DEFAULT
     )
 
+    // 平板横竖屏样式：初值为空，等配置落地后再渲染，避免首帧闪一下默认样式
+    val tabletLandscapeStyle: StateFlow<TabletLandscapeStyle?> =
+        settingsPreferences.tabletLandscapeStyle.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
+
+    val tabletPortraitStyle: StateFlow<TabletPortraitStyle?> =
+        settingsPreferences.tabletPortraitStyle.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = null
+        )
+
     // 播放页小歌词显隐
     val showMiniLyric: StateFlow<Boolean> = settingsPreferences.showMiniLyric.stateIn(
         scope = viewModelScope,
@@ -305,6 +404,19 @@ class PlayerViewModel(
     fun toggleMiniLyric(show: Boolean) {
         viewModelScope.launch {
             settingsPreferences.saveShowMiniLyric(show)
+        }
+    }
+
+    // 播放页首屏撑满
+    val fillPlayerFirstScreen: StateFlow<Boolean> = settingsPreferences.fillPlayerFirstScreen.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = false
+    )
+
+    fun toggleFillPlayerFirstScreen(enabled: Boolean) {
+        viewModelScope.launch {
+            settingsPreferences.saveFillPlayerFirstScreen(enabled)
         }
     }
 
@@ -417,13 +529,14 @@ class PlayerViewModel(
         initialValue = false
     )
 
-    // 更新当前环境的音质设置并重新加载当前歌曲播放
+    // 更新当前歌曲所属平台在当前网络环境下的音质设置并重载播放
     fun updateQuality(quality: String) {
         viewModelScope.launch {
+            val platform = currentQualityPlatform.value
             if (isWifiConnected()) {
-                settingsPreferences.saveWifiQuality(quality)
+                settingsPreferences.saveWifiQuality(platform, quality)
             } else {
-                settingsPreferences.saveMobileQuality(quality)
+                settingsPreferences.saveMobileQuality(platform, quality)
             }
             playerManager.reloadCurrentTrack()
         }
@@ -445,6 +558,8 @@ class PlayerViewModel(
     private val _songDetailState = MutableStateFlow(PlayerSongDetailState())
     val songDetailState: StateFlow<PlayerSongDetailState> = _songDetailState.asStateFlow()
 
+    val currentTrackWork: StateFlow<TrackWorkInfo?> = trackWorkSource?.current ?: MutableStateFlow(null)
+
     private val commentsController = CommentsSectionController(
         scope = viewModelScope,
         repository = commentRepository,
@@ -455,6 +570,7 @@ class PlayerViewModel(
     val commentsState: StateFlow<CommentsState> = commentsController.commentsState
     val composerState: StateFlow<com.lin0721.linmusic.core.comment.domain.CommentComposerState> = commentsController.composerState
     val floorState: StateFlow<com.lin0721.linmusic.core.comment.domain.CommentFloorState> = commentsController.floorState
+    val commentTargetVersion: StateFlow<Int> = commentsController.targetVersion
 
     val userProfile = userPreferences.userProfile.stateIn(
         scope = viewModelScope,
@@ -462,11 +578,12 @@ class PlayerViewModel(
         initialValue = null
     )
 
-    val kugouAccount: StateFlow<StoredAccount?> = userPreferences.activeAccountOf(MusicPlatform.KUGOU).stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5000),
-        initialValue = null
-    )
+    val platformAccounts: StateFlow<Map<MusicPlatform, StoredAccount?>> =
+        userPreferences.observeActiveAccounts(BrowsablePlatforms).stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyMap()
+        )
 
     private val _toastEvent = MutableSharedFlow<String>()
     val toastEvent: SharedFlow<String> = _toastEvent.asSharedFlow()
@@ -476,12 +593,28 @@ class PlayerViewModel(
 
     // 播客节目的电台订阅状态；非播客播放时 isPodcast 为假
     val podcastState: StateFlow<PodcastPlayerState> = podcastPlayer.state
+    val podcastRadioContent: StateFlow<PodcastRadioContentState> = podcastPlayer.radioContent
     val podcastProgress: StateFlow<Map<Long, PodcastProgressEntry>> = podcastPlayer.progressMap
 
     fun toggleSubscribe() = podcastPlayer.toggleSubscribe { _toastEvent.emit(it) }
 
+    fun loadPodcastRadioContent(radioId: Long, songId: Long) = podcastPlayer.loadRadioContent(radioId, songId)
+
+    fun playPodcastProgram(program: PodcastProgram) {
+        val programs = podcastPlayer.radioContent.value.programs
+        val index = programs.indexOfFirst { it.songId == program.songId }
+        if (index < 0) return
+        playerManager.playPodcastPrograms(
+            programs = programs,
+            index = index,
+            progress = podcastPlayer.progressMap.value,
+            reverseQueue = true
+        )
+    }
+
     private var currentSongId: Long = -1L
     private var currentQueueAlbumName: String = ""
+    private var artistRelatedJob: Job? = null
 
     init {
         loadLikedSongIds()
@@ -661,7 +794,7 @@ class PlayerViewModel(
     // 负数 id 里只有外部平台/酷狗歌曲能喜欢，本地文件的占位 id 不行
     private fun isExternalSong(songId: Long): Boolean =
         songId < 0L && playerManager.queue.value.any {
-            it.songId == songId && (it.external != null || it.trackId?.platform == MusicPlatform.KUGOU)
+            it.songId == songId && (it.external != null || it.trackId?.platform?.usesPlatformRepository == true)
         }
 
     fun toggleLike() {
@@ -740,13 +873,25 @@ class PlayerViewModel(
                 .map { it?.songId ?: -1L }
                 .distinctUntilChanged()
                 .collectLatest { songId ->
-                    if (songId != -1L && songId != currentSongId) {
+                    // 聚焦艺人的请求独立于歌曲详情协程，切歌（包含停止）时一并取消。
+                    cancelArtistRelatedJob()
+                    if (songId == -1L) {
+                        if (currentSongId != -1L) {
+                            currentSongId = -1L
+                            currentQueueAlbumName = ""
+                            clearState()
+                        }
+                        return@collectLatest
+                    }
+                    if (songId != currentSongId) {
                         currentSongId = songId
                         val currentItem = playerManager.currentQueueItem.value?.takeIf { it.songId == songId }
                             ?: playerManager.queue.value.firstOrNull { it.songId == songId }
                         val external = currentItem?.external
-                        val isKugouTrack = currentItem?.effectivePlatform == MusicPlatform.KUGOU
-                        val isExternalTrack = external != null || isKugouTrack
+                        val routedPlatform = currentItem?.effectivePlatform
+                            ?.takeIf { platformEnablement.routesToRepository(it) }
+                        val isKugouTrack = routedPlatform == MusicPlatform.KUGOU
+                        val isExternalTrack = external != null || routedPlatform != null
                         val isLiked = (currentItem?.effectiveTrackId in songLikeRepository.likedTrackIds.value) ||
                             ((songId > 0L || isExternalSong(songId)) && songId in songLikeRepository.likedSongIds.value)
                         val isLocalOnly = songId <= 0L && !isExternalTrack
@@ -756,13 +901,14 @@ class PlayerViewModel(
                             ?: ""
                         currentQueueAlbumName = queueAlbumName
                         clearState(
+                            songId = songId,
                             isLiked = isLiked,
                             isLocalOnly = isLocalOnly,
                             isExternal = isExternalTrack,
                             isKugou = isKugouTrack,
                             albumName = queueAlbumName
                         )
-                        val kugouEnabled = isKugouTrack && settingsPreferences.kugouPlatformEnabled.first()
+                        val platformEnabled = routedPlatform != null && platformEnablement.isEnabled(routedPlatform)
                         // 酷狗曲目先带上队列里已有的专辑、歌手 id，界面据此判断是否可点
                         if (isKugouTrack) {
                             val known = kugouTrackLinkResolver?.known(currentItem!!) ?: KugouTrackLinks()
@@ -787,12 +933,16 @@ class PlayerViewModel(
                                 launch { loadSongWiki(songId) }
                                 launch { loadChorus(songId) }
                                 launch { commentsController.load("R_SO_4_$songId") }
-                            } else if (kugouEnabled && platformCommentRouter != null) {
+                            } else if (platformEnabled && platformCommentRouter != null) {
                                 launch {
+                                    val qqSongId = external
+                                        ?.takeIf { currentItem!!.effectivePlatform == MusicPlatform.QQ }
+                                        ?.let { qqSongIdResolver.resolve(it) }
                                     commentsController.loadTarget(
                                         CommentTarget.TrackTarget(
                                             trackId = currentItem!!.effectiveTrackId,
                                             kugouMixSongId = currentItem.kugouMeta?.mixSongId,
+                                            qqSongId = qqSongId,
                                             title = currentItem.title,
                                             artists = currentItem.artist
                                         )
@@ -801,7 +951,13 @@ class PlayerViewModel(
                             } else if (external != null) {
                                 launch { commentsController.load(qqSongThreadId(qqSongIdResolver.resolve(external) ?: 0L)) }
                             }
-                            if (kugouEnabled) launch { loadKugouTrackSidebar(currentItem) }
+                            if (platformEnabled) {
+                                when (routedPlatform) {
+                                    MusicPlatform.KUGOU -> launch { loadKugouTrackSidebar(currentItem!!) }
+                                    MusicPlatform.QQ -> launch { loadQqTrackSidebar(currentItem!!) }
+                                    else -> Unit
+                                }
+                            }
                         }
                     }
                 }
@@ -819,6 +975,7 @@ class PlayerViewModel(
         ?: ""
 
     private fun clearState(
+        songId: Long = -1L,
         isLiked: Boolean = false,
         isLocalOnly: Boolean = false,
         isExternal: Boolean = false,
@@ -826,6 +983,8 @@ class PlayerViewModel(
         albumName: String = ""
     ) {
         _songDetailState.value = PlayerSongDetailState(
+            songId = songId,
+            isMiniLyricLoading = songId != -1L,
             isLiked = isLiked,
             isLocalOnly = isLocalOnly,
             isExternal = isExternal,
@@ -928,23 +1087,28 @@ class PlayerViewModel(
                             selectedArtistIndex = 0
                         )
                     }
+                    // 初始选择和手动选择共享同一个请求，避免先前的艺人覆盖新选择。
+                    val firstId = validArtists.first().id
+                    replaceArtistRelatedJob {
+                        launch { loadArtistAlbums(firstId) }
+                        launch { loadSimilarArtists(firstId) }
+                    }
                     coroutineScope {
                         // 并发异步加载全部艺人的卡片详情与关注状态
                         validArtists.forEach { ar ->
                             launch { loadSingleArtistCard(ar.id) }
                         }
-                        // 优先加载首位聚焦艺人的更多专辑与类似推荐
-                        val firstId = validArtists.first().id
-                        launch { loadArtistAlbums(firstId) }
-                        launch { loadSimilarArtists(firstId) }
                     }
                 } else {
+                    cancelArtistRelatedJob()
                     _songDetailState.update {
                         it.copy(
                             artists = emptyList(),
                             selectedArtistIndex = 0,
                             artistAlbums = emptyList(),
-                            similarArtists = emptyList()
+                            similarArtists = emptyList(),
+                            isArtistAlbumsLoading = false,
+                            isSimilarArtistsLoading = false
                         )
                     }
                 }
@@ -1059,11 +1223,13 @@ class PlayerViewModel(
                 isArtistAlbumsLoading = true
             )
         }
+        replaceArtistRelatedJob {
+            loadKugouArtistAlbums(service, links.artists.first().id)
+        }
         coroutineScope {
             links.artists.forEachIndexed { index, artistLink ->
                 launch { loadKugouSingleArtistCard(service, index, artistLink, item.artist) }
             }
-            launch { loadKugouArtistAlbums(service, links.artists.first().id) }
         }
     }
 
@@ -1074,6 +1240,7 @@ class PlayerViewModel(
         fallbackArtistName: String
     ) {
         val dto = service.getArtistDetail(artistLink.id).getOrNull()
+        currentCoroutineContext().ensureActive()
         val numericId = artistLink.id.toLongOrNull() ?: 0L
         _songDetailState.update { state ->
             val updated = state.artists.mapIndexed { idx, card ->
@@ -1122,8 +1289,73 @@ class PlayerViewModel(
                 )
             }
             .orEmpty()
+        currentCoroutineContext().ensureActive()
         _songDetailState.update {
             it.copy(artistAlbums = albums, isArtistAlbumsLoading = false)
+        }
+    }
+
+    // 队列项不带 QQ 歌手与专辑 MID，从歌曲详情取
+    private suspend fun loadQqTrackSidebar(item: QueueItem) {
+        val service = qqPlaybackService ?: return
+        val detail = service.getSongDetail(item.effectiveTrackId.rawId).getOrNull() ?: return
+        _songDetailState.update { state ->
+            state.copy(
+                albumEntityId = detail.albumId?.canonical,
+                albumName = state.albumName.ifBlank { detail.albumName }
+            )
+        }
+        val router = platformArtistRouter ?: return
+        val targets = detail.artists.mapNotNull { artist -> artist.id?.let { it to artist.name } }
+        if (targets.isEmpty()) return
+        _songDetailState.update { state ->
+            state.copy(
+                artists = targets.map { (id, name) ->
+                    ArtistCardItem(
+                        artistId = id.toDeterministicLegacyId(),
+                        artistName = name,
+                        isLoading = true,
+                        rawArtistId = id.rawId
+                    )
+                },
+                selectedArtistIndex = 0,
+                artistEntityIds = targets.associate { (id, _) -> id.toDeterministicLegacyId() to id.canonical }
+            )
+        }
+        coroutineScope {
+            targets.forEach { (id, _) -> launch { loadQqSingleArtistCard(router, id) } }
+        }
+    }
+
+    private suspend fun loadQqSingleArtistCard(router: PlatformArtistRouter, artistId: ArtistId) {
+        val cardId = artistId.toDeterministicLegacyId()
+        val (detail, followed) = coroutineScope {
+            val follow = async { router.checkArtistFollowed(artistId).first().getOrDefault(false) }
+            router.getArtistDetail(artistId).first().getOrNull() to follow.await()
+        }
+        _songDetailState.update { state ->
+            val updated = state.artists.map { card ->
+                if (card.artistId != cardId) {
+                    card
+                } else {
+                    card.copy(
+                        artistDetail = detail?.let {
+                            ArtistDetailInfo(
+                                id = cardId,
+                                name = it.name.ifBlank { card.artistName },
+                                cover = it.coverUrl.ifBlank { it.avatarUrl },
+                                avatar = it.avatarUrl.ifBlank { it.coverUrl },
+                                briefDesc = it.briefDesc,
+                                albumSize = it.albumSize,
+                                musicSize = it.musicSize
+                            )
+                        },
+                        isFollowed = followed,
+                        isLoading = false
+                    )
+                }
+            }
+            state.copy(artists = updated)
         }
     }
 
@@ -1144,36 +1376,36 @@ class PlayerViewModel(
     }
 
     private suspend fun resolveCommentAuthor(): CommentUser? {
-        return when (commentsController.activePlatform) {
-            MusicPlatform.KUGOU -> {
-                val account = userPreferences.activeAccountOf(MusicPlatform.KUGOU).first()
-                if (account == null) {
-                    _toastEvent.emit(AppI18n.current.home.toastLoginKugouFirst)
-                    null
-                } else {
-                    CommentUser(
-                        userId = account.uid,
-                        nickname = account.nickname,
-                        avatarUrl = account.avatarUrl,
-                        platform = MusicPlatform.KUGOU
-                    )
-                }
+        val platform = commentsController.activePlatform
+        return if (platform.usesPlatformRepository) {
+            val account = userPreferences.activeAccountOf(platform).first()
+            if (account == null) {
+                _toastEvent.emit(PlatformMessages.loginPlatformFirstHomeToast(platform))
+                null
+            } else {
+                CommentUser(
+                    userId = account.uid,
+                    nickname = account.nickname,
+                    avatarUrl = account.avatarUrl,
+                    platform = platform
+                )
             }
-            else -> {
-                val profile = userProfile.value
-                if (profile == null) {
-                    _toastEvent.emit(AppI18n.current.home.toastLoginAccountFirst)
-                    null
-                } else {
-                    CommentUser(userId = profile.uid, nickname = profile.nickname, avatarUrl = profile.avatarUrl)
-                }
+        } else {
+            val profile = userProfile.value
+            if (profile == null) {
+                _toastEvent.emit(AppI18n.current.home.toastLoginAccountFirst)
+                null
+            } else {
+                CommentUser(userId = profile.uid, nickname = profile.nickname, avatarUrl = profile.avatarUrl)
             }
         }
     }
 
     fun likeComment(comment: CommentItem) {
         viewModelScope.launch {
-            if (commentsController.activePlatform == MusicPlatform.KUGOU) {
+            if (commentsController.activePlatform.usesPlatformRepository) {
+                // QQ 点赞需登录，先给出登录提示
+                if (commentsController.activePlatform == MusicPlatform.QQ && resolveCommentAuthor() == null) return@launch
                 commentsController.like(comment)
                 return@launch
             }
@@ -1202,27 +1434,37 @@ class PlayerViewModel(
     }
     fun deleteCommentItem(comment: CommentItem) = commentsController.deleteComment(comment)
     fun openCommentFloor(comment: CommentItem) = commentsController.openFloor(comment)
+    fun retryCommentFloor() = commentsController.retryFloor()
     fun loadMoreCommentFloor() = commentsController.loadMoreFloor()
     fun closeCommentFloor() = commentsController.closeFloor()
 
-    private var artistRelatedJob: Job? = null
+    private fun cancelArtistRelatedJob() {
+        artistRelatedJob?.cancel()
+        artistRelatedJob = null
+    }
+
+    private fun replaceArtistRelatedJob(block: suspend CoroutineScope.() -> Unit) {
+        cancelArtistRelatedJob()
+        artistRelatedJob = viewModelScope.launch(block = block)
+    }
 
     // 切换聚焦选中的艺人，按当前曲目平台分流刷新专辑与相似艺人
     fun selectArtist(index: Int) {
         val state = _songDetailState.value
         if (index < 0 || index >= state.artists.size || index == state.selectedArtistIndex) return
         _songDetailState.update { it.copy(selectedArtistIndex = index) }
+        // QQ 歌手卡片随曲目一次加载完，没有按歌手刷新的内容
+        if (state.artistEntityIds.isNotEmpty()) return
         val targetArtist = state.artists[index]
         val isKugou = state.isKugou || playerManager.currentQueueItem.value?.effectivePlatform == MusicPlatform.KUGOU
-        artistRelatedJob?.cancel()
-        artistRelatedJob = viewModelScope.launch {
+        replaceArtistRelatedJob {
             if (isKugou) {
                 _songDetailState.update { it.copy(similarArtists = emptyList(), isSimilarArtistsLoading = false) }
-                val service = kugouArtistService ?: return@launch
+                val service = kugouArtistService ?: return@replaceArtistRelatedJob
                 val singerId = targetArtist.rawArtistId.takeIf { it.isNotBlank() }
                     ?: state.kugouLinks?.artists?.getOrNull(index)?.id
                     ?: targetArtist.artistId.takeIf { it > 0L }?.toString()
-                    ?: return@launch
+                    ?: return@replaceArtistRelatedJob
                 launch { loadKugouArtistAlbums(service, singerId) }
                 if (targetArtist.artistDetail == null && !targetArtist.isLoading) {
                     launch {
@@ -1245,6 +1487,10 @@ class PlayerViewModel(
     fun toggleArtistFollow(targetArtistId: Long? = null) {
         val state = _songDetailState.value
         val artistId = targetArtistId ?: state.currentArtistItem?.artistId ?: return
+        state.artistEntityIds[artistId]?.let(ArtistId::parseOrNull)?.let { entityId ->
+            state.artists.find { it.artistId == artistId }?.let { toggleQqArtistFollow(it, entityId) }
+            return
+        }
         val currentItem = playerManager.currentQueueItem.value
         val isKugou = currentItem?.effectivePlatform == MusicPlatform.KUGOU
         if (!isKugou && artistId <= 0) return
@@ -1268,7 +1514,7 @@ class PlayerViewModel(
                 val singerId = targetItem.rawArtistId.takeIf { it.isNotBlank() }
                     ?: currentItem?.kugouSingerId?.takeIf { it.isNotBlank() }
                     ?: artistId.toString()
-                val kugouAcc = userPreferences.activeAccountOf(MusicPlatform.KUGOU).firstOrNull()
+                val kugouAcc = userPreferences.activeAccountOf(currentItem.effectivePlatform).firstOrNull()
                 val kugouArtistId = ArtistId.kugou(singerId)
                 val res = if (kugouAcc != null && libraryListStore != null) {
                     libraryListStore.setArtistFollowed(
@@ -1313,6 +1559,38 @@ class PlayerViewModel(
                     }
                     currState.copy(artists = updated)
                 }
+            }
+        }
+    }
+
+    private fun toggleQqArtistFollow(card: ArtistCardItem, artistId: ArtistId) {
+        val router = platformArtistRouter ?: return
+        val follow = !card.isFollowed
+        viewModelScope.launch {
+            val account = userPreferences.activeAccountOf(artistId.platform).first()
+            if (account == null) {
+                _toastEvent.emit(PlatformMessages.loginPlatformFirstHomeToast(artistId.platform))
+                return@launch
+            }
+            val remoteCall = suspend { router.subscribeArtist(artistId, follow).first() }
+            val result = if (libraryListStore != null) {
+                val optimisticItem = card.artistDetail?.takeIf { follow }?.let {
+                    UnifiedArtist(id = artistId, name = card.artistName, avatarUrl = it.avatar, picUrl = it.cover)
+                }
+                libraryListStore.setArtistFollowed(account.accountId, artistId, follow, optimisticItem, remoteCall)
+            } else {
+                remoteCall()
+            }
+            result.onSuccess {
+                _songDetailState.update { state ->
+                    state.copy(
+                        artists = state.artists.map {
+                            if (it.artistId == card.artistId) it.copy(isFollowed = follow) else it
+                        }
+                    )
+                }
+            }.onFailure {
+                _toastEvent.emit(it.toUserMessage(resourceProvider))
             }
         }
     }
@@ -1416,11 +1694,8 @@ class PlayerViewModel(
         playerManager.clearQueue()
     }
 
-    private suspend fun resolveEffectiveBrowsePlatform(): MusicPlatform {
-        val kugouEnabled = settingsPreferences.kugouPlatformEnabled.first()
-        val platform = userPreferences.currentPlatform.first()
-        return if (platform == MusicPlatform.KUGOU && !kugouEnabled) MusicPlatform.NETEASE else platform
-    }
+    private suspend fun resolveEffectiveBrowsePlatform(): MusicPlatform =
+        platformEnablement.resolveEffectivePlatform(userPreferences.currentPlatform.first())
 
     // 开启私人FM；未登录时仅提示，不修改播放队列
     fun startPersonalFm(mode: PersonalFmMode? = null) {
@@ -1430,19 +1705,20 @@ class PlayerViewModel(
                 _toastEvent.emit(AppI18n.current.player.core.toastUnavailableInLocalMode)
                 return@launch
             }
-            if (targetPlatform == MusicPlatform.KUGOU && platformDiscoverRouter != null) {
-                if (userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() == null) {
-                    _toastEvent.emit(AppI18n.current.home.toastLoginKugouFirst)
+            if (targetPlatform.usesPlatformRepository && platformDiscoverRouter != null) {
+                if (userPreferences.activeAccountOf(targetPlatform).first() == null) {
+                    _toastEvent.emit(PlatformMessages.loginPlatformFirstHomeToast(targetPlatform))
                     return@launch
                 }
-                val targetMode = mode ?: settingsPreferences.personalFmMode.first()
-                platformDiscoverRouter.getPersonalFmSongs(MusicPlatform.KUGOU, targetMode).first().fold(
+                val targetMode = mode?.takeIf { it.platform == targetPlatform }
+                    ?: settingsPreferences.personalFmModeOf(targetPlatform).first()
+                platformDiscoverRouter.getPersonalFmSongs(targetPlatform, targetMode).first().fold(
                     onSuccess = { tracks ->
                         val items = tracks.map(QueueItem::fromUnified)
                             .filter { it.effectiveTrackId.rawId.isNotBlank() }
                             .distinctBy { it.effectiveTrackId.canonical }
                         if (items.isNotEmpty()) {
-                            playerManager.startPersonalFm(items, MusicPlatform.KUGOU)
+                            playerManager.startPersonalFm(items, targetPlatform)
                         } else {
                             _toastEvent.emit(AppI18n.current.home.toastPersonalFmEmpty)
                         }
@@ -1491,17 +1767,19 @@ class PlayerViewModel(
 
     fun switchPersonalFmMode(mode: PersonalFmMode) {
         viewModelScope.launch {
-            val targetPlatform = resolveEffectiveBrowsePlatform()
-            if (targetPlatform == MusicPlatform.KUGOU) {
-                if (userPreferences.activeAccountOf(MusicPlatform.KUGOU).first() == null) {
-                    _toastEvent.emit(AppI18n.current.home.toastLoginKugouFirst)
+            val isFmActive = playerManager.playContext.value == PlaybackController.CONTEXT_PERSONAL_FM
+            // 正在放 FM 时按模式所属平台切，浏览平台可能已经换了
+            val targetPlatform = if (isFmActive) mode.platform else resolveEffectiveBrowsePlatform()
+            if (targetPlatform.usesPlatformRepository) {
+                if (userPreferences.activeAccountOf(targetPlatform).first() == null) {
+                    _toastEvent.emit(PlatformMessages.loginPlatformFirstHomeToast(targetPlatform))
                     return@launch
                 }
             } else if (userPreferences.userProfile.first() == null) {
                 _toastEvent.emit(AppI18n.current.home.toastLoginAccountFirst)
                 return@launch
             }
-            if (playerManager.playContext.value == PlaybackController.CONTEXT_PERSONAL_FM) {
+            if (isFmActive) {
                 playerManager.switchPersonalFmMode(mode)
             } else {
                 startPersonalFm(mode)

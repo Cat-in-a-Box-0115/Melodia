@@ -3,11 +3,17 @@ package com.lin0721.linmusic.desktop.ui.search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import com.lin0721.linmusic.core.comment.domain.SongCommentRequests
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.model.Artist
+import com.lin0721.linmusic.core.platform.ArtistId
+import com.lin0721.linmusic.core.platform.PlatformMessages
+import com.lin0721.linmusic.core.platform.PlaylistId
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.playlistexternal.toPlaylistTrack
 import com.lin0721.linmusic.core.source.ExternalTrack
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.desktop.ui.components.DownloadQualitySubMenu
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
@@ -25,6 +31,7 @@ import com.lin0721.linmusic.feature.search.ui.SearchViewModel
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 import com.lin0721.linmusic.core.ui.icons.Play
 import com.lin0721.linmusic.core.ui.icons.Queue
+import com.lin0721.linmusic.core.ui.icons.Comment
 import com.lin0721.linmusic.core.ui.icons.Copy
 import com.lin0721.linmusic.core.ui.icons.Link
 import com.lin0721.linmusic.core.ui.icons.PlaylistAdd
@@ -41,9 +48,10 @@ private fun DesktopNavigator.requireLogin(action: () -> Unit) {
     if (isLoggedIn) action() else showMessage(AppI18n.current.playlist.toastLoginRequired)
 }
 
-private fun DesktopNavigator.requireCloudFor(isKugou: Boolean, action: () -> Unit) {
-    if (isKugou) {
-        if (isKugouEnabled && isKugouLoggedIn) action() else showMessage(AppI18n.current.search.loginKugouFirstToast)
+private fun DesktopNavigator.requireCloudFor(platform: MusicPlatform, action: () -> Unit) {
+    if (platform.usesPlatformRepository) {
+        if (platform in enabledPlatforms && platform in loggedInPlatforms) action()
+        else showMessage(PlatformMessages.loginPlatformFirstHomeToast(platform))
     } else {
         requireLogin(action)
     }
@@ -61,7 +69,9 @@ internal fun MenuScope.CollectionMenuItems(
     entityIds: Map<String, String> = emptyMap()
 ) {
     val navigator = LocalDesktopNavigator.current
-    val isKugou = entityId?.startsWith("kugou:") == true || id < 0L
+    val parsedPlatform = entityId?.let { PlaylistId.parseOrNull(it)?.platform }
+    val platform = parsedPlatform ?: if (id < 0L) navigator.browsePlatform else MusicPlatform.NETEASE
+    val isExternal = platform.usesPlatformRepository
     MenuItem(S.playlist.playDesc, icon = MelodiaIcons.Play, onClick = {
         dismiss()
         if (entityId != null) viewModel.playCollectionEntity(entityId, isAlbum)
@@ -75,13 +85,13 @@ internal fun MenuScope.CollectionMenuItems(
     if (!isAlbum) {
         MenuItem(S.desktop.collectPlaylistAction, icon = MelodiaIcons.PlaylistAdd, onClick = {
             dismiss()
-            navigator.requireCloudFor(isKugou) {
+            navigator.requireCloudFor(platform) {
                 if (entityId != null) viewModel.subscribePlaylistEntity(entityId)
                 else viewModel.subscribePlaylist(id)
             }
         })
     }
-    if (!isKugou && id > 0L) {
+    if (!isExternal && id > 0L) {
         DownloadQualitySubMenu(
             onDismissParent = dismiss,
             onSelectQuality = { level -> viewModel.downloadCollection(id, isAlbum, level) }
@@ -111,7 +121,7 @@ internal fun MenuScope.CollectionMenuItems(
             })
         }
     }
-    if (!isKugou && id > 0L) {
+    if (!isExternal && id > 0L) {
         MenuItem(if (isAlbum) S.desktop.copyAlbumLink else S.desktop.copyPlaylistLink, icon = MelodiaIcons.Link, onClick = {
             dismiss()
             navigator.copyLink("$NETEASE_WEB/${if (isAlbum) "album" else "playlist"}?id=$id")
@@ -128,8 +138,10 @@ internal fun MenuScope.ArtistMenuItems(
     entityId: String? = null
 ) {
     val navigator = LocalDesktopNavigator.current
-    val isKugou = entityId?.startsWith("kugou:") == true || artist.id < 0L
-    val accountReady = if (isKugou) navigator.isKugouEnabled && navigator.isKugouLoggedIn else navigator.isLoggedIn
+    val parsedPlatform = entityId?.let { ArtistId.parseOrNull(it)?.platform }
+    val platform = parsedPlatform ?: if (artist.id < 0L) navigator.browsePlatform else MusicPlatform.NETEASE
+    val isExternal = platform.usesPlatformRepository
+    val accountReady = if (isExternal) platform in navigator.enabledPlatforms && platform in navigator.loggedInPlatforms else navigator.isLoggedIn
     val followed by produceState<Boolean?>(null, artist.id, entityId, accountReady) {
         value = if (accountReady) viewModel.isArtistFollowed(artist.id, entityId) else false
     }
@@ -144,10 +156,10 @@ internal fun MenuScope.ArtistMenuItems(
         enabled = followed != null,
         onClick = {
             dismiss()
-            navigator.requireCloudFor(isKugou) { viewModel.setArtistFollowed(artist.id, followed != true, entityId) }
+            navigator.requireCloudFor(platform) { viewModel.setArtistFollowed(artist.id, followed != true, entityId) }
         }
     )
-    if (!isKugou && artist.id > 0L) {
+    if (!isExternal && artist.id > 0L) {
         MenuItem(S.desktop.copyArtistLink, icon = MelodiaIcons.Link, onClick = {
             dismiss()
             navigator.copyLink("$NETEASE_WEB/artist?id=${artist.id}")
@@ -237,6 +249,10 @@ internal fun MenuScope.ExternalTrackMenuItems(
             navigator.showMessage(AppI18n.current.playlist.toastLoginRequired)
         })
     }
+    MenuItem(S.playlist.commentsDesc, icon = MelodiaIcons.Comment, onClick = {
+        dismiss()
+        navigator.openSongComments(SongCommentRequests.fromExternal(track))
+    })
     MenuDivider()
     MenuItem(S.search.searchInNetease, icon = MelodiaIcons.Search, onClick = {
         dismiss()

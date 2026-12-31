@@ -43,6 +43,7 @@ import com.lin0721.linmusic.core.ui.components.EntityRow
 import com.lin0721.linmusic.core.ui.components.EntityRowData
 import com.lin0721.linmusic.core.ui.components.ErrorState
 import com.lin0721.linmusic.core.ui.components.FilterChipsRow
+import com.lin0721.linmusic.core.ui.components.LoadMoreError
 import com.lin0721.linmusic.core.ui.components.MelodiaIconButton
 import com.lin0721.linmusic.core.ui.components.SearchResultRowSkeleton
 import com.lin0721.linmusic.core.ui.components.SongRow
@@ -101,12 +102,13 @@ internal fun SearchResultsContent(
     onQuickLike: (Long) -> Unit,
     showLikedBadge: Boolean,
     onOpenMoreOptions: (Track) -> Unit,
-    isKugouEnabled: Boolean = false,
-    kugouSelectedType: KugouSearchType = KugouSearchType.SONG,
-    kugouResultsByType: Map<KugouSearchType, StateFlow<SearchResultsUiState>> = emptyMap(),
-    kugouListStates: Map<KugouSearchType, LazyListState> = emptyMap(),
-    onSelectKugouType: (KugouSearchType) -> Unit = {},
-    onLoadMoreKugou: () -> Unit = {},
+    enabledPlatforms: Set<MusicPlatform> = emptySet(),
+    platformSelectedTypes: Map<MusicPlatform, PlatformSearchType> = emptyMap(),
+    platformResultsByType: Map<MusicPlatform, Map<PlatformSearchType, StateFlow<SearchResultsUiState>>> = emptyMap(),
+    platformListStates: Map<MusicPlatform, Map<PlatformSearchType, LazyListState>> = emptyMap(),
+    externalListStates: Map<MusicPlatform, LazyListState> = emptyMap(),
+    onSelectPlatformType: (MusicPlatform, PlatformSearchType) -> Unit = { _, _ -> },
+    onLoadMorePlatform: (MusicPlatform) -> Unit = {},
     onPlaylistEntityClick: (entityId: String, isAlbum: Boolean) -> Unit = { _, _ -> },
     onArtistEntityClick: (entityId: String) -> Unit = {},
     onSongSwipeToQueue: ((Track) -> Unit)? = null,
@@ -119,7 +121,14 @@ internal fun SearchResultsContent(
         listOf(SearchType.SONG, SearchType.LYRIC) +
             SearchType.entries.filter { it != SearchType.SONG && it != SearchType.LYRIC }
     }
-    val kugouTypes = KugouSearchType.entries
+    val platformTypes = PlatformSearchType.entries
+    val activePlatformResults = remember(platformResultsByType, platformSelectedTypes, enabledPlatforms) {
+        platformResultsByType.mapNotNull { (p, byType) ->
+            if (p !in enabledPlatforms) return@mapNotNull null
+            val selType = platformSelectedTypes[p] ?: PlatformSearchType.SONG
+            byType[selType]?.let { p to it }
+        }.toMap()
+    }
     Column(modifier = Modifier.fillMaxSize()) {
         if (searchPlatforms.size > 1) {
             PlatformTabRow(
@@ -128,7 +137,7 @@ internal fun SearchResultsContent(
                 externalResults = externalResults,
                 onSelect = onSelectPlatform,
                 modifier = Modifier.padding(bottom = MelodiaSpacing.xs),
-                kugouResults = kugouResultsByType[kugouSelectedType]?.takeIf { isKugouEnabled }
+                platformResults = activePlatformResults
             )
         }
         AnimatedContent(
@@ -185,27 +194,30 @@ internal fun SearchResultsContent(
                         }
                     }
                 }
-                platform == MusicPlatform.KUGOU && isKugouEnabled && kugouResultsByType.isNotEmpty() -> {
+                platform in enabledPlatforms && platformResultsByType[platform]?.isNotEmpty() == true -> {
+                    val pResultsByType = platformResultsByType.getValue(platform)
+                    val pSelectedType = platformSelectedTypes[platform] ?: PlatformSearchType.SONG
+                    val pListStates = platformListStates[platform].orEmpty()
                     Column(modifier = Modifier.fillMaxSize()) {
                         FilterChipsRow(
-                            items = remember(searchStrings) { kugouTypes.map { searchStrings.kugouSearchTypeLabel(it) } },
-                            selectedIndex = kugouTypes.indexOf(kugouSelectedType),
-                            onSelected = { index -> kugouTypes.getOrNull(index)?.let(onSelectKugouType) },
+                            items = remember(searchStrings) { platformTypes.map { searchStrings.platformSearchTypeLabel(it) } },
+                            selectedIndex = platformTypes.indexOf(pSelectedType),
+                            onSelected = { index -> platformTypes.getOrNull(index)?.let { onSelectPlatformType(platform, it) } },
                             modifier = Modifier.padding(bottom = MelodiaSpacing.xs)
                         )
                         AnimatedContent(
-                            targetState = kugouSelectedType,
+                            targetState = pSelectedType,
                             transitionSpec = {
                                 fadeIn(motion.tween(TAB_ENTER_DURATION, easing = FastOutSlowInEasing))
                                     .togetherWith(fadeOut(motion.tween(TAB_EXIT_DURATION)))
                             },
-                            label = "search_kugou_type_tab_switch"
-                        ) { kType ->
-                            val resultsState by kugouResultsByType.getValue(kType).collectAsStateWithLifecycle()
-                            val listState = kugouListStates[kType] ?: remember(kType) { LazyListState() }
+                            label = "search_platform_type_tab_switch"
+                        ) { pType ->
+                            val resultsState by pResultsByType.getValue(pType).collectAsStateWithLifecycle()
+                            val listState = pListStates[pType] ?: remember(platform, pType) { LazyListState() }
                             SearchResultsList(
                                 state = resultsState,
-                                typeLabel = searchStrings.kugouSearchTypeLabel(kType),
+                                typeLabel = searchStrings.platformSearchTypeLabel(pType),
                                 listState = listState,
                                 currentTrackId = currentTrackId,
                                 isPlaying = isPlaying,
@@ -218,7 +230,7 @@ internal fun SearchResultsContent(
                                 onPlaylistClick = onPlaylistClick,
                                 onRadioClick = onRadioClick,
                                 onProgramClick = onProgramClick,
-                                onLoadMore = onLoadMoreKugou,
+                                onLoadMore = { onLoadMorePlatform(platform) },
                                 onRetry = onRetry,
                                 onLikeClick = onLikeClick,
                                 onQuickLike = onQuickLike,
@@ -234,9 +246,11 @@ internal fun SearchResultsContent(
                 else -> {
                     val resultsStateFlow = externalResults[platform]
                     val resultsState = resultsStateFlow?.collectAsStateWithLifecycle()?.value ?: ExternalSearchUiState.Idle
+                    val listState = externalListStates[platform] ?: remember(platform) { LazyListState() }
                     ExternalSearchResultsList(
                         state = resultsState,
                         platform = platform,
+                        listState = listState,
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         onSongClick = onExternalSongClick,
@@ -256,6 +270,7 @@ internal fun SearchResultsContent(
 private fun ExternalSearchResultsList(
     state: ExternalSearchUiState,
     platform: MusicPlatform,
+    listState: LazyListState,
     currentTrackId: String?,
     isPlaying: Boolean,
     onSongClick: (ExternalTrack) -> Unit,
@@ -286,11 +301,11 @@ private fun ExternalSearchResultsList(
         }
         is ExternalSearchUiState.Success -> {
             val searchStrings = S.search
-            val listState = remember(platform) { LazyListState() }
-            val shouldLoadMore by remember(state.hasMore, state.isLoadingMore) {
+            val shouldLoadMore by remember(listState, state.hasMore, state.isLoadingMore, state.loadMoreError) {
                 derivedStateOf {
-                    val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    lastVisible >= state.tracks.size - 5 && state.hasMore && !state.isLoadingMore
+                    val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                        ?: return@derivedStateOf false
+                    lastVisible >= state.tracks.size - 5 && state.hasMore && !state.isLoadingMore && state.loadMoreError == null
                 }
             }
             LaunchedEffect(shouldLoadMore) {
@@ -319,7 +334,8 @@ private fun ExternalSearchResultsList(
                             artist = if (track.albumName.isNotBlank()) "${track.artists} · ${track.albumName}" else track.artists,
                             coverUrl = track.coverUrl,
                             durationText = if (track.durationMs > 0) formatTrackDuration(track.durationMs) else null,
-                            copyArtist = track.artists
+                            copyArtist = track.artists,
+                            checkAvailability = false
                         ),
                         isActive = isActive,
                         isPlaying = isPlaying,
@@ -354,6 +370,9 @@ private fun ExternalSearchResultsList(
                             )
                         }
                     }
+                }
+                state.loadMoreError?.let { message ->
+                    item(key = "load_more_error") { LoadMoreError(message, onLoadMore) }
                 }
             }
         }
@@ -408,10 +427,11 @@ private fun SearchResultsList(
         }
         is SearchResultsUiState.Success -> {
             val searchStrings = S.search
-            val shouldLoadMore by remember(state.hasMore, state.isLoadingMore) {
+            val shouldLoadMore by remember(listState, state.hasMore, state.isLoadingMore, state.loadMoreError) {
                 derivedStateOf {
-                    val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                    lastVisible >= state.items.size - 5 && state.hasMore && !state.isLoadingMore
+                    val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index
+                        ?: return@derivedStateOf false
+                    lastVisible >= state.items.size - 5 && state.hasMore && !state.isLoadingMore && state.loadMoreError == null
                 }
             }
             LaunchedEffect(shouldLoadMore) {
@@ -578,6 +598,9 @@ private fun SearchResultsList(
                         }
                     }
                 }
+                state.loadMoreError?.let { message ->
+                    item(key = "load_more_error") { LoadMoreError(message, onLoadMore) }
+                }
             }
         }
     }
@@ -590,7 +613,9 @@ private fun Track.toSearchSongRowData(): SongRowData = SongRowData(
     coverUrl = al.picUrl,
     isVip = fee == 1,
     qualitySongId = id.takeIf { it > 0L },
-    maxBrLevel = privilege?.maxBrLevel
+    maxBrLevel = privilege?.maxBrLevel,
+    privilegeSt = privilege?.st,
+    translatedName = translatedName
 )
 
 @Composable

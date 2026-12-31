@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.desktop
 
+import com.lin0721.linmusic.core.platform.BrowsablePlatforms
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
+import com.lin0721.linmusic.core.platform.observeActiveAccounts
 import com.lin0721.linmusic.desktop.di.DesktopLaunchOptions
 import com.lin0721.linmusic.desktop.ui.theme.PluginBackdropAnimator
 import com.lin0721.linmusic.desktop.ui.theme.withPluginBackdrop
@@ -15,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
@@ -31,6 +35,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.window.WindowDecoration
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
@@ -53,6 +58,9 @@ import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.preferences.ThemeMode
 import com.lin0721.linmusic.core.preferences.ThemeSettings
 import com.lin0721.linmusic.core.preferences.UiScale
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.desktop.app.AOT_PROBE_ARG
+import com.lin0721.linmusic.desktop.app.AotCache
 import com.lin0721.linmusic.desktop.app.AppInfo
 import com.lin0721.linmusic.desktop.app.AppVisibility
 import com.lin0721.linmusic.desktop.app.DesktopCacheMigration
@@ -83,15 +91,24 @@ import com.lin0721.linmusic.desktop.data.MiniPlayerStyle
 import com.lin0721.linmusic.desktop.data.cloud.CloudLibrary
 import com.lin0721.linmusic.desktop.data.local.LocalLibraryRepository
 import com.lin0721.linmusic.desktop.di.desktopAppDependencies
+import com.lin0721.linmusic.desktop.di.desktopEncryptedAudioModule
 import com.lin0721.linmusic.desktop.di.desktopPlatformModule
 import com.lin0721.linmusic.desktop.di.desktopViewModelModule
 import com.lin0721.linmusic.di.listenTogetherModule
 import com.lin0721.linmusic.desktop.di.platformModuleFor
+import com.lin0721.linmusic.core.captcha.PlatformCaptchaBroker
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.desktop.platform.BrowserLocator
+import com.lin0721.linmusic.desktop.platform.DesktopPlatformCaptchaHost
+import com.lin0721.linmusic.desktop.platform.DesktopPlatformCaptchaManager
+import com.lin0721.linmusic.desktop.platform.DisplayScaleService
 import com.lin0721.linmusic.desktop.platform.GlobalHotkeyService
 import com.lin0721.linmusic.desktop.platform.HotkeyAction
 import com.lin0721.linmusic.desktop.platform.MediaSessionService
 import com.lin0721.linmusic.desktop.platform.linux.LinuxMallocTuning
 import com.lin0721.linmusic.desktop.platform.linux.MprisMediaSession
+import com.lin0721.linmusic.desktop.platform.linux.TransparencyRiskGuard
+import com.lin0721.linmusic.desktop.platform.linux.TransparentWindowGuard
 import com.lin0721.linmusic.desktop.platform.isMacOs
 import com.lin0721.linmusic.desktop.platform.macos.installMacOsAppHandlers
 import com.lin0721.linmusic.desktop.platform.TaskbarThumbnailService
@@ -101,6 +118,7 @@ import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.components.LocalWindowEffects
 import com.lin0721.linmusic.desktop.ui.components.TextInputFocus
 import com.lin0721.linmusic.desktop.ui.components.UiMotion
+import com.lin0721.linmusic.desktop.ui.components.rememberWindowDisplayScale
 import com.lin0721.linmusic.desktop.ui.lyrics.DesktopLyricWindow
 import com.lin0721.linmusic.desktop.ui.lyricsview.rememberLyricsViewState
 import com.lin0721.linmusic.desktop.ui.miniplayer.MiniPlayerInit
@@ -111,7 +129,10 @@ import com.lin0721.linmusic.desktop.ui.shell.MelodiaDesktopApp
 import com.lin0721.linmusic.desktop.ui.shell.TaskbarThumbnailEffect
 import com.lin0721.linmusic.desktop.ui.shell.WindowChromeEffect
 import com.lin0721.linmusic.desktop.ui.shell.rememberDesktopShellSession
+import com.lin0721.linmusic.desktop.ui.shell.rememberEffectiveMaximized
+import com.lin0721.linmusic.desktop.ui.shell.rememberEffectiveMinimized
 import com.lin0721.linmusic.desktop.ui.shell.rememberFullscreenState
+import com.lin0721.linmusic.desktop.ui.shell.runAotTrainingTour
 import com.lin0721.linmusic.desktop.ui.theme.MelodiaDesktopTheme
 import com.lin0721.linmusic.desktop.ui.theme.SystemDarkTheme
 import com.lin0721.linmusic.desktop.ui.theme.rememberDesktopPalette
@@ -119,6 +140,8 @@ import com.lin0721.linmusic.desktop.ui.tray.TrayHost
 import com.lin0721.linmusic.desktop.ui.tray.TrayMenuEntry
 import com.lin0721.linmusic.desktop.ui.tray.isTraySupported
 import com.lin0721.linmusic.di.kugouModule
+import com.lin0721.linmusic.di.qqModule
+import com.lin0721.linmusic.di.platformRouterModule
 import com.lin0721.linmusic.di.networkModule
 import com.lin0721.linmusic.di.pluginModule
 import com.lin0721.linmusic.di.repositoryModule
@@ -159,6 +182,8 @@ private const val VOLUME_STEP = 5
 private const val SEEK_STEP_MS = 5_000L
 private const val EXIT_ANIMATION_MS = 250L
 private const val WINDOW_SAVE_DEBOUNCE_MS = 400L
+private const val MAXIMIZE_RESTORE_ATTEMPTS = 10
+private const val MAXIMIZE_RESTORE_RETRY_MS = 100L
 private const val BACKGROUND_RELEASE_DELAY_MS = 60_000L
 private const val BACKGROUND_RECYCLE_INTERVAL_MS = 120_000L
 private const val MAIN_WINDOW_DISPOSE_DELAY_MS = 300_000L
@@ -173,15 +198,16 @@ private const val MINI_PLAYER_REACH_WIDTH = 240
 private val DEFAULT_WINDOW_SIZE = DpSize(1280.dp, 800.dp)
 
 private data class WindowSnapshot(
-    val placement: WindowPlacement,
+    val maximized: Boolean,
     val minimized: Boolean,
     val fullscreen: Boolean,
     val size: DpSize,
     val position: WindowPosition
 )
 
-@OptIn(FlowPreview::class)
+@OptIn(FlowPreview::class, ExperimentalComposeUiApi::class)
 fun main(args: Array<String>) {
+    if (AOT_PROBE_ARG in args) return
     DesktopLaunchOptions.safeMode = "--safe-mode" in args
     PluginHostInfo.appVersion = AppInfo.version.takeIf { AppInfo.isRelease }
     DesktopLogging.install()
@@ -215,7 +241,8 @@ fun main(args: Array<String>) {
     val koin = startKoin {
         modules(
             platformModuleFor(System.getProperty("os.name").orEmpty()),
-            desktopPlatformModule, networkModule, repositoryModule, kugouModule, sourceModule, desktopViewModelModule,
+            desktopPlatformModule, networkModule, repositoryModule, kugouModule, qqModule, desktopEncryptedAudioModule,
+            platformRouterModule, sourceModule, desktopViewModelModule,
             updateModule(AppInfo.versionCode), pluginModule { File(DesktopPaths.dataDir, "plugins") },
             listenTogetherModule(Dispatchers.Main)
         )
@@ -238,7 +265,10 @@ fun main(args: Array<String>) {
         mediaSession.onQuit = { quitRequests.trySend(Unit) }
     }
     val windowEffects = koin.get<WindowEffects>()
+    val displayScaleService = koin.get<DisplayScaleService>()
     val taskbarThumbnail = koin.get<TaskbarThumbnailService>()
+    val platformCaptchaBroker = koin.get<PlatformCaptchaBroker>()
+    val browserLocator = koin.get<BrowserLocator>()
     val searchFocusRequests = Channel<Unit>(Channel.CONFLATED)
     val settingsRequests = Channel<String>(Channel.CONFLATED)
     val loginRequests = Channel<Unit>(Channel.CONFLATED)
@@ -264,17 +294,25 @@ fun main(args: Array<String>) {
         )
     }
     val savedWindow = desktopStartup.savedWindow
-    val confirmFallback = if (osName.startsWith("Linux", ignoreCase = true)) {
-        ::confirmSoftwareFallback
-    } else {
-        ::confirmOpenGlFallback
+    // 上次卡在透明窗口首帧不归咎于渲染后端，交给强制透明的自动回退处理
+    val confirmFallback: () -> Boolean = when {
+        TransparentWindowGuard.hasStale() -> { { false } }
+        osName.startsWith("Linux", ignoreCase = true) -> ::confirmSoftwareFallback
+        else -> ::confirmOpenGlFallback
     }
-    applyRenderBackend(
-        RenderSessionGuard.begin(
-            requested = desktopStartup.renderBackend,
-            confirmFallback = confirmFallback,
-            persist = { fallback -> runCatching { runBlocking { desktopPreferences.saveRenderBackend(fallback) } } }
-        )
+    val chosenRenderBackend = RenderSessionGuard.begin(
+        requested = desktopStartup.renderBackend,
+        confirmFallback = confirmFallback,
+        persist = { fallback -> runCatching { runBlocking { desktopPreferences.saveRenderBackend(fallback) } } }
+    )
+    applyRenderBackend(chosenRenderBackend)
+    TransparencyRiskGuard.initialize(
+        effectiveApi = RenderSessionGuard.effectiveApi(chosenRenderBackend),
+        osName = osName
+    )
+    val transparentWindowAutoDisabled = TransparentWindowGuard.consumeAutoDisable(
+        forceTransparent = desktopStartup.forceTransparentWindows,
+        persistDisable = { runCatching { runBlocking { desktopPreferences.saveForceTransparentWindows(false) } } }
     )
     // 首帧即按已存缩放、动画与主题渲染，避免先按默认值绘制再跳变
     val (initialUiScalePercent, initialUiAnimationsEnabled, initialThemeSettings) = settingsStartup
@@ -286,6 +324,9 @@ fun main(args: Array<String>) {
     val initialDark = initialThemeSettings.mode.isDark(SystemDarkTheme.isDark.value)
     skinRepository.updateSystemDark(SystemDarkTheme.isDark.value)
     val initialSkin = runCatching { runBlocking { skinRepository.load(initialThemeSettings.skinId(initialDark), initialDark) } }.getOrNull()
+    val platformEnablement = PlatformEnablement(settingsPreferences)
+    val accentPlatformFlow = platformEnablement.observeEffectivePlatform(appDependencies.userPreferences.currentPlatform)
+    val initialAccentPlatform = runCatching { runBlocking { accentPlatformFlow.first() } }.getOrDefault(MusicPlatform.NETEASE)
     val restoredBounds = savedWindow.bounds
     val restoredPosition = restoredBounds?.takeIf { it.isReachableOn(currentScreenBounds()) }
     // 附属窗口每次打开都取最新保存的状态；显示器布局变化后够不着的位置交给默认值
@@ -302,6 +343,7 @@ fun main(args: Array<String>) {
         alwaysOnTop = runCatching { runBlocking { desktopPreferences.miniPlayerAlwaysOnTop.first() } }.getOrDefault(true),
         lyricSettings = runCatching { runBlocking { desktopPreferences.miniLyricSettings.first() } }.getOrDefault(MiniLyricSettings())
     )
+    fun loadForceTransparent() = runCatching { runBlocking { desktopPreferences.forceTransparentWindows.first() } }.getOrDefault(false)
 
     application {
         val scope = rememberCoroutineScope()
@@ -343,7 +385,8 @@ fun main(args: Array<String>) {
         val activeSkin by activeSkinFlow.collectAsState(initial = ActiveSkin(initialSkin, null))
         val skin = activeSkin.skin
         val resolvedFonts by fontRepository.resolvedFonts.collectAsState()
-        val basePalette = rememberDesktopPalette(themeSettings, skin, windowEffects)
+        val accentPlatform by accentPlatformFlow.collectAsState(initial = initialAccentPlatform)
+        val basePalette = rememberDesktopPalette(themeSettings, skin, accentPlatform, windowEffects)
         val pluginBackdrops by pluginRepository.backdrops.collectAsState()
         val pluginBackdrop = pluginBackdrops.active
         val backdropHost = remember(activeSkin, pluginBackdrop != null) {
@@ -374,11 +417,14 @@ fun main(args: Array<String>) {
         val isPlaying by controller.playWhenReady.collectAsState()
         val nowPlaying by controller.nowPlaying.collectAsState()
         val userProfile by appDependencies.homeViewModel.userProfile.collectAsState()
-        val kugouAccount by appDependencies.userPreferences
-            .activeAccountOf(com.lin0721.linmusic.core.source.MusicPlatform.KUGOU)
-            .collectAsState(initial = null)
-        val kugouPlatformEnabled by settingsPreferences.kugouPlatformEnabled.collectAsState(initial = true)
-        val hasCloudAccount = userProfile != null || (kugouPlatformEnabled && kugouAccount != null)
+        val externalAccounts by remember(appDependencies.userPreferences) {
+            appDependencies.userPreferences.observeActiveAccounts(ExternalBrowsablePlatforms)
+        }.collectAsState(initial = emptyMap())
+        val enabledPlatforms by remember(platformEnablement) {
+            platformEnablement.observeEnabledPlatforms()
+        }.collectAsState(initial = BrowsablePlatforms.toSet())
+        val hasCloudAccount = userProfile != null ||
+            externalAccounts.any { (platform, account) -> account != null && platform in enabledPlatforms }
 
         val setDesktopLyric: (Boolean) -> Unit = { enabled ->
             scope.launch { settingsPreferences.saveShowDesktopLrc(enabled) }
@@ -396,6 +442,7 @@ fun main(args: Array<String>) {
             singleInstance.close()
             // 关闭钩子也会清标记，这里提前清掉以防退出中途卡死被强杀
             RenderSessionGuard.end()
+            TransparentWindowGuard.clearAll()
         }
         val exit: () -> Unit = {
             if (!isExiting) {
@@ -435,6 +482,25 @@ fun main(args: Array<String>) {
             available
         }
 
+        val windowState = rememberWindowState(
+            placement = if (savedWindow.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
+            size = restoredBounds?.let { DpSize(it.width.dp, it.height.dp) } ?: DEFAULT_WINDOW_SIZE,
+            position = restoredPosition?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center)
+        )
+        var isNativeMainMinimized by remember { mutableStateOf(false) }
+        var mainWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+        // 被其他窗口遮挡时先置前，已在前台才收起
+        val toggleMainWindow: () -> Unit = {
+            val window = mainWindow
+            val inForeground = isMainVisible && !windowState.isMinimized && !isNativeMainMinimized && window?.isFocused == true
+            when {
+                isExiting -> Unit
+                window == null || !inForeground -> showMainWindow()
+                isTraySupported -> isMainVisible = false
+                !windowEffects.minimize(window) -> windowState.isMinimized = true
+            }
+        }
+
         hotkeys.onAction = { action ->
             when (action) {
                 HotkeyAction.PlayPause -> controller.togglePlayPause()
@@ -444,11 +510,30 @@ fun main(args: Array<String>) {
                 HotkeyAction.VolumeDown -> adjustVolume(-VOLUME_STEP)
                 HotkeyAction.ToggleDesktopLyric -> setDesktopLyric(!showDesktopLyric)
                 HotkeyAction.ToggleDesktopLyricLock -> setLyricLocked(!isLyricLocked)
+                HotkeyAction.ToggleMainWindow -> toggleMainWindow()
             }
         }
         DisposableEffect(Unit) {
             hotkeys.start()
             onDispose { hotkeys.stop() }
+        }
+        DisposableEffect(platformCaptchaBroker, browserLocator) {
+            val host = DesktopPlatformCaptchaHost(
+                broker = platformCaptchaBroker,
+                sessionFactory = { request, onSliderVerified, onWebPassed, onCancel, onError ->
+                    DesktopPlatformCaptchaManager(
+                        browserLocator = browserLocator,
+                        request = request,
+                        title = AppI18n.current.auth.kugouCaptchaTitle,
+                        onSliderVerified = onSliderVerified,
+                        onWebPassed = onWebPassed,
+                        onCancel = onCancel,
+                        onError = onError
+                    )
+                }
+            )
+            host.start()
+            onDispose { host.dispose() }
         }
         LaunchedEffect(Unit) {
             combine(desktopPreferences.hotkeys, desktopPreferences.mediaKeysEnabled, mediaSessionActive, ::Triple)
@@ -519,13 +604,9 @@ fun main(args: Array<String>) {
             }
         }
 
-        val windowState = rememberWindowState(
-            placement = if (savedWindow.maximized) WindowPlacement.Maximized else WindowPlacement.Floating,
-            size = restoredBounds?.let { DpSize(it.width.dp, it.height.dp) } ?: DEFAULT_WINDOW_SIZE,
-            position = restoredPosition?.let { WindowPosition(it.x.dp, it.y.dp) } ?: WindowPosition(Alignment.Center)
-        )
         // 迷你窗仍在显示封面，不算后台
-        fun isMainInBackground() = (!isMainVisible && !isMiniMode) || (isMainVisible && windowState.isMinimized)
+        fun isMainInBackground() =
+            (!isMainVisible && !isMiniMode) || (isMainVisible && (windowState.isMinimized || isNativeMainMinimized))
         // 主窗口在托盘或最小化持续一段时间后释放图片内存，之后定期回收
         LaunchedEffect(windowState) {
             snapshotFlow { isMainInBackground() }
@@ -551,6 +632,15 @@ fun main(args: Array<String>) {
         val fullscreen = rememberFullscreenState(windowState, windowEffects)
         val lyricsView = rememberLyricsViewState(fullscreen)
         val shellSession = rememberDesktopShellSession(appDependencies, lyricsView, desktopStartup)
+        if (AotCache.isTraining) {
+            LaunchedEffect(Unit) {
+                runAotTrainingTour(shellSession.state, appDependencies.userPreferences)
+                exit()
+            }
+        }
+        DisposableEffect(appDependencies) {
+            onDispose { appDependencies.aiGuideViewModel?.clear() }
+        }
         var deferredServicesStarted by remember { mutableStateOf(false) }
         // 关到托盘久了销毁主窗口，连同 GPU 上下文与整棵界面树一起释放；页面现场留在 shellSession，重建后原样接回
         LaunchedEffect(Unit) {
@@ -572,7 +662,8 @@ fun main(args: Array<String>) {
             state = windowState,
             title = "Melodia",
             icon = appIcon,
-            undecorated = !appliedUseSystemTitleBar,
+            // 内置缩放热区不区分最大化与全屏，缩放统一由 WindowResizeHandles 处理
+            decoration = if (appliedUseSystemTitleBar) WindowDecoration.SystemDefault else WindowDecoration.Undecorated(resizerThickness = 0.dp),
             onPreviewKeyEvent = { event ->
                 if (isMacOs && event.isMetaPressed && event.key == Key.W && event.type == KeyEventType.KeyDown) {
                     closeMainWindow()
@@ -603,7 +694,11 @@ fun main(args: Array<String>) {
         ) {
             DisposableEffect(window, fullscreen) {
                 fullscreen.attachWindow(window)
-                onDispose { fullscreen.detachWindow(window) }
+                mainWindow = window
+                onDispose {
+                    fullscreen.detachWindow(window)
+                    mainWindow = null
+                }
             }
             LaunchedEffect(window, fullscreen, fullscreen.syncGeneration) {
                 if (fullscreen.syncGeneration == 0) return@LaunchedEffect
@@ -613,9 +708,11 @@ fun main(args: Array<String>) {
                     fullscreen.syncBorderlessWindow()
                 }
             }
-            LaunchedEffect(uiScaleFactor) {
+            val displayScale = rememberWindowDisplayScale(window, displayScaleService)
+            val effectiveUiScale = uiScaleFactor * displayScale
+            LaunchedEffect(effectiveUiScale) {
                 val screen = window.graphicsConfiguration?.bounds
-                val (minWidth, minHeight) = scaledMinWindowSize(uiScaleFactor, screen?.width ?: 0, screen?.height ?: 0)
+                val (minWidth, minHeight) = scaledMinWindowSize(effectiveUiScale, screen?.width ?: 0, screen?.height ?: 0)
                 window.minimumSize = Dimension(minWidth, minHeight)
             }
             // 等待主窗口首帧完成绘制后再分批拉起后台服务，避免拖慢冷启动首帧
@@ -623,6 +720,9 @@ fun main(args: Array<String>) {
                 if (deferredServicesStarted) return@LaunchedEffect
                 withFrameNanos { }
                 deferredServicesStarted = true
+                if (transparentWindowAutoDisabled) {
+                    shellSession.state.showMessage(AppI18n.current.desktop.forceTransparentWindowsAutoDisabledToast)
+                }
                 scope.launch(Dispatchers.IO) {
                     mediaSessionActive.value = mediaSession.start()
                 }
@@ -636,6 +736,7 @@ fun main(args: Array<String>) {
                     koin.get<LocalLibraryRepository>()
                     koin.get<CloudLibrary>()
                 }
+                scope.launch(Dispatchers.IO) { AotCache.repairJarTimes() }
                 scope.launch(Dispatchers.IO) {
                     delay(1_000L)
                     pluginRepository.warmUp()
@@ -654,13 +755,37 @@ fun main(args: Array<String>) {
                     koin.get<UpdateChecker>().checkForUpdate(manual = false, showDialogOnAutoFound = true)
                 }
             }
+            val effectiveMaximized = rememberEffectiveMaximized(windowState, windowEffects)
+            val effectiveMinimized = rememberEffectiveMinimized(windowState, windowEffects)
+            LaunchedEffect(effectiveMinimized) {
+                isNativeMainMinimized = effectiveMinimized
+            }
+            DisposableEffect(Unit) {
+                onDispose { isNativeMainMinimized = false }
+            }
+            // 恢复完成前不落盘，避免窗口尚未被合成器登记时把已保存的最大化状态覆盖掉
+            var maximizeRestorePending by remember { mutableStateOf(savedWindow.maximized) }
+            LaunchedEffect(window, windowEffects) {
+                if (!savedWindow.maximized) return@LaunchedEffect
+                try {
+                    while (!window.isDisplayable) delay(50L)
+                    withFrameNanos { }
+                    // 冷启动时 XWayland 窗口登记到 Hyprland 略有延迟，失败后有限重试
+                    repeat(MAXIMIZE_RESTORE_ATTEMPTS) {
+                        if (windowEffects.setMaximized(window, true)) return@LaunchedEffect
+                        delay(MAXIMIZE_RESTORE_RETRY_MS)
+                    }
+                } finally {
+                    maximizeRestorePending = false
+                }
+            }
             // 全屏不记；最小化时系统会把窗口挪到屏外，同样不记
-            LaunchedEffect(windowState, fullscreen) {
+            LaunchedEffect(windowState, fullscreen, effectiveMaximized, effectiveMinimized) {
                 // 读 size/position 只为订阅它们的变化，防抖稳定后再取 AWT 窗口矩形，避免拖拽期间每帧创建 Rectangle
                 snapshotFlow {
                     WindowSnapshot(
-                        windowState.placement,
-                        windowState.isMinimized,
+                        effectiveMaximized,
+                        effectiveMinimized,
                         fullscreen.isFullscreen,
                         windowState.size,
                         windowState.position
@@ -668,27 +793,32 @@ fun main(args: Array<String>) {
                 }
                     .debounce(WINDOW_SAVE_DEBOUNCE_MS)
                     .collect { snapshot ->
-                        if (snapshot.minimized || snapshot.fullscreen) return@collect
-                        when (snapshot.placement) {
-                            WindowPlacement.Floating -> {
-                                val bounds = window.bounds
-                                desktopPreferences.saveWindow(WindowBounds(bounds.x, bounds.y, bounds.width, bounds.height), false)
-                            }
-                            WindowPlacement.Maximized -> desktopPreferences.saveWindow(null, true)
-                            WindowPlacement.Fullscreen -> Unit
+                        if (snapshot.minimized || snapshot.fullscreen || maximizeRestorePending) return@collect
+                        if (snapshot.maximized) {
+                            desktopPreferences.saveWindow(null, true)
+                        } else {
+                            val bounds = window.bounds
+                            desktopPreferences.saveWindow(WindowBounds(bounds.x, bounds.y, bounds.width, bounds.height), false)
                         }
                     }
             }
             LaunchedEffect(isMainVisible, bringToFrontRequest) {
                 if (isMainVisible) {
-                    windowState.isMinimized = false
-                    window.toFront()
+                    if (windowState.isMinimized) windowState.isMinimized = false
+                    if (bringToFrontRequest > 0) {
+                        if (!window.isDisplayable) withFrameNanos { }
+                        if (!windowEffects.restoreWindow(window)) {
+                            window.toFront()
+                        }
+                    } else {
+                        window.toFront()
+                    }
                 }
             }
             // 全屏与最大化一样不要圆角和边框线
             WindowChromeEffect(
                 windowEffects,
-                maximized = windowState.placement != WindowPlacement.Floating || fullscreen.isFullscreen,
+                maximized = effectiveMaximized || fullscreen.isFullscreen,
                 palette = palette
             )
             CanvasClearColorEffect(palette.windowBackground)
@@ -698,7 +828,7 @@ fun main(args: Array<String>) {
                     host = backdropHost,
                     backdrop = pluginBackdrop,
                     codec = skinImageCodec,
-                    running = isMainVisible && !windowState.isMinimized,
+                    running = isMainVisible && !effectiveMinimized,
                     moving = uiAnimationsEnabled
                 )
             }
@@ -708,8 +838,9 @@ fun main(args: Array<String>) {
                 LocalWindowEffects provides windowEffects
             ) {
                 MelodiaDesktopTheme(
-                    uiScale = uiScaleFactor,
+                    uiScale = effectiveUiScale,
                     palette = palette,
+                    accentPlatform = accentPlatform,
                     style = skin?.style ?: MelodiaStyle.Default,
                     fonts = resolvedFonts,
                     backdrop = backdropHost,
@@ -742,11 +873,14 @@ fun main(args: Array<String>) {
                 locked = isLyricLocked,
                 initialBounds = remember { loadLyricBounds() },
                 initialStyle = remember { loadLyricStyle() },
+                palette = basePalette,
+                forceTransparent = remember { loadForceTransparent() },
                 fonts = resolvedFonts,
                 playerViewModel = playerViewModel,
                 controller = controller,
                 desktopPreferences = desktopPreferences,
                 windowEffects = windowEffects,
+                displayScaleService = displayScaleService,
                 persistScope = scope,
                 onLockedChange = setLyricLocked,
                 onOpenSettings = {
@@ -763,9 +897,11 @@ fun main(args: Array<String>) {
                 uiScale = uiScaleFactor,
                 palette = basePalette,
                 skin = skin,
+                forceTransparent = remember { loadForceTransparent() },
                 fonts = resolvedFonts,
                 uiMotion = uiMotion,
                 windowEffects = windowEffects,
+                displayScaleService = displayScaleService,
                 icon = appIcon,
                 isLoggedIn = hasCloudAccount,
                 playerViewModel = playerViewModel,

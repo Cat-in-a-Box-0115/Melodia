@@ -1,9 +1,11 @@
 package com.lin0721.linmusic.desktop.ui.cloud
 
 import androidx.compose.animation.AnimatedVisibility
+import com.lin0721.linmusic.core.comment.domain.SongCommentRequests
 import com.lin0721.linmusic.core.download.CLOUD_ORIGINAL_LEVEL
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.i18n.S
+import com.lin0721.linmusic.core.network.toUserMessage
 import com.lin0721.linmusic.core.ui.icons.Edit
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -62,12 +64,14 @@ import com.lin0721.linmusic.core.platform.toDisplayTrack
 import com.lin0721.linmusic.core.player.PlayMode
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.desktop.data.DesktopResourceProvider
 import com.lin0721.linmusic.desktop.data.cloud.CloudLibraryState
 import com.lin0721.linmusic.desktop.ui.components.Cover
 import com.lin0721.linmusic.desktop.ui.components.DesktopDialog
 import com.lin0721.linmusic.desktop.ui.components.DesktopMenu
 import com.lin0721.linmusic.desktop.ui.components.DialogButton
 import com.lin0721.linmusic.desktop.ui.components.HoverScrollbarBox
+import com.lin0721.linmusic.desktop.ui.components.LoadMoreError
 import com.lin0721.linmusic.desktop.ui.components.LocalUiMotion
 import com.lin0721.linmusic.desktop.ui.components.MenuDivider
 import com.lin0721.linmusic.desktop.ui.components.MenuItem
@@ -307,7 +311,7 @@ private fun KugouCloudSongList(
         onToggleLike = { songId, like ->
             scope.launch {
                 songActions.likes.likeSong(songId, like).collect { result ->
-                    result.onFailure { navigator.showMessage(AppI18n.current.home.dailyActionFailed) }
+                    result.onFailure { navigator.showMessage(it.toUserMessage(DesktopResourceProvider())) }
                 }
             }
         },
@@ -336,6 +340,11 @@ private fun KugouCloudSongList(
                 songActions.collect.createAndAdd(name, songId, songActions.likes.likedSongIds.value) { navigator.showMessage(it) }
             }
         },
+        resolveCommentRequest = { track ->
+            val row = itemsByTrack[track] ?: return@rememberTrackActions null
+            if (row.cloudTrack.isUnmatched) null
+            else SongCommentRequests.fromTrack(track, unified = row.cloudTrack.track)
+        },
         extraMenuItems = { track, dismiss ->
             val row = itemsByTrack[track]
             if (row != null) {
@@ -361,9 +370,9 @@ private fun KugouCloudSongList(
 
     val listState = rememberLazyListState()
     val columnState = rememberTrackColumnState(TrackListPage.CLOUD_KUGOU, showAdded = false)
-    val shouldLoadMore by remember(state.hasMore, state.isLoadingMore, query) {
+    val shouldLoadMore by remember(state.hasMore, state.isLoadingMore, state.loadMoreError, query) {
         derivedStateOf {
-            if (query.isNotBlank()) return@derivedStateOf false
+            if (query.isNotBlank() || state.loadMoreError != null) return@derivedStateOf false
             val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
             state.hasMore && !state.isLoadingMore && lastVisible >= (listState.layoutInfo.totalItemsCount - 4).coerceAtLeast(0)
         }
@@ -469,7 +478,8 @@ private fun KugouCloudSongList(
                     modifier = Modifier.padding(horizontal = 16.dp)
                         .then(if (LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier),
                     actions = trackActions,
-                    columns = columnState
+                    columns = columnState,
+                    checkAvailability = false
                 )
             }
             if (state.isLoadingMore) {
@@ -477,6 +487,11 @@ private fun KugouCloudSongList(
                     Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = DesktopColors.Accent, modifier = Modifier.size(20.dp))
                     }
+                }
+            }
+            if (query.isBlank()) {
+                state.loadMoreError?.let { message ->
+                    item(key = "load_more_error") { LoadMoreError(message, holder::loadMore) }
                 }
             }
             if (shown.isEmpty()) {
@@ -656,7 +671,7 @@ private fun CloudSongList(
         onToggleLike = { songId, like ->
             scope.launch {
                 songActions.likes.likeSong(songId, like).collect { result ->
-                    result.onFailure { navigator.showMessage(AppI18n.current.home.dailyActionFailed) }
+                    result.onFailure { navigator.showMessage(it.toUserMessage(DesktopResourceProvider())) }
                 }
             }
         },
@@ -691,6 +706,11 @@ private fun CloudSongList(
             }
         },
         directDownloadLevel = CLOUD_ORIGINAL_LEVEL,
+        resolveCommentRequest = { track ->
+            val song = songsByTrack[track] ?: return@rememberTrackActions null
+            if (song.isUnmatched || song.playSongId <= 0L) null
+            else SongCommentRequests.fromTrack(track)
+        },
         extraMenuItems = { track, dismiss ->
             val song = songsByTrack[track]
             if (song != null) {
@@ -879,7 +899,8 @@ private fun CloudSongList(
                         .then(if (LocalUiMotion.current.enabled) Modifier.animateItem() else Modifier),
                     actions = trackActions,
                     addedAtText = row.song.addedAtText,
-                    columns = columnState
+                    columns = columnState,
+                    checkAvailability = false
                 )
             }
             if (shown.isEmpty()) {

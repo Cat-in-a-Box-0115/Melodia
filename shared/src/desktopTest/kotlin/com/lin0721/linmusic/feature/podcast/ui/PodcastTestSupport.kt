@@ -11,6 +11,7 @@ import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.feature.podcast.data.PodcastRepository
+import com.lin0721.linmusic.feature.podcast.data.RADIO_PROGRAM_PAGE_SIZE
 import com.lin0721.linmusic.feature.podcast.domain.PodcastCategory
 import com.lin0721.linmusic.feature.podcast.domain.PodcastCategoryGroup
 import com.lin0721.linmusic.feature.podcast.domain.PodcastPage
@@ -30,9 +31,12 @@ class InMemoryPreferencesStore : DataStore<Preferences> {
     override val data: Flow<Preferences> = state
 
     override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
-        val updated = transform(state.value)
-        state.value = updated
-        return updated
+        // 不同线程同时写入时，直接覆盖会丢掉其中一次
+        while (true) {
+            val current = state.value
+            val updated = transform(current)
+            if (state.compareAndSet(current, updated)) return updated
+        }
     }
 }
 
@@ -46,13 +50,14 @@ class FakePlaybackController : PlaybackController {
         val items: List<QueueItem>,
         val startIndex: Int,
         val playContext: String?,
-        val startPositionMs: Long
+        val startPositionMs: Long,
+        val source: PlaySource? = null
     )
 
     val queueCalls = mutableListOf<QueueCall>()
 
     override val isPlaying: StateFlow<Boolean> = MutableStateFlow(false)
-    override val playWhenReady: StateFlow<Boolean> = MutableStateFlow(false)
+    override val playWhenReady = MutableStateFlow(false)
     override val nowPlaying: StateFlow<NowPlaying?> = MutableStateFlow(null)
     override val currentPosition: StateFlow<Long> = MutableStateFlow(0L)
     override val duration: StateFlow<Long> = MutableStateFlow(0L)
@@ -62,7 +67,7 @@ class FakePlaybackController : PlaybackController {
     val mutableQueueItem = MutableStateFlow<QueueItem?>(null)
 
     override val playContext: StateFlow<String?> = mutablePlayContext
-    override val playSource: StateFlow<PlaySource?> = MutableStateFlow(null)
+    override val playSource = MutableStateFlow<PlaySource?>(null)
     override val currentIndex: StateFlow<Int> = MutableStateFlow(0)
     override val playMode: StateFlow<PlayMode> = MutableStateFlow(PlayMode.LIST_LOOP)
     override val queue: StateFlow<List<QueueItem>> = MutableStateFlow(emptyList())
@@ -79,7 +84,7 @@ class FakePlaybackController : PlaybackController {
         source: PlaySource?,
         startPositionMs: Long
     ) {
-        queueCalls += QueueCall(items, startIndex, playContext, startPositionMs)
+        queueCalls += QueueCall(items, startIndex, playContext, startPositionMs, source)
     }
 
     override fun playAudio(
@@ -120,7 +125,10 @@ class FakePlaybackController : PlaybackController {
     override fun rotatePlayMode() = Unit
     override fun pause() = Unit
     override fun resume() = Unit
-    override fun togglePlayPause() = Unit
+    var togglePlayPauseCalls = 0
+    override fun togglePlayPause() {
+        togglePlayPauseCalls++
+    }
     override fun seekTo(positionMs: Long) = Unit
     override fun reloadCurrentTrack() = Unit
     override fun setSleepTimer(minutes: Int) = Unit
@@ -155,6 +163,11 @@ class FakePodcastRepository : PodcastRepository {
     var setSubscribed: suspend (Long, Boolean) -> Result<Unit> = { _, _ -> Result.success(Unit) }
     var radioPrograms: suspend (Long, Int, Boolean) -> Result<List<PodcastProgram>> =
         { _, _, _ -> Result.success(emptyList()) }
+    // 需要自定 hasMore 时使用，默认按是否取满一页推断
+    var radioProgramPages: suspend (Long, Int, Boolean) -> Result<PodcastPage<PodcastProgram>> =
+        { radioId, offset, asc ->
+            radioPrograms(radioId, offset, asc).map { PodcastPage(it, it.size >= RADIO_PROGRAM_PAGE_SIZE) }
+        }
 
     fun count(prefix: String): Int = calls.count { it.startsWith(prefix) }
 
@@ -183,7 +196,7 @@ class FakePodcastRepository : PodcastRepository {
         record("subscribe:$radioId:$subscribe") { setSubscribed(radioId, subscribe) }
 
     override fun getRadioPrograms(radioId: Long, offset: Int, asc: Boolean) =
-        record("programs:$radioId:$offset:$asc") { radioPrograms(radioId, offset, asc) }
+        record("programs:$radioId:$offset:$asc") { radioProgramPages(radioId, offset, asc) }
 
     private fun <T> record(call: String, block: suspend () -> Result<T>): Flow<Result<T>> = flow {
         calls += call

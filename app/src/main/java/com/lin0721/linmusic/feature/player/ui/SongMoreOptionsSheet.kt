@@ -3,7 +3,6 @@ package com.lin0721.linmusic.feature.player.ui
 import android.content.Intent
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
@@ -33,6 +32,7 @@ import com.lin0721.linmusic.core.ui.components.CoverPlaceholder
 import com.lin0721.linmusic.core.ui.components.MelodiaDragHandle
 import com.lin0721.linmusic.core.ui.components.MelodiaOutlinedButton
 import com.lin0721.linmusic.core.ui.components.MelodiaSwitch
+import com.lin0721.linmusic.core.ui.components.SongVipBadgeTag
 import com.lin0721.linmusic.core.ui.components.ToastManager
 import com.lin0721.linmusic.core.ui.theme.BottomSheetShape
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
@@ -41,9 +41,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.window.Dialog
-import com.lin0721.linmusic.core.model.DOWNLOAD_QUALITY_LEVELS
+import com.lin0721.linmusic.core.model.PlatformQualityOptions
+import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.i18n.S
-import com.lin0721.linmusic.core.model.getQualityDisplayName
 import com.lin0721.linmusic.core.model.qualityRank
 import com.lin0721.linmusic.core.plugin.LocalPluginCommands
 import com.lin0721.linmusic.core.plugin.PluginMenuLocation
@@ -65,6 +65,7 @@ import com.lin0721.linmusic.core.ui.icons.Share
 import com.lin0721.linmusic.core.ui.icons.Album
 import com.lin0721.linmusic.core.ui.icons.Clock
 import com.lin0721.linmusic.core.ui.icons.Group
+import com.lin0721.linmusic.core.ui.icons.OpenInFull
 import com.lin0721.linmusic.core.ui.icons.Sparkle
 import com.lin0721.linmusic.core.ui.icons.Tune
 import com.lin0721.linmusic.core.ui.icons.Video
@@ -79,6 +80,7 @@ fun SongMoreOptionsSheet(
     isLiked: Boolean,
     sleepTimerRemaining: Long,
     currentQuality: String,
+    qualityPlatform: MusicPlatform = MusicPlatform.NETEASE,
     // 本地歌曲未匹配到云端：没有网易 songId，依赖云端数据的操作全部隐藏
     isLocalOnly: Boolean,
     isExternal: Boolean = false,
@@ -91,6 +93,11 @@ fun SongMoreOptionsSheet(
     askDownloadQuality: Boolean = true,
     showMiniLyric: Boolean = true,
     onToggleMiniLyric: (Boolean) -> Unit,
+    showFillScreenToggle: Boolean = false,
+    fillPlayerFirstScreen: Boolean = false,
+    onToggleFillPlayerFirstScreen: (Boolean) -> Unit = {},
+    showLyricsCardTranslation: Boolean = true,
+    onToggleLyricsCardTranslation: (Boolean) -> Unit = {},
     mvBackgroundEnabled: Boolean = false,
     onToggleMvBackground: (Boolean) -> Unit = {},
     onToggleLike: () -> Unit,
@@ -111,6 +118,7 @@ fun SongMoreOptionsSheet(
     songId: Long? = null,
     isPersonalFm: Boolean = false,
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    showFmModeOption: Boolean = true,
     onPersonalFmModeClick: () -> Unit = {},
     onDisablePersonalFm: () -> Unit = {}
 ) {
@@ -256,8 +264,8 @@ fun SongMoreOptionsSheet(
             }
 
             // 4. 心动模式：开=以当前歌曲为种子开启，关=恢复开启前的队列
-            // 本地歌曲无法作为种子开启，但已处于心动模式时仍保留关闭入口
-            if (!isPodcast && (!isLocalOnly || isIntelligence)) {
+            // 本地与外部平台歌曲无法作为种子开启，但已处于心动模式时仍保留关闭入口
+            if (!isPodcast && ((!isLocalOnly && !isExternal) || isIntelligence)) {
                 OptionRow(
                     icon = MelodiaIcons.Sparkle,
                     text = if (isIntelligence) coreStrings.disableHeartMode else coreStrings.enableHeartMode,
@@ -272,17 +280,19 @@ fun SongMoreOptionsSheet(
             }
 
             if (isPersonalFm) {
-                OptionRow(
-                    icon = MelodiaIcons.Radio,
-                    text = coreStrings.switchFmModeItem(queueStrings.fmModeName(personalFmMode)),
-                    onClick = {
-                        scope.launch {
-                            sheetState.hide()
-                            onDismiss()
-                            onPersonalFmModeClick()
+                if (showFmModeOption) {
+                    OptionRow(
+                        icon = MelodiaIcons.Radio,
+                        text = coreStrings.switchFmModeItem(queueStrings.fmModeName(personalFmMode)),
+                        onClick = {
+                            scope.launch {
+                                sheetState.hide()
+                                onDismiss()
+                                onPersonalFmModeClick()
+                            }
                         }
-                    }
-                )
+                    )
+                }
                 OptionRow(
                     icon = MelodiaIcons.Close,
                     text = queueStrings.exitPersonalFm,
@@ -362,7 +372,7 @@ fun SongMoreOptionsSheet(
                 OptionRow(
                     icon = MelodiaIcons.Download,
                     text = if (isPodcast) coreStrings.downloadEpisode else commonStrings.download,
-                    subtitle = if (directDownload) coreStrings.defaultQualitySubtitle(getQualityDisplayName(defaultDownloadQuality)) else null,
+                    subtitle = if (directDownload) coreStrings.defaultQualitySubtitle(PlatformQualityOptions.displayName(qualityPlatform, defaultDownloadQuality)) else null,
                     onClick = {
                         scope.launch {
                             sheetState.hide()
@@ -424,31 +434,20 @@ fun SongMoreOptionsSheet(
                         )
                         Spacer(modifier = Modifier.width(16.dp))
                         Text(
-                            text = audioStrings.currentQualityLabel(getQualityDisplayName(currentQuality)),
+                            text = audioStrings.currentQualityLabel(PlatformQualityOptions.displayName(qualityPlatform, currentQuality)),
                             color = MelodiaColors.TextPrimary,
                             fontSize = 15.sp,
                             modifier = Modifier.weight(1f)
                         )
-                        // VIP Tag
                         if (qualityRank(currentQuality) >= qualityRank("lossless")) {
-                            Box(
-                                modifier = Modifier
-                                    .border(1.dp, MelodiaColors.Accent, RoundedCornerShape(4.dp))
-                                    .padding(horizontal = 6.dp, vertical = 1.dp)
-                            ) {
-                                Text(
-                                    text = "VIP",
-                                    color = MelodiaColors.AccentText,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            SongVipBadgeTag()
                         }
                     }
 
                     if (showQualityDialog) {
                         val qualitySheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-                        val qualities = DOWNLOAD_QUALITY_LEVELS.map { it to getQualityDisplayName(it) }
+                        val qualities = PlatformQualityOptions.optionsFor(qualityPlatform)
+                            .map { it to PlatformQualityOptions.displayName(qualityPlatform, it) }
                         ModalBottomSheet(
                             onDismissRequest = { showQualityDialog = false },
                             sheetState = qualitySheetState,
@@ -590,7 +589,65 @@ fun SongMoreOptionsSheet(
                     )
                 }
 
-                // 11. MV 背景开关
+                // 播放页撑满首屏开关（播客也显示，平板面板及全部卡片隐藏时不显示）
+                if (showFillScreenToggle) Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleFillPlayerFirstScreen(!fillPlayerFirstScreen) }
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = MelodiaIcons.OpenInFull,
+                        contentDescription = null,
+                        tint = MelodiaColors.TextPrimary.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = coreStrings.fillPlayerFirstScreenToggle,
+                        color = MelodiaColors.TextPrimary,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MelodiaSwitch(
+                        checked = fillPlayerFirstScreen,
+                        onCheckedChange = onToggleFillPlayerFirstScreen
+                    )
+                }
+
+                // 11. 歌词卡片显示翻译开关
+                if (!isPodcast) Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onToggleLyricsCardTranslation(!showLyricsCardTranslation) }
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = MelodiaIcons.Subtitles,
+                        contentDescription = null,
+                        tint = MelodiaColors.TextPrimary.copy(alpha = 0.7f),
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(16.dp))
+                    Text(
+                        text = coreStrings.lyricsCardShowTranslation,
+                        color = MelodiaColors.TextPrimary,
+                        fontSize = 15.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MelodiaSwitch(
+                        checked = showLyricsCardTranslation,
+                        onCheckedChange = onToggleLyricsCardTranslation
+                    )
+                }
+
+                // 12. MV 背景开关
                 if (!isPodcast) Row(
                     modifier = Modifier
                         .fillMaxWidth()

@@ -41,9 +41,13 @@ fun FullPlayerSheets(
     coverUrl: String,
     sleepTimerRemaining: Long,
     activeQuality: String,
+    qualityPlatform: com.lin0721.linmusic.core.source.MusicPlatform = com.lin0721.linmusic.core.source.MusicPlatform.NETEASE,
     defaultDownloadQuality: String = "lossless",
     askDownloadQuality: Boolean = true,
     showMiniLyric: Boolean = true,
+    showFillScreenToggle: Boolean = false,
+    fillPlayerFirstScreen: Boolean = false,
+    showLyricsCardTranslation: Boolean = true,
     mvBackgroundEnabled: Boolean = false,
     isPodcast: Boolean = false,
     podcastProgress: Map<Long, PodcastProgressEntry> = emptyMap(),
@@ -55,10 +59,13 @@ fun FullPlayerSheets(
     onSpeedSelected: (Float) -> Unit = {},
     onSpeedDismiss: () -> Unit = {},
     personalFmMode: PersonalFmMode = PersonalFmMode.DEFAULT,
+    personalFmModes: List<PersonalFmMode> = emptyList(),
     showPersonalFmModeSheet: Boolean = false,
     qualityDetail: PlaybackQualityDisplay? = null,
     onQualityDetailDismiss: () -> Unit = {},
     onToggleMiniLyric: (Boolean) -> Unit = {},
+    onToggleFillPlayerFirstScreen: (Boolean) -> Unit = {},
+    onToggleLyricsCardTranslation: (Boolean) -> Unit = {},
     onToggleMvBackground: (Boolean) -> Unit = {},
     onPlayAtIndex: (Int) -> Unit,
     onRemoveSong: (Long) -> Boolean,
@@ -117,6 +124,7 @@ fun FullPlayerSheets(
             onDisableRoaming = onDisableRoaming,
             onDisableIntelligence = onDisableIntelligence,
             personalFmMode = personalFmMode,
+            showFmMode = personalFmModes.isNotEmpty(),
             onDisablePersonalFm = onDisablePersonalFm,
             onPersonalFmModeClick = onPersonalFmModeClick,
             onShowTimerClick = onShowTimerClick,
@@ -131,7 +139,7 @@ fun FullPlayerSheets(
     )
 
     if (showMoreOptionsSheet) {
-        val albumName = songState.songDetail?.al?.name ?: songState.songWiki?.album ?: S.player.core.unknownAlbum
+        val albumName = songState.resolvedAlbumName.ifBlank { S.player.core.unknownAlbum }
         val currentSongId = songState.songDetail?.id
         SongMoreOptionsSheet(
             title = title,
@@ -141,6 +149,7 @@ fun FullPlayerSheets(
             isLiked = songState.isLiked,
             sleepTimerRemaining = sleepTimerRemaining,
             currentQuality = activeQuality,
+            qualityPlatform = qualityPlatform,
             isLocalOnly = songState.isLocalOnly,
             isExternal = songState.isExternal,
             isCloudSong = isCloudSong,
@@ -152,6 +161,11 @@ fun FullPlayerSheets(
             askDownloadQuality = askDownloadQuality,
             showMiniLyric = showMiniLyric,
             onToggleMiniLyric = onToggleMiniLyric,
+            showFillScreenToggle = showFillScreenToggle,
+            fillPlayerFirstScreen = fillPlayerFirstScreen,
+            onToggleFillPlayerFirstScreen = onToggleFillPlayerFirstScreen,
+            showLyricsCardTranslation = showLyricsCardTranslation,
+            onToggleLyricsCardTranslation = onToggleLyricsCardTranslation,
             mvBackgroundEnabled = mvBackgroundEnabled,
             onToggleMvBackground = onToggleMvBackground,
             onToggleLike = onToggleLike,
@@ -171,6 +185,7 @@ fun FullPlayerSheets(
             onListenTogetherClick = { listenTogetherRequested = true },
             isPersonalFm = playContext == PlaybackController.CONTEXT_PERSONAL_FM,
             personalFmMode = personalFmMode,
+            showFmModeOption = personalFmModes.isNotEmpty(),
             onPersonalFmModeClick = onPersonalFmModeClick,
             onDisablePersonalFm = onDisablePersonalFm
         )
@@ -202,8 +217,9 @@ fun FullPlayerSheets(
         )
     }
 
-    if (showPersonalFmModeSheet) {
+    if (showPersonalFmModeSheet && personalFmModes.isNotEmpty()) {
         PersonalFmModeSheet(
+            modes = personalFmModes,
             currentMode = personalFmMode,
             onSelectMode = onSelectPersonalFmMode,
             onDismiss = onPersonalFmModeDismiss

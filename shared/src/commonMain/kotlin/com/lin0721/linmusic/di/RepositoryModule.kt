@@ -3,6 +3,7 @@ package com.lin0721.linmusic.di
 import com.lin0721.linmusic.core.plugin.ExtensionRegistry
 import com.lin0721.linmusic.core.plugin.PluginContent
 import com.lin0721.linmusic.core.plugin.PluginAwarePlaylistRepository
+import com.lin0721.linmusic.core.aiguide.AiGuideTrackInfoProvider
 import com.lin0721.linmusic.core.auth.AccountSwitcher
 import com.lin0721.linmusic.core.auth.AuthRepository
 import com.lin0721.linmusic.core.auth.AuthRepositoryImpl
@@ -20,8 +21,13 @@ import com.lin0721.linmusic.core.dislike.DislikeCache
 import com.lin0721.linmusic.core.offline.OfflinePlayability
 import com.lin0721.linmusic.core.player.data.PlaybackApi
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.songavailability.SongAvailabilityCache
+import com.lin0721.linmusic.core.songavailability.fetchSongPrivileges
+import com.lin0721.linmusic.core.songavailability.statusById
+import com.lin0721.linmusic.core.source.MusicPlatform
+import com.lin0721.linmusic.core.auth.UserPreferences
 import com.lin0721.linmusic.core.songquality.SongQualityCache
-import com.lin0721.linmusic.core.songquality.fetchSongMaxQuality
+import com.lin0721.linmusic.core.songquality.maxQualityById
 import com.lin0721.linmusic.core.playlistmutation.PlaylistMutationBus
 import com.lin0721.linmusic.core.songlike.LoadLikedSongIdsUseCase
 import com.lin0721.linmusic.feature.create.data.CreateRepository
@@ -32,8 +38,10 @@ import com.lin0721.linmusic.feature.podcast.ui.PodcastPlayerController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import com.lin0721.linmusic.core.platform.ExternalBrowsablePlatforms
 import com.lin0721.linmusic.core.platform.toUnified
 import com.lin0721.linmusic.feature.music.data.MusicRepository
 import com.lin0721.linmusic.feature.music.data.MusicRepositoryImpl
@@ -46,16 +54,20 @@ import com.lin0721.linmusic.feature.message.data.MessageRepository
 import com.lin0721.linmusic.feature.message.data.MessageRepositoryImpl
 import com.lin0721.linmusic.feature.message.ui.PrivateConversationPreviewStore
 import com.lin0721.linmusic.feature.message.ui.PrivateUnreadMonitor
+import com.lin0721.linmusic.feature.playlist.domain.PlaylistQueueLoader
 import com.lin0721.linmusic.feature.profile.data.ProfileRepository
 import com.lin0721.linmusic.feature.profile.data.ProfileRepositoryImpl
 import com.lin0721.linmusic.core.comment.data.CommentRepository
 import com.lin0721.linmusic.core.comment.data.CommentRepositoryImpl
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import com.lin0721.linmusic.core.player.data.PlaybackRepositoryImpl
+import com.lin0721.linmusic.core.player.equalizer.EqualizerRepository
 import com.lin0721.linmusic.core.songlike.SongLikeRepository
 import com.lin0721.linmusic.core.songlike.SongLikeRepositoryImpl
 import com.lin0721.linmusic.core.comment.data.QQAwareCommentRepository
-import com.lin0721.linmusic.core.source.QQCommentApi
+import com.lin0721.linmusic.core.comment.domain.SongCommentController
+import com.lin0721.linmusic.core.platform.PlatformEnablement
+import com.lin0721.linmusic.core.qq.QqCommentService
 import com.lin0721.linmusic.core.playlistexternal.ExternalSongLikes
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.userartist.UserArtistRepository
@@ -69,7 +81,10 @@ import com.lin0721.linmusic.feature.listendata.data.ListenDataRepositoryImpl
 import com.lin0721.linmusic.feature.newworks.data.NewWorksRepository
 import com.lin0721.linmusic.feature.newworks.data.NewWorksRepositoryImpl
 import com.lin0721.linmusic.feature.player.data.PlayerRepository
+import com.lin0721.linmusic.feature.player.data.AiGuideTrackInfoProviderImpl
 import com.lin0721.linmusic.feature.player.data.PlayerRepositoryImpl
+import com.lin0721.linmusic.feature.player.domain.CurrentTrackWorkSource
+import com.lin0721.linmusic.feature.playlist.data.AlbumWorkRepository
 import com.lin0721.linmusic.feature.playlist.data.PlaylistRepository
 import com.lin0721.linmusic.feature.playlist.domain.CreatePlaylistAndAddSongUseCase
 import com.lin0721.linmusic.feature.playlist.domain.CollectionActionsDelegate
@@ -92,6 +107,7 @@ import com.lin0721.linmusic.feature.search.data.SearchRepository
 import com.lin0721.linmusic.feature.search.data.SearchRepositoryImpl
 import com.lin0721.linmusic.feature.search.data.SearchNeteaseSongLookup
 import com.lin0721.linmusic.core.source.NeteaseSongLookup
+import org.koin.core.qualifier.named
 import org.koin.core.module.dsl.bind
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
@@ -142,27 +158,51 @@ val repositoryModule = module {
             dataStore = getOrNull(org.koin.core.qualifier.named(com.lin0721.linmusic.core.preferences.PreferencesStores.STYLE_COVER))
         )
     }
+    // 平台歌单分类封面缓存，与曲风共用存储，靠前缀区分
+    ExternalBrowsablePlatforms.forEach { platform ->
+        single(named(platform.name)) {
+            com.lin0721.linmusic.feature.music.data.StyleCoverCache(
+                dataStore = getOrNull(named(com.lin0721.linmusic.core.preferences.PreferencesStores.STYLE_COVER)),
+                keyPrefix = "tag_${platform.key}_"
+            )
+        }
+    }
+    single { PlaylistQueueLoader(get(), getOrNull()) }
     singleOf(::PodcastRepositoryImpl) { bind<PodcastRepository>() }
     // 播放器里的播客订阅状态，迷你条与全屏播放页共用，随进程存活
     single { PodcastPlayerController(CoroutineScope(SupervisorJob() + Dispatchers.Main), get(), get(), get(), get(), getOrNull()) }
+
+    // 歌曲版权可用性内存缓存，供列表行置灰补查，随进程存活
+    single(createdAtStart = true) {
+        val api = get<PlaybackApi>()
+        val onlineState = getOrNull<com.lin0721.linmusic.core.network.OnlineStateProvider>()
+        SongAvailabilityCache(
+            fetcher = { ids -> fetchSongPrivileges(api, ids).statusById() },
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            online = onlineState?.online ?: MutableStateFlow(true),
+            accountChanges = get<UserPreferences>().activeAccountsByPlatform.map { it[MusicPlatform.NETEASE]?.uid }
+        )
+    }
 
     // 歌曲列表最高音质徽标的补查缓存，两端列表共用，随进程存活；启动时加载持久化缓存
     single(createdAtStart = true) {
         val api = get<PlaybackApi>()
         val onlineState = getOrNull<com.lin0721.linmusic.core.network.OnlineStateProvider>()
         val settingsPreferences = get<SettingsPreferences>()
+        val availabilityCache = get<SongAvailabilityCache>()
         SongQualityCache(
             enabledFlow = settingsPreferences.showSongMaxQuality,
-            fetcher = { ids -> fetchSongMaxQuality(api, ids) },
+            fetcher = { ids ->
+                val epoch = availabilityCache.accountEpoch
+                val privileges = fetchSongPrivileges(api, ids)
+                availabilityCache.seed(privileges.statusById(), epoch)
+                privileges.maxQualityById()
+            },
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
             dataStore = getOrNull(org.koin.core.qualifier.named(com.lin0721.linmusic.core.preferences.PreferencesStores.SONG_QUALITY)),
             isOnline = { onlineState?.isOnline() ?: true },
             platformFetcher = { platform, ids ->
-                val enabled = if (platform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU) {
-                    settingsPreferences.kugouPlatformEnabled.first()
-                } else {
-                    true
-                }
+                val enabled = getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()?.isEnabled(platform) ?: true
                 val router = getOrNull<com.lin0721.linmusic.core.player.PlatformPlaybackRouter>()
                 if (enabled && router != null && router.supports(platform)) {
                     router.getQualityLevels(ids)
@@ -228,7 +268,20 @@ val repositoryModule = module {
 
     // 评论数据仓储（core/comment 共享能力），外部平台歌曲的评论线程分流到 QQ 音乐
     single { CommentRepositoryImpl(get()) }
-    single<CommentRepository> { QQAwareCommentRepository(get<CommentRepositoryImpl>(), QQCommentApi()) }
+    single<CommentRepository> { QQAwareCommentRepository(get<CommentRepositoryImpl>(), get<QqCommentService>()) }
+
+    // 全局单曲评论控制器（Android 与桌面端共用，独立于播放器与歌单控制器）
+    single {
+        SongCommentController(
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Main),
+            commentRepository = get(),
+            resourceProvider = get(),
+            userPreferences = get(),
+            qqSongIdResolver = get(),
+            platformCommentRouter = getOrNull(),
+            platformEnablement = getOrNull() ?: PlatformEnablement.AlwaysEnabled
+        )
+    }
 
     // 歌曲红心数据仓储（core/songlike 共享能力，按当前主平台隔离）
     single {
@@ -246,8 +299,34 @@ val repositoryModule = module {
                         getOrNull<PlayerRepository>()?.getSongDetail(id)?.firstOrNull()?.getOrNull()?.toUnified()
                     }
             },
-            isKugouEnabled = { getOrNull<SettingsPreferences>()?.kugouPlatformEnabled?.first() ?: true },
-            playlistContentStoreProvider = { getOrNull<PlaylistContentStore>() }
+            isKugouEnabled = {
+                getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()
+                    ?.isEnabled(com.lin0721.linmusic.core.source.MusicPlatform.KUGOU) ?: true
+            },
+            playlistContentStoreProvider = { getOrNull<PlaylistContentStore>() },
+            qqLikeService = getOrNull(),
+            isQqEnabled = {
+                getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()
+                    ?.isEnabled(com.lin0721.linmusic.core.source.MusicPlatform.QQ) ?: true
+            },
+            onKugouTrackLikeChanged = { track, liked ->
+                val controller = getOrNull<PlaybackController>()
+                val current = controller?.currentQueueItem?.value
+                val inKugouFm = controller?.playContext?.value == PlaybackController.CONTEXT_PERSONAL_FM &&
+                    current?.effectivePlatform == com.lin0721.linmusic.core.source.MusicPlatform.KUGOU &&
+                    current.effectiveTrackId == track.id
+                if (inKugouFm) {
+                    val playedSeconds = (controller.currentPosition.value / 1000L).coerceAtLeast(0L)
+                    getOrNull<com.lin0721.linmusic.core.platform.repository.PlatformDiscoverRouter>()
+                        ?.markFmSongLiked(
+                            platform = com.lin0721.linmusic.core.source.MusicPlatform.KUGOU,
+                            track = track,
+                            liked = liked,
+                            playedSeconds = playedSeconds
+                        )?.firstOrNull()
+                        ?.getOrThrow()
+                }
+            }
         )
     }
     single<SongLikeRepository> { get<SongLikeRepositoryImpl>() }
@@ -265,6 +344,8 @@ val repositoryModule = module {
 
     // 歌单/专辑数据仓储（feature/playlist）
     singleOf(::PlaylistRepositoryImpl)
+    single { AlbumWorkRepository(playlistApi = get(), offline = get()) }
+    single { CurrentTrackWorkSource(playbackController = get(), playerRepository = get(), albumWorkRepository = get()) }
     single { ExtensionRegistry() }
     single { PluginContent(get()) }
     single<PlaylistRepository> { PluginAwarePlaylistRepository(get<PlaylistRepositoryImpl>(), get()) }
@@ -328,6 +409,7 @@ val repositoryModule = module {
     single {
         PlaybackRepositoryImpl(
             apiService = get(),
+            cloudApi = get(),
             settingsPreferences = get(),
             userPreferences = get(),
             userPlaylistRepository = get(),
@@ -342,6 +424,7 @@ val repositoryModule = module {
 
     // 播放器详情页数据仓储（feature/player：歌曲详情/百科）
     singleOf(::PlayerRepositoryImpl) { bind<PlayerRepository>() }
+    single<AiGuideTrackInfoProvider> { AiGuideTrackInfoProviderImpl(get(), get(), get()) }
 
     // 个人信息/等级/签到数据仓储（feature/settings）
     singleOf(::SettingsRepositoryImpl) { bind<SettingsRepository>() }
@@ -372,7 +455,10 @@ val repositoryModule = module {
             playbackControllerProvider = { getOrNull<PlaybackController>() },
             metadataCache = getOrNull(),
             platformSessionRegistry = getOrNull(),
-            isKugouEnabled = { getOrNull<SettingsPreferences>()?.kugouPlatformEnabled?.first() ?: true },
+            isPlatformEnabled = { platform ->
+                getOrNull<com.lin0721.linmusic.core.platform.PlatformEnablement>()
+                    ?.isEnabled(platform) ?: true
+            },
             ensureKugouModeSynced = { getOrNull<com.lin0721.linmusic.core.kugou.KugouConfig>()?.ensureModeSynced() }
         )
     }
@@ -414,8 +500,10 @@ val repositoryModule = module {
             playbackRepository = getOrNull<PlaybackRepository>() ?: get<PlaybackRepositoryImpl>(),
             playlistRepository = get(),
             artistRepository = get(),
-            kugouPlaybackService = getOrNull()
+            kugouPlaybackService = getOrNull(),
+            qqCgiClient = getOrNull()
         )
     }
     single { SongLinkRequests() }
+    single { EqualizerRepository(settingsPreferences = get()) }
 }

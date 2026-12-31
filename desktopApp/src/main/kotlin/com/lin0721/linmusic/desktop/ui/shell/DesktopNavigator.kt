@@ -2,9 +2,11 @@ package com.lin0721.linmusic.desktop.ui.shell
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
+import com.lin0721.linmusic.core.comment.domain.SongCommentRequest
 import com.lin0721.linmusic.core.model.Track
 import com.lin0721.linmusic.core.player.QueueSourceDestination
 import com.lin0721.linmusic.core.deeplink.SongLinkTarget
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
 import com.lin0721.linmusic.core.share.ShareCardKind
 import com.lin0721.linmusic.core.share.ShareCollectionKind
 import com.lin0721.linmusic.core.source.MusicPlatform
@@ -19,6 +21,11 @@ class DesktopNavigator(
     val isLoggedIn: Boolean,
     val isKugouLoggedIn: Boolean = false,
     val isKugouEnabled: Boolean = false,
+    val enabledPlatforms: Set<MusicPlatform> = if (isKugouEnabled) setOf(MusicPlatform.NETEASE, MusicPlatform.KUGOU) else setOf(MusicPlatform.NETEASE),
+    val loggedInPlatforms: Set<MusicPlatform> = buildSet {
+        if (isLoggedIn) add(MusicPlatform.NETEASE)
+        if (isKugouLoggedIn) add(MusicPlatform.KUGOU)
+    },
     val browsePlatform: MusicPlatform = MusicPlatform.NETEASE,
     val openArtist: (id: Long, name: String) -> Unit,
     val openArtistEntity: (entityId: String, name: String) -> Unit = { _, _ -> },
@@ -33,8 +40,9 @@ class DesktopNavigator(
     val openPodcastCategory: (id: Long, name: String) -> Unit,
     val openLogin: () -> Unit,
     val openKugouLogin: () -> Unit = {},
-    // 下载音质跟随播放音质设置
-    val downloadLevel: String,
+    val openPlatformLogin: (MusicPlatform) -> Unit = { platform ->
+        if (platform == MusicPlatform.NETEASE) openLogin() else openKugouLogin()
+    },
     // 新建歌单对话框里隐私开关的初始值
     val defaultPlaylistPrivate: Boolean,
     // 指定下载音质，供需要先选音质的入口使用
@@ -44,6 +52,7 @@ class DesktopNavigator(
     // 在右侧栏打开（或关闭已打开的）歌单评论
     val toggleCommentsPanel: (CommentsHost) -> Unit,
     val isCommentsPanelOpen: (CommentsHost) -> Boolean,
+    val openSongComments: (SongCommentRequest) -> Unit = {},
     // 为当前播放的歌曲打开分享卡片
     val openShareCard: (ShareCardKind) -> Unit,
     // 为指定歌曲打开分享卡片
@@ -58,10 +67,14 @@ class DesktopNavigator(
     val openLocalPlaylist: (id: Long, name: String) -> Unit = { _, _ -> },
     val openHome: () -> Unit = {},
     val openDailyRecommend: () -> Unit = {},
-    val openCoverPreview: (url: String?, title: String, sourceBounds: CoverPreviewBounds?) -> Unit = { _, _, _ -> }
+    val openCoverPreview: (url: String?, title: String, sourceBounds: CoverPreviewBounds?) -> Unit = { _, _, _ -> },
+    val openSettings: (category: String?) -> Unit = {}
 ) {
     val isListenTogetherOpen: Boolean get() = checkListenTogetherOpen()
-    val hasCloudAccount: Boolean get() = isLoggedIn || (isKugouEnabled && isKugouLoggedIn)
+    fun isPlatformReady(platform: MusicPlatform): Boolean =
+        platform in enabledPlatforms && platform in loggedInPlatforms
+    val hasCloudAccount: Boolean
+        get() = isLoggedIn || (enabledPlatforms intersect loggedInPlatforms).any { it.usesPlatformRepository }
 }
 
 val LocalDesktopNavigator = compositionLocalOf<DesktopNavigator> {

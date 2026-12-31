@@ -11,6 +11,7 @@ import com.lin0721.linmusic.core.network.OnlineStateProvider
 import com.lin0721.linmusic.core.playlistexternal.PlaylistCoverMeta
 import com.lin0721.linmusic.core.playlistexternal.PlaylistCoverResolver
 import com.lin0721.linmusic.core.playlistexternal.PlaylistExternalTrackStore
+import com.lin0721.linmusic.core.platform.AccountId
 import com.lin0721.linmusic.core.platform.AlbumId
 import com.lin0721.linmusic.core.platform.PlaylistId
 import com.lin0721.linmusic.core.platform.UnifiedArtist
@@ -35,17 +36,22 @@ import java.util.concurrent.ConcurrentHashMap
 @Serializable
 sealed interface PlaylistContentKey {
     val diskSuffix: String
+    val platform: MusicPlatform
 
     @Serializable
     data class Playlist(val playlistId: PlaylistId) : PlaylistContentKey {
         override val diskSuffix: String
             get() = "playlist_${playlistId.canonical}"
+        override val platform: MusicPlatform
+            get() = playlistId.platform
     }
 
     @Serializable
     data class Album(val albumId: AlbumId) : PlaylistContentKey {
         override val diskSuffix: String
             get() = "album_${albumId.canonical}"
+        override val platform: MusicPlatform
+            get() = albumId.platform
     }
 }
 
@@ -87,6 +93,15 @@ internal fun buildPlaylistEntityIdMaps(
     return artistIds to albumIds
 }
 
+// 旧版缓存的曲目没有译名，合并后仍须以远端为准
+private fun List<Track>.withTranslationsFrom(remote: List<Track>): List<Track> {
+    val remoteById = remote.associateBy { it.id }
+    return map { track ->
+        val tns = remoteById[track.id]?.tns
+        if (tns == null || tns == track.tns) track else track.copy(tns = tns)
+    }
+}
+
 // 刷新结果按曲目 ID 增量合并：保留未变曲目的原对象引用与已分页加载的曲目详情
 internal fun mergePlaylistContent(old: PlaylistContent, new: PlaylistContent): PlaylistContent {
     if (new.platform == MusicPlatform.NETEASE && !new.isAlbum) {
@@ -101,13 +116,19 @@ internal fun mergePlaylistContent(old: PlaylistContent, new: PlaylistContent): P
             merged.orderedIds.mapNotNull { merged.loadedItems[it] }
         } else {
             mergeOrderedByKey(old.detail.tracks, new.detail.tracks) { it.id }
-        }
+        }.withTranslationsFrom(new.detail.tracks)
         return new.copy(detail = new.detail.copy(tracks = mergedTracks))
     }
 
     if (new.platform == MusicPlatform.NETEASE && new.isAlbum) {
         val mergedTracks = mergeOrderedByKey(old.detail.tracks, new.detail.tracks) { it.id }
+            .withTranslationsFrom(new.detail.tracks)
         return new.copy(detail = new.detail.copy(tracks = mergedTracks))
+    }
+
+    // 平台歌单刷新时只返回首页，曲目与下一页游标须一并重置，避免残留已删曲目或游标错位
+    if (!new.isAlbum) {
+        return new
     }
 
     val mergedUnified = mergeOrderedByKey(old.unifiedTracks, new.unifiedTracks) { it.id }
@@ -139,10 +160,19 @@ class PlaylistContentStore(
     private val externalTrackStore: PlaylistExternalTrackStore? = null
 ) {
     private val likedNeteasePlaylistIds = ConcurrentHashMap<Long, Long>()
+    // 刷新或标脏时递增，丢弃此前发出的旧分页结果
+    private val refreshGenerations = ConcurrentHashMap<PlaylistContentKey, Long>()
+
+    fun contentGenerationOf(key: PlaylistContentKey): Long = refreshGenerations[key] ?: 0L
+
+    private fun bumpGeneration(key: PlaylistContentKey) {
+        refreshGenerations.compute(key) { _, prev -> (prev ?: 0L) + 1L }
+    }
 
     private val store = KeyedStore(
         serializer = PlaylistContent.serializer(),
         diskKey = { key -> "playlist_content_${key.diskSuffix}" },
+        diskScope = { key -> accountCacheScope(key.platform, activeAccountIdOf(key.platform)) },
         fetcher = ::fetchContent,
         merge = ::mergePlaylistContent,
         metadataCache = metadataCache,
@@ -158,15 +188,22 @@ class PlaylistContentStore(
 
     fun observe(key: PlaylistContentKey): StateFlow<Snapshot<PlaylistContent>> = store.observe(key)
 
+    // 读取失败时按游客处理，不影响歌单加载
+    private suspend fun activeAccountIdOf(platform: MusicPlatform): AccountId? =
+        runCatchingCancellable { userPreferences?.activeAccountOf(platform)?.first()?.accountId }.getOrNull()
+
     suspend fun refresh(key: PlaylistContentKey, force: Boolean = false): Result<PlaylistContent> =
         store.refresh(key, force = force)
 
     fun markDirty(key: PlaylistContentKey) {
+        bumpGeneration(key)
         store.markDirty(key)
     }
 
     fun markPlaylistDirty(playlistId: PlaylistId) {
-        store.markDirty(PlaylistContentKey.Playlist(playlistId))
+        val key = PlaylistContentKey.Playlist(playlistId)
+        bumpGeneration(key)
+        store.markDirty(key)
         libraryListStoreProvider?.invoke()?.onPlaylistMarkedDirty(playlistId)
     }
 
@@ -278,6 +315,49 @@ class PlaylistContentStore(
         }
     }
 
+    fun appendLoadedPlatformTracks(
+        playlistId: PlaylistId,
+        expectedCursor: String,
+        loadedTracks: List<UnifiedTrack>,
+        totalCount: Int,
+        nextPageCursor: String?,
+        expectedGeneration: Long? = null
+    ): Boolean {
+        if (playlistId.platform == MusicPlatform.NETEASE) return false
+        val key = PlaylistContentKey.Playlist(playlistId)
+        var applied = false
+        store.updateIfPresent(key) { content ->
+            val currentPlaylist = content.unifiedPlaylist ?: return@updateIfPresent content
+            if (expectedGeneration != null && contentGenerationOf(key) != expectedGeneration) {
+                return@updateIfPresent content
+            }
+            if (currentPlaylist.nextPageCursor != expectedCursor) {
+                return@updateIfPresent content
+            }
+            val existingIds = content.unifiedTracks.mapTo(HashSet()) { it.id }
+            val fresh = loadedTracks.filter { existingIds.add(it.id) }
+            val mergedUnified = content.unifiedTracks + fresh
+            val resolvedCount = maxOf(currentPlaylist.trackCount, totalCount, mergedUnified.size)
+            val updatedPlaylist = currentPlaylist.copy(
+                tracks = mergedUnified,
+                trackCount = resolvedCount,
+                trackIds = mergedUnified.map { it.id },
+                nextPageCursor = nextPageCursor,
+                pagingInitialized = true
+            )
+            val (artistIds, albumIds) = buildPlaylistEntityIdMaps(mergedUnified, updatedPlaylist.artists)
+            applied = true
+            content.copy(
+                detail = updatedPlaylist.toDisplayPlaylistDetail(),
+                unifiedPlaylist = updatedPlaylist,
+                unifiedTracks = mergedUnified,
+                artistEntityIds = content.artistEntityIds + artistIds,
+                albumEntityIds = content.albumEntityIds + albumIds
+            )
+        }
+        return applied
+    }
+
     fun updateNeteaseMetadata(
         playlistId: Long,
         name: String? = null,
@@ -386,6 +466,15 @@ class PlaylistContentStore(
         libraryListStoreProvider?.invoke()?.onKugouSongLikeChanged(likedPlaylistId)
     }
 
+    // 先按增量修正歌曲数，保存弹窗随即可见，再标脏以服务端数据为准
+    fun onQqSongLikeChanged(likedPlaylistId: PlaylistId, trackCountDelta: Int) {
+        libraryListStoreProvider?.invoke()?.onPlaylistTracksChanged(
+            playlistId = likedPlaylistId,
+            trackCountDelta = trackCountDelta
+        )
+        markPlaylistDirty(likedPlaylistId)
+    }
+
     private suspend fun fetchContent(key: PlaylistContentKey): Result<PlaylistContent> {
         return when (key) {
             is PlaylistContentKey.Playlist -> fetchPlaylist(key)
@@ -417,6 +506,7 @@ class PlaylistContentStore(
         val router = platformPlaylistRouter
             ?: return Result.failure(IllegalStateException("歌单服务不可用"))
         return router.getPlaylistDetail(pid).first().map { unifiedPlaylist ->
+            bumpGeneration(key)
             val (artistIds, albumIds) = buildPlaylistEntityIdMaps(unifiedPlaylist.tracks, unifiedPlaylist.artists)
             PlaylistContent(
                 key = key,

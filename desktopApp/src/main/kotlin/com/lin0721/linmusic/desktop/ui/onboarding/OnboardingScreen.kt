@@ -78,6 +78,8 @@ fun WindowScope.OnboardingScreen(
     isMaximized: Boolean,
     onLoginNetease: () -> Unit,
     onLoginKugou: () -> Unit,
+    onLoginQq: () -> Unit = {},
+    qqPlatformEnabled: Boolean = false,
     onEnterLocal: () -> Unit,
     onMinimize: () -> Unit,
     onToggleMaximize: () -> Unit,
@@ -214,6 +216,9 @@ fun WindowScope.OnboardingScreen(
                     } else {
                         OnboardingPill(navStrings.onboardingLoginNetease, MusicPlatform.NETEASE, solid = true, onClick = onLoginNetease)
                         OnboardingPill(navStrings.onboardingLoginKugou, MusicPlatform.KUGOU, solid = false, onClick = onLoginKugou)
+                        if (qqPlatformEnabled) {
+                            OnboardingPill(navStrings.onboardingLoginQq, MusicPlatform.QQ, solid = false, onClick = onLoginQq)
+                        }
                         TextButton(navStrings.onboardingBack) { showPlatformStep = false }
                     }
                 }
@@ -307,7 +312,7 @@ private fun CoverCollage(coverUrls: List<String>, modifier: Modifier) {
 @Composable
 private fun CollageTile(url: String?, index: Int, size: Dp) {
     if (url != null) {
-        Cover(url, size, shape = RoundedCornerShape(6.dp), requestSize = 75.dp)
+        Cover(url, size, shape = RoundedCornerShape(6.dp), requestSize = 150.dp)
     } else {
         val (start, end) = FallbackGradients[index % FallbackGradients.size]
         Spacer(

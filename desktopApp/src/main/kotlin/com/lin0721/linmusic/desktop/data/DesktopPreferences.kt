@@ -38,9 +38,11 @@ data class DesktopStartupSnapshot(
     val renderBackend: RenderBackend = RenderBackend.AUTO,
     val libraryMode: LibraryMode = LibraryMode.DEFAULT,
     val libraryViewMode: LibraryViewMode = LibraryViewMode.LIST,
+    val libraryExpandedViewMode: LibraryViewMode = LibraryViewMode.LIST,
     val libraryWidthDp: Float? = null,
     val nowPlayingWidthDp: Float? = null,
-    val useSystemTitleBar: Boolean = false
+    val useSystemTitleBar: Boolean = false,
+    val forceTransparentWindows: Boolean = false
 )
 
 // 桌面端独有设置；快捷键以 “动作=修饰键:键码” 分号拼接存储，空值表示用户已清除该键
@@ -57,6 +59,7 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
         private val KEY_NOW_PLAYING_OPEN = booleanPreferencesKey("now_playing_panel_open")
         private val KEY_LIBRARY_MODE = stringPreferencesKey("library_mode")
         private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        private val KEY_LIBRARY_EXPANDED_VIEW_MODE = stringPreferencesKey("library_expanded_view_mode")
         private val KEY_LIBRARY_WIDTH = floatPreferencesKey("library_width")
         private val KEY_NOW_PLAYING_WIDTH = floatPreferencesKey("now_playing_width")
         private val KEY_AUDIO_DEVICE = stringPreferencesKey("audio_device")
@@ -93,6 +96,7 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
         private val KEY_LIBRARY_SHORTCUTS = stringPreferencesKey("library_shortcuts")
         private val KEY_TITLE_BAR_LAYOUT = stringPreferencesKey("title_bar_layout")
         private val KEY_USE_SYSTEM_TITLE_BAR = booleanPreferencesKey("use_system_title_bar")
+        private val KEY_FORCE_TRANSPARENT_WINDOWS = booleanPreferencesKey("force_transparent_windows")
         private val KEY_TRACK_COLUMNS = TrackListPage.entries.associateWith {
             stringPreferencesKey("track_columns_${it.name.lowercase()}")
         }
@@ -201,7 +205,8 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
     val hotkeys: Flow<Map<HotkeyAction, HotkeyCombo?>> = dataStore.data.map { prefs ->
         val saved = parseHotkeys(prefs[KEY_HOTKEYS].orEmpty())
         HotkeyAction.entries.associateWith { action ->
-            if (saved.containsKey(action)) saved[action] else HotkeyCombo.defaults[action]
+            // 新增动作的默认键可能已被用户配给其他动作
+            if (saved.containsKey(action)) saved[action] else HotkeyCombo.defaults[action]?.takeIf { it !in saved.values }
         }
     }.distinctUntilChanged()
 
@@ -214,11 +219,17 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
     val useSystemTitleBar: Flow<Boolean> =
         dataStore.data.map { it[KEY_USE_SYSTEM_TITLE_BAR] ?: false }.distinctUntilChanged()
 
+    val forceTransparentWindows: Flow<Boolean> =
+        dataStore.data.map { it[KEY_FORCE_TRANSPARENT_WINDOWS] ?: false }.distinctUntilChanged()
+
     val nowPlayingPanelOpen: Flow<Boolean> = dataStore.data.map { it[KEY_NOW_PLAYING_OPEN] ?: true }.distinctUntilChanged()
 
     val libraryMode: Flow<LibraryMode> = dataStore.data.map(::parseLibraryMode).distinctUntilChanged()
 
     val libraryViewMode: Flow<LibraryViewMode> = dataStore.data.map(::parseLibraryViewMode).distinctUntilChanged()
+
+    val libraryExpandedViewMode: Flow<LibraryViewMode> =
+        dataStore.data.map(::parseLibraryExpandedViewMode).distinctUntilChanged()
 
     val libraryShortcuts: Flow<List<LibraryShortcutSetting>> =
         dataStore.data.map { LibraryShortcutLayout.decode(it[KEY_LIBRARY_SHORTCUTS]) }.distinctUntilChanged()
@@ -307,6 +318,10 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { it[KEY_USE_SYSTEM_TITLE_BAR] = enabled }
     }
 
+    suspend fun saveForceTransparentWindows(enabled: Boolean) {
+        dataStore.edit { it[KEY_FORCE_TRANSPARENT_WINDOWS] = enabled }
+    }
+
     suspend fun saveRenderBackend(backend: RenderBackend) {
         dataStore.edit { it[KEY_RENDER_BACKEND] = backend.name }
     }
@@ -320,7 +335,17 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
     }
 
     suspend fun saveLibraryViewMode(mode: LibraryViewMode) {
-        dataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = mode.name }
+        dataStore.edit { prefs ->
+            // 展开态 key 尚未落盘时先固化旧的默认有效值，避免修改默认态牵动展开态
+            if (prefs[KEY_LIBRARY_EXPANDED_VIEW_MODE] == null) {
+                prefs[KEY_LIBRARY_EXPANDED_VIEW_MODE] = parseLibraryViewMode(prefs).name
+            }
+            prefs[KEY_LIBRARY_VIEW_MODE] = mode.name
+        }
+    }
+
+    suspend fun saveLibraryExpandedViewMode(mode: LibraryViewMode) {
+        dataStore.edit { it[KEY_LIBRARY_EXPANDED_VIEW_MODE] = mode.name }
     }
 
     suspend fun saveLibraryWidth(widthDp: Float) {
@@ -345,9 +370,11 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
             renderBackend = RenderBackend.fromName(prefs[KEY_RENDER_BACKEND]),
             libraryMode = parseLibraryMode(prefs),
             libraryViewMode = parseLibraryViewMode(prefs),
+            libraryExpandedViewMode = parseLibraryExpandedViewMode(prefs),
             libraryWidthDp = prefs[KEY_LIBRARY_WIDTH],
             nowPlayingWidthDp = prefs[KEY_NOW_PLAYING_WIDTH],
-            useSystemTitleBar = prefs[KEY_USE_SYSTEM_TITLE_BAR] ?: false
+            useSystemTitleBar = prefs[KEY_USE_SYSTEM_TITLE_BAR] ?: false,
+            forceTransparentWindows = prefs[KEY_FORCE_TRANSPARENT_WINDOWS] ?: false
         )
     }
 
@@ -357,7 +384,13 @@ class DesktopPreferences(private val dataStore: DataStore<Preferences>) {
         prefs[KEY_LIBRARY_MODE]?.let { name -> LibraryMode.entries.firstOrNull { it.name == name } } ?: LibraryMode.DEFAULT
 
     private fun parseLibraryViewMode(prefs: Preferences): LibraryViewMode =
-        prefs[KEY_LIBRARY_VIEW_MODE]?.let { name -> LibraryViewMode.entries.firstOrNull { it.name == name } } ?: LibraryViewMode.LIST
+        prefs[KEY_LIBRARY_VIEW_MODE]?.let(::parseViewModeOrNull) ?: LibraryViewMode.LIST
+
+    private fun parseLibraryExpandedViewMode(prefs: Preferences): LibraryViewMode =
+        prefs[KEY_LIBRARY_EXPANDED_VIEW_MODE]?.let(::parseViewModeOrNull) ?: parseLibraryViewMode(prefs)
+
+    private fun parseViewModeOrNull(name: String): LibraryViewMode? =
+        LibraryViewMode.entries.firstOrNull { it.name == name }
 
     private fun parseSavedWindow(prefs: Preferences): SavedWindow = SavedWindow(
         bounds = prefs[KEY_WINDOW_BOUNDS]?.let(WindowBounds::decode),

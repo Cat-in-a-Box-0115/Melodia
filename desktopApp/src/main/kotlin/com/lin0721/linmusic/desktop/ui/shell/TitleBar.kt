@@ -123,6 +123,7 @@ import com.lin0721.linmusic.core.ui.icons.Check
 import com.lin0721.linmusic.core.ui.icons.Close
 import com.lin0721.linmusic.core.ui.icons.Download
 import com.lin0721.linmusic.core.ui.icons.Drag
+import com.lin0721.linmusic.core.ui.icons.Insights
 import com.lin0721.linmusic.core.ui.icons.Remove
 import com.lin0721.linmusic.core.ui.icons.ChevronLeft
 import com.lin0721.linmusic.core.ui.icons.ChevronRight
@@ -230,10 +231,13 @@ internal fun WindowScope.TitleBar(
     onLogoutAccount: (AccountId) -> Unit,
     canOpenProfile: Boolean,
     canOpenRecent: Boolean,
+    canOpenCloud: Boolean,
+    enabledPlatforms: Set<MusicPlatform>,
     isLocalMode: Boolean = false,
     onEnterLocalMode: () -> Unit = {},
     hideMessagesButton: Boolean = false,
     onProfileClick: () -> Unit,
+    onListenDataClick: () -> Unit,
     onRecentClick: () -> Unit,
     onCloudClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -505,9 +509,12 @@ internal fun WindowScope.TitleBar(
                     onLogoutAccount = onLogoutAccount,
                     canOpenProfile = canOpenProfile,
                     canOpenRecent = canOpenRecent,
+                    canOpenCloud = canOpenCloud,
+                    enabledPlatforms = enabledPlatforms,
                     isLocalMode = isLocalMode,
                     onEnterLocalMode = onEnterLocalMode,
                     onProfileClick = onProfileClick,
+                    onListenDataClick = onListenDataClick,
                     onRecentClick = onRecentClick,
                     onCloudClick = onCloudClick,
                     onSettingsClick = onSettingsClick,
@@ -1013,9 +1020,12 @@ private fun AvatarMenu(
     onLogoutAccount: (AccountId) -> Unit,
     canOpenProfile: Boolean,
     canOpenRecent: Boolean,
+    canOpenCloud: Boolean,
+    enabledPlatforms: Set<MusicPlatform>,
     isLocalMode: Boolean,
     onEnterLocalMode: () -> Unit,
     onProfileClick: () -> Unit,
+    onListenDataClick: () -> Unit,
     onRecentClick: () -> Unit,
     onCloudClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -1097,14 +1107,26 @@ private fun AvatarMenu(
                     },
                     leading = { PlatformBrandDot(MusicPlatform.NETEASE, 10.dp) }
                 )
-                SimpleMenuItem(
-                    text = nav.onboardingLoginKugou,
-                    onClick = {
-                        expanded = false
-                        onAddAccount(MusicPlatform.KUGOU)
-                    },
-                    leading = { PlatformBrandDot(MusicPlatform.KUGOU, 10.dp) }
-                )
+                if (MusicPlatform.KUGOU in enabledPlatforms) {
+                    SimpleMenuItem(
+                        text = nav.onboardingLoginKugou,
+                        onClick = {
+                            expanded = false
+                            onAddAccount(MusicPlatform.KUGOU)
+                        },
+                        leading = { PlatformBrandDot(MusicPlatform.KUGOU, 10.dp) }
+                    )
+                }
+                if (MusicPlatform.QQ in enabledPlatforms) {
+                    SimpleMenuItem(
+                        text = nav.onboardingLoginQq,
+                        onClick = {
+                            expanded = false
+                            onAddAccount(MusicPlatform.QQ)
+                        },
+                        leading = { PlatformBrandDot(MusicPlatform.QQ, 10.dp) }
+                    )
+                }
             } else if (addablePlatforms.isEmpty()) {
                 MenuItem(
                     text = desktop.addAccountLimitReached,
@@ -1129,10 +1151,16 @@ private fun AvatarMenu(
 
             MenuDivider()
             if (canOpenRecent) {
+                AvatarMenuItem(MelodiaIcons.Insights, nav.sidebarListenData) {
+                    expanded = false
+                    onListenDataClick()
+                }
                 AvatarMenuItem(MelodiaIcons.History, nav.sidebarRecentPlay) {
                     expanded = false
                     onRecentClick()
                 }
+            }
+            if (canOpenCloud) {
                 AvatarMenuItem(MelodiaIcons.Cloud, strings.cloud.title) {
                     expanded = false
                     onCloudClick()

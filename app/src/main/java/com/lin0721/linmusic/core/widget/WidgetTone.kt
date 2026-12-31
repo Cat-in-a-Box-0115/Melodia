@@ -11,8 +11,6 @@ import com.lin0721.linmusic.core.ui.theme.darken
 import com.lin0721.linmusic.core.ui.theme.extractBackdropPaletteFromUrl
 import com.lin0721.linmusic.core.ui.theme.immersiveColors
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -35,6 +33,7 @@ internal object WidgetColors {
     val Faint = Color.White.copy(alpha = 0.5f)
     val Track = Color.White.copy(alpha = 0.25f)
     val Chip = Color.White.copy(alpha = 0.18f)
+    val Divider = Color.White.copy(alpha = 0.16f)
 }
 
 // 浅色封面按播放页的中调明度压制，保证白字可读
@@ -53,8 +52,6 @@ internal suspend fun loadTone(context: Context, mediaId: String, coverUrl: Strin
     val palette = withContext(Dispatchers.Default) {
         withTimeoutOrNull(EXTRACT_TIMEOUT_MS) { extractBackdropPaletteFromUrl(context, coverUrl) }
     }
-    // 取色内部会吞掉取消异常
-    currentCoroutineContext().ensureActive()
     if (palette == null || palette == FallbackBackdropPalette) return FallbackWidgetTone
     PaletteMemoryCache.put(mediaId, palette)
     return toneOf(palette)

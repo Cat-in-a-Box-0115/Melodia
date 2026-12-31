@@ -129,22 +129,31 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease \
-            -PreleaseVersionName=${{ needs.version.outputs.name }} \
-            -PreleaseVersionCode=${{ needs.version.outputs.code }} \
-            --no-daemon
+          mkdir -p dist
+          # 每次打包会清空输出目录，逐个架构复制出来
+          for ABI in arm64-v8a armeabi-v7a; do
+            ./gradlew :app:assembleRelease \
+              -PreleaseAbi="$ABI" \
+              -PreleaseVersionName=${{ needs.version.outputs.name }} \
+              -PreleaseVersionCode=${{ needs.version.outputs.code }} \
+              --no-daemon
+            cp app/build/outputs/apk/release/*.apk dist/
+          done
+          ls -l dist
 
       # 四项签名 secret 缺任一项时 build.gradle.kts 会静默退回 debug 签名
       - name: 校验正式签名生效
         run: |
-          APK=app/build/outputs/apk/release/Melodia-v${{ needs.version.outputs.name }}-release.apk
           APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -type d | sort -V | tail -1)/apksigner
-          DN=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate DN')
-          echo "$DN"
-          if echo "$DN" | grep -qi "Android Debug"; then
-            echo "检测到 debug 签名，说明 RELEASE_* 四项 secret 未正确注入，已终止发布" >&2
-            exit 1
-          fi
+          PREFIX=dist/Melodia-v${{ needs.version.outputs.name }}
+          for APK in "$PREFIX-release.apk" "$PREFIX-armeabi-v7a-release.apk"; do
+            DN=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate DN')
+            echo "$APK $DN"
+            if echo "$DN" | grep -qi "Android Debug"; then
+              echo "检测到 debug 签名，说明 RELEASE_* 四项 secret 未正确注入，已终止发布" >&2
+              exit 1
+            fi
+          done
 
       - name: 清理 keystore
         if: always()
@@ -154,7 +163,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android
-          path: app/build/outputs/apk/release/Melodia-v${{ needs.version.outputs.name }}-release.apk
+          path: dist/*.apk
           retention-days: 7
 
   # windows-latest 自带 CMake、VS 2022（编 SMTC 桥接 DLL 与安装/卸载程序）与 WiX 3（打内嵌的 MSI）
@@ -185,6 +194,11 @@ jobs:
             -PrequireSmtc=true \
             -PrequireUninstaller=true \
             --no-daemon
+
+      # jpackage 的具体报错只写在日志文件里
+      - name: 输出 jpackage 日志
+        if: failure()
+        run: find desktopApp/build/compose/logs -name '*.txt' -print -exec cat {} \; || true
 
       - name: 整理安装包
         run: |
@@ -226,12 +240,14 @@ jobs:
       - name: 安装构建与打包依赖
         run: |
           apt-get update
+          # libegl1 供 arm64 的 Skiko 加载
           apt-get install -y --no-install-recommends \
             ca-certificates curl git xz-utils tar gzip file \
             fakeroot binutils dpkg-dev \
             build-essential pkg-config ninja-build python3 python3-pip nasm \
             libssl-dev libass-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            libx11-6 libxext6 libxi6 libxrender1 libxtst6 libfreetype6 libfontconfig1 libasound2
+            libx11-6 libxext6 libxi6 libxrender1 libxtst6 libfreetype6 libfontconfig1 libasound2 \
+            libegl1 xvfb xauth
           rm -rf /var/lib/apt/lists/*
           # 22.04 自带 meson 0.61 低于 mpv 要求的 0.62
           pip3 install --no-cache-dir meson==1.4.1
@@ -259,9 +275,13 @@ jobs:
         run: bash packaging/linux/build-libmpv.sh .cache/libmpv
 
       - name: 构建 deb 与 release 分发目录
+        env:
+          # jpackage 会改写文件时间，由 dpkg-deb 统一为 AOT 缓存记录的时间
+          SOURCE_DATE_EPOCH: 1577836800
         run: |
-          # 按需配置跳过 :app，容器里没有 Android SDK 与 NDK
-          ./gradlew :desktopApp:packageReleaseDeb :desktopApp:createReleaseDistributable \
+          # 按需配置跳过 :app，容器里没有 Android SDK 与 NDK；生成 AOT 缓存要启动应用，需要图形环境与 libmpv
+          LD_LIBRARY_PATH="$PWD/.cache/libmpv" xvfb-run -a \
+            ./gradlew :desktopApp:packageReleaseDeb :desktopApp:createReleaseDistributable \
             -PreleaseVersionName=${{ needs.version.outputs.name }} \
             --configure-on-demand \
             --no-daemon
@@ -293,6 +313,10 @@ jobs:
             "$OUT/app/Melodia" \
             .cache/libmpv \
             "${{ matrix.appimage_arch }}" \
+            "dist/Melodia-v${VERSION}-linux-${ARCH}.AppImage"
+
+          bash packaging/linux/verify-aot.sh \
+            "dist/Melodia-v${VERSION}-linux-${ARCH}.deb" \
             "dist/Melodia-v${VERSION}-linux-${ARCH}.AppImage"
 
           ls -lh dist
@@ -336,8 +360,71 @@ jobs:
           path: dist/PKGBUILD
           retention-days: 7
 
+  # 两个架构各用原生 runner 构建，libmpv 与桥接库按本机架构准备
+  macos:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 配置 JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: 配置 Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: 构建 release 分发目录
+        run: |
+          ./gradlew :desktopApp:createReleaseDistributable \
+            -PreleaseVersionName=${{ needs.version.outputs.name }} \
+            --configure-on-demand \
+            --no-daemon
+
+      # 没有开发者证书，整个 App 做 ad-hoc 签名后自行生成 dmg
+      - name: 签名并生成 dmg
+        run: |
+          APP="desktopApp/build/compose/binaries/main-release/app/Melodia.app"
+          if [ ! -d "$APP" ]; then
+            echo "未找到 $APP" >&2
+            exit 1
+          fi
+          # 运行时的许可证文件是只读的，用户执行 xattr 解除隔离时会报权限错误
+          chmod -R u+w "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          STAGE="$RUNNER_TEMP/dmg"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE" dist
+          # 保留文件时间，AOT 缓存按它校验
+          cp -Rp "$APP" "$STAGE/"
+          JAVA_TOOL_OPTIONS="-XX:AOTMode=on" "$STAGE/Melodia.app/Contents/MacOS/Melodia" --aot-probe
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname Melodia -srcfolder "$STAGE" -ov -format UDZO \
+            "dist/Melodia-v${{ needs.version.outputs.name }}-macos-${{ matrix.arch }}.dmg"
+          ls -lh dist
+
+      - name: 上传 macOS 安装包
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
   publish:
-    needs: [version, android, desktop, linux, aur-pkgbuild]
+    needs: [version, android, desktop, linux, macos, aur-pkgbuild]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
@@ -430,10 +517,14 @@ jobs:
                 fi
               done
             done
+            # 应用内更新弹窗按纯文本显示正文，不用 Markdown 链接
+            echo "⭐ 如果 Melodia 对你有用，欢迎点个 Star 支持：https://github.com/${{ github.repository }}"
+            echo ""
             echo "## 📥 安装说明"
             echo ""
             echo "### 📱 Android"
             echo "- Android 8.0 及以上，下载 \`Melodia-v${{ needs.version.outputs.name }}-release.apk\` 安装"
+            echo "- 仅支持 32 位的设备（部分旧手机、手表、电视盒子）下载 \`Melodia-v${{ needs.version.outputs.name }}-armeabi-v7a-release.apk\`"
             echo ""
             echo "### 💻 桌面端"
             echo "- **Windows**（10 及以上 64 位）：提供安装程序（setup.exe）与免安装 zip"
@@ -443,6 +534,8 @@ jobs:
             echo "  - Ubuntu 24.04 / Debian 12 及以上可下载 \`.deb\` 安装（依赖系统 \`libmpv2\`）"
             echo "  - Ubuntu 22.04 及其他发行版可下载 \`.AppImage\` 直接运行（内置精简 \`libmpv.so.2\`）"
             echo "  - Arch Linux 可使用附件中的 \`PKGBUILD\` 安装（\`melodia-bin\`）"
+            echo "- **macOS**（12 及以上）：Apple Silicon 下载 \`macos-arm64.dmg\`，Intel 下载 \`macos-x64.dmg\`，拖入「应用程序」即可"
+            echo "  - 安装包未经 Apple 公证，首次打开被拦截时到「系统设置 → 隐私与安全性」点击「仍要打开」，或执行 \`xattr -dr com.apple.quarantine /Applications/Melodia.app\`"
             echo ""
             if [ -n "$CONTRIBUTORS" ]; then
               echo "## 👥 贡献者"

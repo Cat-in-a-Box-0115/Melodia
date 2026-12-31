@@ -1,21 +1,29 @@
 package com.lin0721.linmusic.core.player
 
 import com.lin0721.linmusic.core.auth.UserPreferences
+import com.lin0721.linmusic.core.kugou.runCatchingCancellable
 import com.lin0721.linmusic.core.log.AppLogger
 import com.lin0721.linmusic.core.model.Track
+import com.lin0721.linmusic.core.platform.PlatformEnablement
 import com.lin0721.linmusic.core.platform.UnifiedTrack
+import com.lin0721.linmusic.core.platform.usesPlatformRepository
+import com.lin0721.linmusic.core.platform.repository.PersonalFmFeedback
 import com.lin0721.linmusic.core.platform.repository.PlatformDiscoverRepository
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.source.MusicPlatform
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlin.concurrent.Volatile
 
@@ -29,7 +37,8 @@ class PersonalFmController(
     private val queue: PlaybackQueue,
     private val stateStore: PlaybackStateStore,
     private val userPreferences: UserPreferences? = null,
-    private val discoverRepository: PlatformDiscoverRepository? = null
+    private val discoverRepository: PlatformDiscoverRepository? = null,
+    private val platformEnablement: PlatformEnablement = PlatformEnablement(settingsPreferences)
 ) {
 
     companion object {
@@ -38,11 +47,20 @@ class PersonalFmController(
         // 触发按进度兜底补全的剩余时间阈值
         private const val PREFETCH_THRESHOLD_MS = 15_000L
 
+        // 剩余不足 10 秒视为播完
+        private const val FINISHED_THRESHOLD_MS = 10_000L
+
         // 未播曲目少于该数时拉取下一批
         private const val MIN_UNPLAYED_ITEMS = 2
 
         private const val RECENT_FM_TRACK_LIMIT = 3
     }
+
+    private class TrackPlayProgress(
+        val item: QueueItem,
+        var playedMs: Long = 0L,
+        var finished: Boolean = false
+    )
 
     private val _currentMode = MutableStateFlow(PersonalFmMode.DEFAULT)
     val currentMode: StateFlow<PersonalFmMode> = _currentMode.asStateFlow()
@@ -50,9 +68,14 @@ class PersonalFmController(
     private val _currentPlatform = MutableStateFlow(MusicPlatform.NETEASE)
     val currentPlatform: StateFlow<MusicPlatform> = _currentPlatform.asStateFlow()
 
+    // 切平台时立刻取用，等异步读取会让第一首按旧模式播
+    private val savedModes = MutableStateFlow<Map<MusicPlatform, PersonalFmMode>>(emptyMap())
+
     private var fmJob: Job? = null
     private var saveModeJob: Job? = null
     private var lastTriggeredSongId = -1L
+    private var activeProgress: TrackPlayProgress? = null
+    private val reportedTrackIds = HashSet<String>()
 
     // 防止初始化异步读取首帧覆盖同步触发的模式/平台切换
     @Volatile
@@ -67,32 +90,44 @@ class PersonalFmController(
     val isPersonalFm: Boolean get() = queue.playContext.value == CONTEXT_PERSONAL_FM
 
     init {
-        scope.launch {
-            var isFirst = true
-            settingsPreferences.personalFmMode.collect { mode ->
-                modeInitialized = true
-                if (isFirst) {
-                    isFirst = false
-                    if (!userSwitchedMode) _currentMode.value = mode
-                } else {
-                    _currentMode.value = mode
+        PersonalFmMode.entries.map { it.platform }.distinct().forEach { platform ->
+            scope.launch {
+                settingsPreferences.personalFmModeOf(platform).collect { mode ->
+                    savedModes.update { it + (platform to mode) }
                 }
             }
+        }
+        scope.launch {
+            var isFirst = true
+            @OptIn(ExperimentalCoroutinesApi::class)
+            _currentPlatform
+                .flatMapLatest { platform -> settingsPreferences.personalFmModeOf(platform) }
+                .distinctUntilChanged()
+                .collect { mode ->
+                    modeInitialized = true
+                    if (isFirst) {
+                        isFirst = false
+                        if (!userSwitchedMode) _currentMode.value = mode
+                    } else {
+                        _currentMode.value = mode
+                    }
+                }
         }
         if (userPreferences != null) {
             scope.launch {
                 combine(
-                    userPreferences.currentPlatform,
-                    settingsPreferences.kugouPlatformEnabled
-                ) { browse, kugouEnabled ->
-                    val effective = if (browse == MusicPlatform.KUGOU && kugouEnabled && discoverRepository != null) {
-                        MusicPlatform.KUGOU
+                    platformEnablement.observeEffectivePlatform(userPreferences.currentPlatform),
+                    platformEnablement.observeEnabledPlatforms()
+                ) { effectiveBrowse, enabledPlatforms ->
+                    val effective = if (effectiveBrowse.usesPlatformRepository && discoverRepository != null) {
+                        effectiveBrowse
                     } else {
                         MusicPlatform.NETEASE
                     }
-                    effective to kugouEnabled
-                }.distinctUntilChanged().collect { (effective, kugouEnabled) ->
-                    if (!kugouEnabled && _currentPlatform.value == MusicPlatform.KUGOU) {
+                    effective to enabledPlatforms
+                }.distinctUntilChanged().collect { (effective, enabledPlatforms) ->
+                    val current = _currentPlatform.value
+                    if (current.usesPlatformRepository && current !in enabledPlatforms) {
                         if (isPersonalFm) {
                             switchPlatform(MusicPlatform.NETEASE)
                         } else {
@@ -105,8 +140,9 @@ class PersonalFmController(
             }
         } else {
             scope.launch {
-                settingsPreferences.kugouPlatformEnabled.distinctUntilChanged().collect { enabled ->
-                    if (!enabled && _currentPlatform.value == MusicPlatform.KUGOU) {
+                platformEnablement.observeEnabledPlatforms().collect { enabledPlatforms ->
+                    val current = _currentPlatform.value
+                    if (current.usesPlatformRepository && current !in enabledPlatforms) {
                         if (isPersonalFm) {
                             switchPlatform(MusicPlatform.NETEASE)
                         } else {
@@ -124,27 +160,72 @@ class PersonalFmController(
 
     fun setPlatform(platform: MusicPlatform) {
         userSwitchedPlatform = true
-        _currentPlatform.value = if (platform == MusicPlatform.KUGOU && discoverRepository != null) {
-            MusicPlatform.KUGOU
+        val target = if (platform.usesPlatformRepository && discoverRepository != null) {
+            platform
         } else {
             MusicPlatform.NETEASE
         }
+        _currentPlatform.value = target
+        if (_currentMode.value.platform != target) {
+            savedModes.value[target]?.let { _currentMode.value = it }
+        }
+    }
+
+    // 重启后接着放上次的 FM，平台跟队列里的歌走，否则会续上网易云的歌
+    fun onQueueRestored() {
+        if (!isPersonalFm || userSwitchedPlatform) return
+        queue.currentItem()?.let { setPlatform(it.effectivePlatform) }
     }
 
     // 首次进入 FM 时备份原队列，并强制切回列表循环（禁用单曲循环/随机）
     fun prepare() {
         if (!isPersonalFm) {
             queue.takeSnapshot()
+            activeProgress = null
+            reportedTrackIds.clear()
         }
         queue.setPlayMode(PlayMode.LIST_LOOP)
         stateStore.savePlayMode(PlayMode.LIST_LOOP)
         lastTriggeredSongId = -1L
     }
 
-    // 切歌起播时记录最近 FM 曲目，并检查余量，未播曲目不足 2 首则预取下一批
+    // 切歌起播时记录最近 FM 曲目，酷狗则先上报上一首播放情况，否则检查余量预取下一批
     fun prefetchOnPlay(songId: Long) {
         if (!isPersonalFm) return
         recordRecentFmFromQueue()
+        val currentItem = queue.currentItem()
+        val previous = activeProgress
+        val trackChanged = currentItem != null && previous?.item?.effectiveTrackId != currentItem.effectiveTrackId
+        if (trackChanged) activeProgress = TrackPlayProgress(item = currentItem)
+        val repo = discoverRepository
+        if (repo != null && previous != null && trackChanged &&
+            _currentPlatform.value == MusicPlatform.KUGOU &&
+            previous.item.effectivePlatform == MusicPlatform.KUGOU &&
+            reportedTrackIds.add(previous.item.effectiveTrackId.canonical)
+        ) {
+            val feedbackItem = previous.item
+            val feedback = PersonalFmFeedback(
+                track = UnifiedTrack(
+                    id = feedbackItem.effectiveTrackId,
+                    name = feedbackItem.title,
+                    kugouMeta = feedbackItem.kugouMeta
+                ),
+                playedSeconds = previous.playedMs / 1000L,
+                finished = previous.finished
+            )
+            val remainCount = queue.upcomingCount
+            // 上报单独跑，连续跳歌只取消续歌，不丢上一首的上报
+            val report = scope.async {
+                runCatchingCancellable {
+                    repo.reportPersonalFmPlay(MusicPlatform.KUGOU, resolveActiveMode(), feedback, remainCount)
+                        .first()
+                        .getOrThrow()
+                }
+            }
+            fmJob?.cancel()
+            fmJob = scope.launch { extendFromReport(report.await()) }
+            return
+        }
         if (queue.upcomingCount >= MIN_UNPLAYED_ITEMS) return
         if (fmJob?.isActive == true) return
         fmJob = scope.launch {
@@ -153,8 +234,20 @@ class PersonalFmController(
     }
 
     // 兜底续接：若前一次预取失败导致播到队尾，临近结束时再补拉一次
-    suspend fun onProgressTick(songId: Long, remainingMs: Long) {
+    suspend fun onProgressTick(songId: Long, remainingMs: Long, positionMs: Long = -1L) {
         if (!isPersonalFm) return
+        val progress = activeProgress
+        if (progress != null) {
+            val currentItem = queue.currentItem()
+            if (currentItem != null && currentItem.effectiveTrackId == progress.item.effectiveTrackId) {
+                if (positionMs > progress.playedMs) {
+                    progress.playedMs = positionMs
+                }
+                if (remainingMs in 0L until FINISHED_THRESHOLD_MS) {
+                    progress.finished = true
+                }
+            }
+        }
         if (queue.upcomingCount > 0) return
         if (remainingMs > PREFETCH_THRESHOLD_MS) return
         if (lastTriggeredSongId == songId) return
@@ -166,12 +259,14 @@ class PersonalFmController(
 
     // 切换 FM 模式：保存偏好，若当前在 FM 中则清掉未播曲目并按新模式重拉，当前曲不打断
     fun switchMode(newMode: PersonalFmMode) {
-        userSwitchedMode = true
-        _currentMode.value = newMode
         saveModeJob?.cancel()
         saveModeJob = scope.launch {
             settingsPreferences.savePersonalFmMode(newMode)
         }
+        // 其他平台的模式只存偏好，不影响正在放的 FM
+        if (newMode.platform != _currentPlatform.value) return
+        userSwitchedMode = true
+        _currentMode.value = newMode
         if (!isPersonalFm) return
         fmJob?.cancel()
         queue.clearUpcoming()
@@ -200,11 +295,11 @@ class PersonalFmController(
         mode: PersonalFmMode,
         platform: MusicPlatform
     ): Result<List<QueueItem>> {
-        val useKugou = platform == MusicPlatform.KUGOU &&
+        val usePlatformRepo = platform.usesPlatformRepository &&
             discoverRepository != null &&
-            settingsPreferences.kugouPlatformEnabled.first()
-        return if (useKugou) {
-            discoverRepository!!.getPersonalFmSongs(MusicPlatform.KUGOU, mode).first().map { list ->
+            platformEnablement.isEnabled(platform)
+        return if (usePlatformRepo) {
+            discoverRepository!!.getPersonalFmSongs(platform, mode).first().map { list ->
                 list.map(QueueItem::fromUnified).distinctBy { it.effectiveTrackId.canonical }
             }
         } else {
@@ -228,19 +323,25 @@ class PersonalFmController(
         if (!isPersonalFm) return
         val curIndex = queue.currentIndex.value
         val current = queue.currentItem() ?: return
+        // 被移除的歌不再上报 play 反馈
+        reportedTrackIds += current.effectiveTrackId.canonical
+        if (activeProgress?.item?.effectiveTrackId?.canonical == current.effectiveTrackId.canonical) {
+            activeProgress = null
+        }
 
         scope.launch {
-            if (current.effectivePlatform == MusicPlatform.KUGOU) {
+            val trackPlatform = current.effectivePlatform
+            if (trackPlatform.usesPlatformRepository) {
                 val repo = discoverRepository
-                if (repo != null && settingsPreferences.kugouPlatformEnabled.first()) {
+                if (repo != null && platformEnablement.isEnabled(trackPlatform)) {
                     val track = UnifiedTrack(
                         id = current.effectiveTrackId,
                         name = current.title,
                         kugouMeta = current.kugouMeta
                     )
-                    repo.trashFmSong(MusicPlatform.KUGOU, track, playedSeconds).collect { result ->
+                    repo.trashFmSong(trackPlatform, track, playedSeconds).collect { result ->
                         result.onFailure {
-                            AppLogger.w(TAG, "酷狗私人FM标记不喜欢失败 trackId=${current.effectiveTrackId.canonical}", it)
+                            AppLogger.w(TAG, "${trackPlatform.shortName}私人FM标记不喜欢失败 trackId=${current.effectiveTrackId.canonical}", it)
                         }
                     }
                 }
@@ -296,24 +397,46 @@ class PersonalFmController(
     }
 
     private suspend fun resolveActiveMode(): PersonalFmMode {
-        if (modeInitialized || userSwitchedMode) return _currentMode.value
-        val persisted = settingsPreferences.personalFmMode.first()
+        val platform = _currentPlatform.value
+        val current = _currentMode.value
+        if (current.platform == platform && (modeInitialized || userSwitchedMode)) return current
+        val persisted = settingsPreferences.personalFmModeOf(platform).first()
         modeInitialized = true
-        if (!userSwitchedMode) {
+        if (_currentPlatform.value != platform) return persisted
+        if (!userSwitchedMode || _currentMode.value.platform != platform) {
             _currentMode.value = persisted
         }
         return _currentMode.value
     }
 
-    private suspend fun resolveActivePlatform(): MusicPlatform {
-        val kugouEnabled = settingsPreferences.kugouPlatformEnabled.first()
-        if (!kugouEnabled || discoverRepository == null) {
-            if (_currentPlatform.value == MusicPlatform.KUGOU) {
-                _currentPlatform.value = MusicPlatform.NETEASE
+    private suspend fun extendFromReport(report: Result<List<UnifiedTrack>>) {
+        report
+            .onSuccess { tracks ->
+                if (!isPersonalFm) return
+                val picked = selectPersonalFmQueueItems(
+                    candidates = tracks.map(QueueItem::fromUnified),
+                    queued = queue.items.value
+                )
+                if (picked.isNotEmpty() && queue.extend(picked)) {
+                    stateStore.saveQueue(queue)
+                    recordRecentFmFromQueue()
+                }
             }
+            .onFailure { AppLogger.w(TAG, "酷狗私人FM上报播放情况失败，退回常规续歌", it) }
+        // 上报失败、没返回歌或全是重复时仍按余量续歌
+        if (isPersonalFm && queue.upcomingCount < MIN_UNPLAYED_ITEMS) {
+            fetchAndExtend(resolveActiveMode(), resolveActivePlatform())
+        }
+    }
+
+    private suspend fun resolveActivePlatform(): MusicPlatform {
+        val current = _currentPlatform.value
+        if (!current.usesPlatformRepository) return MusicPlatform.NETEASE
+        if (discoverRepository == null || !platformEnablement.isEnabled(current)) {
+            _currentPlatform.value = MusicPlatform.NETEASE
             return MusicPlatform.NETEASE
         }
-        return if (_currentPlatform.value == MusicPlatform.KUGOU) MusicPlatform.KUGOU else MusicPlatform.NETEASE
+        return current
     }
 
     private suspend fun fetchAndExtend(
@@ -350,7 +473,7 @@ class PersonalFmController(
         val curIdx = queue.currentIndex.value
         if (items.isEmpty() || curIdx !in items.indices) return
         val recent = items.drop(curIdx)
-            .filter { it.songId > 0L || it.effectivePlatform == MusicPlatform.KUGOU }
+            .filter { it.songId > 0L || it.effectivePlatform.usesPlatformRepository }
             .distinctBy { it.effectiveTrackId.canonical }
             .take(RECENT_FM_TRACK_LIMIT)
             .map { RecentFmTrack(songId = it.songId, coverUrl = it.coverUrl, title = it.title) }
@@ -378,7 +501,7 @@ internal fun selectPersonalFmQueueItems(
     val queuedCanonical = queued.mapTo(HashSet()) { it.effectiveTrackId.canonical }
     return candidates
         .filter {
-            (it.effectivePlatform == MusicPlatform.KUGOU || it.songId > 0L) &&
+            (it.effectivePlatform.usesPlatformRepository || it.songId > 0L) &&
                 it.effectiveTrackId.canonical !in queuedCanonical
         }
         .distinctBy { it.effectiveTrackId.canonical }

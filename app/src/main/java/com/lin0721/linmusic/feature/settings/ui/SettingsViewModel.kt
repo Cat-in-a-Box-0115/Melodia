@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lin0721.linmusic.BuildConfig
+import com.lin0721.linmusic.core.comment.BlockedCommenter
+import com.lin0721.linmusic.core.comment.CommentBlockList
 import com.lin0721.linmusic.core.player.CrossfadePolicy
 import com.lin0721.linmusic.core.player.domain.LyricFilterConfig
 import com.lin0721.linmusic.core.player.domain.LyricFilterRules
@@ -15,6 +17,8 @@ import com.lin0721.linmusic.core.preferences.NotificationButtonSetting
 import com.lin0721.linmusic.core.preferences.PlayerButtonLayout
 import com.lin0721.linmusic.core.preferences.PlayerButtonLayoutConfig
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
+import com.lin0721.linmusic.core.preferences.TabletLandscapeStyle
+import com.lin0721.linmusic.core.preferences.TabletPortraitStyle
 import com.lin0721.linmusic.core.preferences.ThemeMode
 import com.lin0721.linmusic.core.preferences.ThemeSettings
 import com.lin0721.linmusic.core.preferences.UiScale
@@ -59,11 +63,16 @@ import com.lin0721.linmusic.core.lanlink.LanLinkConnectionState
 import com.lin0721.linmusic.core.lanlink.LanLinkPlaybackMode
 import com.lin0721.linmusic.core.lanlink.LanLinkSyncState
 import com.lin0721.linmusic.core.lanlink.PairedLanDevice
+import com.lin0721.linmusic.core.player.decrypt.DecryptCatalogInfo
+import com.lin0721.linmusic.core.model.PlatformQualityOptions
+import com.lin0721.linmusic.core.player.decrypt.DecryptComponentManager
+import com.lin0721.linmusic.core.player.decrypt.DecryptComponentState
 import com.lin0721.linmusic.core.player.ffmpeg.FfmpegCatalogInfo
 import com.lin0721.linmusic.core.player.ffmpeg.FfmpegComponentManager
 import com.lin0721.linmusic.core.player.ffmpeg.FfmpegComponentState
 import kotlinx.coroutines.Job
 import java.io.File
+import com.lin0721.linmusic.core.aiguide.AiGuideRepository
 
 private const val TAG = "SettingsViewModel"
 
@@ -80,8 +89,10 @@ class SettingsViewModel(
     val fonts: FontRepository,
     val fontStore: FontStore,
     private val ffmpegComponentManager: FfmpegComponentManager,
+    private val decryptComponentManager: DecryptComponentManager,
     private val lanLinkClient: LanLinkAndroidClient,
     private val syncProfileAfterLoginUseCase: SyncProfileAfterLoginUseCase,
+    private val aiGuideRepository: AiGuideRepository,
     private val kugouConfig: KugouConfig? = null
 ) : ViewModel() {
 
@@ -105,6 +116,7 @@ class SettingsViewModel(
     val hotSearchEnabled = settingsPreferences.hotSearchEnabled.asState(true)
     val playlistTagsEnabled = settingsPreferences.playlistTagsEnabled.asState(true)
     val searchSuggestionEnabled = settingsPreferences.searchSuggestionEnabled.asState(true)
+    val commentBlockList = settingsPreferences.commentBlockStore.blockList.asState(CommentBlockList())
     val homeRecentPlayEnabled = settingsPreferences.homeRecentPlayEnabled.asState(true)
     val homeForYouEnabled = settingsPreferences.homeForYouEnabled.asState(true)
     val homeSearchButtonEnabled = settingsPreferences.homeSearchButtonEnabled.asState(true)
@@ -125,14 +137,29 @@ class SettingsViewModel(
     val lxPluginDesc = sourcePreferences.lxPluginDesc.asState("")
     val lxPluginSources = sourcePreferences.lxPluginSources.asState(emptyList())
 
-    val wifiQuality = settingsPreferences.wifiQuality.asState("lossless")
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val qualityPlatform: StateFlow<MusicPlatform> = userPreferences.currentPlatform
+        .map(PlatformQualityOptions::normalizePlatform)
+        .asState(MusicPlatform.NETEASE)
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val wifiQuality: StateFlow<String> = qualityPlatform
+        .flatMapLatest { settingsPreferences.wifiQuality(it) }
+        .asState(PlatformQualityOptions.DEFAULT_WIFI_QUALITY)
     val showPlaybackQuality = settingsPreferences.showPlaybackQuality.asState(false)
     val showPlaybackSource = settingsPreferences.showPlaybackSource.asState(false)
     val showSongMaxQuality = settingsPreferences.showSongMaxQuality.asState(false)
     val showSongVipBadge = settingsPreferences.showSongVipBadge.asState(true)
+    val showSongTranslation = settingsPreferences.showSongTranslation.asState(true)
 
-    val mobileQuality = settingsPreferences.mobileQuality.asState("standard")
-    val downloadQuality = settingsPreferences.downloadQuality.asState("lossless")
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val mobileQuality: StateFlow<String> = qualityPlatform
+        .flatMapLatest { settingsPreferences.mobileQuality(it) }
+        .asState(PlatformQualityOptions.DEFAULT_MOBILE_QUALITY)
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    val downloadQuality: StateFlow<String> = qualityPlatform
+        .flatMapLatest { settingsPreferences.downloadQuality(it) }
+        .asState(PlatformQualityOptions.DEFAULT_DOWNLOAD_QUALITY)
     val askDownloadQuality = settingsPreferences.askDownloadQuality.asState(true)
     val downloadFallbackHighestQuality = settingsPreferences.downloadFallbackHighestQuality.asState(false)
 
@@ -212,6 +239,10 @@ class SettingsViewModel(
     val startInLibrary = settingsPreferences.startInLibrary.asState(false)
 
     val playerPageMode = settingsPreferences.playerPageMode.asState(SettingsPreferences.PLAYER_PAGE_MODE_AUTO)
+
+    val tabletLandscapeStyle = settingsPreferences.tabletLandscapeStyle.asState(TabletLandscapeStyle.COVER)
+
+    val tabletPortraitStyle = settingsPreferences.tabletPortraitStyle.asState(TabletPortraitStyle.COVER)
 
     val sidePlayerPinned = settingsPreferences.sidePlayerPinned.asState(true)
 
@@ -303,8 +334,12 @@ class SettingsViewModel(
     private val _otherCacheSize = MutableStateFlow(0L)
     val otherCacheSize = _otherCacheSize.asStateFlow()
 
+    private val _aiGuideCacheSize = MutableStateFlow(0L)
+    val aiGuideCacheSize = _aiGuideCacheSize.asStateFlow()
+
     val totalCacheSize = combine(
-        _audioCacheSize, _videoCacheSize, _imageCacheSize, _logCacheSize, _updatePackageSize, _otherCacheSize
+        _audioCacheSize, _videoCacheSize, _imageCacheSize, _logCacheSize, _updatePackageSize, _otherCacheSize,
+        _aiGuideCacheSize
     ) { values -> values.sum() }
         .asState(0L)
 
@@ -354,6 +389,7 @@ class SettingsViewModel(
     fun updatePlaylistTagsEnabled(enabled: Boolean) = launchSave { settingsPreferences.savePlaylistTagsEnabled(enabled) }
 
     fun updateSearchSuggestionEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveSearchSuggestionEnabled(enabled) }
+    fun unblockCommenter(user: BlockedCommenter) = launchSave { settingsPreferences.commentBlockStore.unblock(user) }
 
     fun updateHomeRecentPlayEnabled(enabled: Boolean) = launchSave { settingsPreferences.saveHomeRecentPlayEnabled(enabled) }
 
@@ -441,15 +477,22 @@ class SettingsViewModel(
         viewModelScope.launch { lxPluginManager.clearAll() }
     }
 
-    fun updateWifiQuality(quality: String) = launchSave { settingsPreferences.saveWifiQuality(quality) }
+    fun updateWifiQuality(quality: String) = launchSave {
+        settingsPreferences.saveWifiQuality(qualityPlatform.value, quality)
+    }
     fun updateShowPlaybackQuality(show: Boolean) = launchSave { settingsPreferences.saveShowPlaybackQuality(show) }
 
     fun updateShowPlaybackSource(show: Boolean) = launchSave { settingsPreferences.saveShowPlaybackSource(show) }
     fun updateShowSongMaxQuality(show: Boolean) = launchSave { settingsPreferences.saveShowSongMaxQuality(show) }
     fun updateShowSongVipBadge(show: Boolean) = launchSave { settingsPreferences.saveShowSongVipBadge(show) }
+    fun updateShowSongTranslation(show: Boolean) = launchSave { settingsPreferences.saveShowSongTranslation(show) }
 
-    fun updateMobileQuality(quality: String) = launchSave { settingsPreferences.saveMobileQuality(quality) }
-    fun updateDownloadQuality(quality: String) = launchSave { settingsPreferences.saveDownloadQuality(quality) }
+    fun updateMobileQuality(quality: String) = launchSave {
+        settingsPreferences.saveMobileQuality(qualityPlatform.value, quality)
+    }
+    fun updateDownloadQuality(quality: String) = launchSave {
+        settingsPreferences.saveDownloadQuality(qualityPlatform.value, quality)
+    }
     fun updateAskDownloadQuality(ask: Boolean) = launchSave { settingsPreferences.saveAskDownloadQuality(ask) }
     fun updateDownloadFallbackHighestQuality(enabled: Boolean) =
         launchSave { settingsPreferences.saveDownloadFallbackHighestQuality(enabled) }
@@ -563,6 +606,14 @@ class SettingsViewModel(
     fun updateStartInLibrary(enabled: Boolean) = launchSave { settingsPreferences.saveStartInLibrary(enabled) }
 
     fun updatePlayerPageMode(mode: String) = launchSave { settingsPreferences.savePlayerPageMode(mode) }
+
+    fun updateTabletLandscapeStyle(style: TabletLandscapeStyle) = launchSave {
+        settingsPreferences.saveTabletLandscapeStyle(style)
+    }
+
+    fun updateTabletPortraitStyle(style: TabletPortraitStyle) = launchSave {
+        settingsPreferences.saveTabletPortraitStyle(style)
+    }
 
     fun updateSidePlayerPinned(pinned: Boolean) = launchSave { settingsPreferences.saveSidePlayerPinned(pinned) }
 
@@ -730,7 +781,7 @@ class SettingsViewModel(
     // 退出当前账户：停播清队列、注销远端会话、移除本地账户并切换到最近剩余账户
     fun executeLogout(onFinished: () -> Unit) {
         viewModelScope.launch {
-            accountSwitcher.logoutCurrent()
+            accountSwitcher.logoutCurrentAccount()
             _toastEvent.emit(AppI18n.current.settingsDetail.accountAbout.toastLoggedOutCurrent)
             onFinished()
         }
@@ -772,6 +823,9 @@ class SettingsViewModel(
                 context.getExternalFilesDir(null)?.let { dir ->
                     File(dir, "updates").listFiles()?.forEach { it.deleteRecursively() }
                 }
+
+                // 5. 清理 AI 导听
+                aiGuideRepository.clearCache()
             }.onFailure { AppLogger.e(TAG, "清理应用缓存失败", it) } }
             _audioCacheSize.value = 0L
             _videoCacheSize.value = 0L
@@ -779,6 +833,7 @@ class SettingsViewModel(
             _logCacheSize.value = 0L
             _updatePackageSize.value = 0L
             _otherCacheSize.value = 0L
+            _aiGuideCacheSize.value = 0L
             _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastAllTempAndImageCleared)
             _isLoading.value = false
         }
@@ -793,6 +848,7 @@ class SettingsViewModel(
             _logCacheSize.value = AppLogger.getLogsSize()
             _updatePackageSize.value = context.getExternalFilesDir(null)?.let { dirSize(File(it, "updates")) } ?: 0L
             _otherCacheSize.value = otherTempFilesSize(context)
+            _aiGuideCacheSize.value = aiGuideRepository.cacheSizeBytes()
         }
     }
 
@@ -838,6 +894,14 @@ class SettingsViewModel(
             }.onFailure { AppLogger.e(TAG, "清理图片缓存失败", it) }
             _imageCacheSize.value = 0L
             _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastImageCacheCleared)
+        }
+    }
+
+    fun clearAiGuideCacheOnly() {
+        viewModelScope.launch {
+            aiGuideRepository.clearCache()
+            _aiGuideCacheSize.value = aiGuideRepository.cacheSizeBytes()
+            _toastEvent.emit(AppI18n.current.settingsDetail.networkStorage.toastAiGuideCacheCleared)
         }
     }
 
@@ -918,6 +982,58 @@ class SettingsViewModel(
         }
     }
 
+    // ─── 加密音频解码组件管理 ───
+
+    val decryptComponentState: StateFlow<DecryptComponentState> = decryptComponentManager.state
+    val decryptCatalogInfo: StateFlow<DecryptCatalogInfo> = decryptComponentManager.catalogInfo
+    val decryptLoadFailureReason: StateFlow<String?> = decryptComponentManager.loadFailureReason
+    private var decryptInstallJob: Job? = null
+
+    fun hasDecryptUpdate(state: DecryptComponentState, catalog: DecryptCatalogInfo): Boolean =
+        decryptComponentManager.hasUpdate(state, catalog)
+
+    fun refreshDecryptCatalog() {
+        viewModelScope.launch {
+            decryptComponentManager.refreshCatalog()
+        }
+    }
+
+    fun installOrUpdateDecryptComponent() {
+        if (decryptInstallJob?.isActive == true) return
+        val hadInstalled = decryptComponentManager.isInstalled
+        decryptInstallJob = viewModelScope.launch {
+            try {
+                if (decryptComponentManager.installOrUpdate()) {
+                    val pd = AppI18n.current.settingsDetail.playbackDownload
+                    val message = when {
+                        decryptComponentManager.restartRequired.value -> pd.decryptRestartRequiredToast
+                        hadInstalled -> pd.decryptUpdatedToast
+                        else -> pd.decryptInstalledToast
+                    }
+                    _toastEvent.emit(message)
+                }
+            } finally {
+                decryptInstallJob = null
+            }
+        }
+    }
+
+    fun cancelDecryptInstallOrRestore() {
+        decryptInstallJob?.cancel()
+        decryptInstallJob = null
+        decryptComponentManager.restoreLocalStateIfIdle()
+    }
+
+    fun deleteDecryptComponent() {
+        decryptInstallJob?.cancel()
+        decryptInstallJob = null
+        viewModelScope.launch {
+            decryptComponentManager.deleteComponent()
+            settingsPreferences.setDecryptComponentPromptSuppressed(true)
+            _toastEvent.emit(AppI18n.current.settingsDetail.playbackDownload.decryptDeletedToast)
+        }
+    }
+
     // ─── 局域网联动 ───
 
     val lanLinkEnabled = settingsPreferences.lanLinkEnabled.asState(false)
@@ -984,9 +1100,14 @@ class SettingsViewModel(
     val activeNeteaseAccount = userPreferences.activeAccountOf(MusicPlatform.NETEASE).asState(null)
     val kugouPlatformEnabled = settingsPreferences.kugouPlatformEnabled.asState(true)
     val kugouClientMode = settingsPreferences.kugouClientMode.asState(KugouClientMode.LITE)
+    val qqPlatformEnabled = settingsPreferences.qqPlatformEnabled.asState(true)
 
     fun updateKugouPlatformEnabled(enabled: Boolean) = launchSave {
         settingsPreferences.saveKugouPlatformEnabled(enabled)
+    }
+
+    fun updateQqPlatformEnabled(enabled: Boolean) = launchSave {
+        settingsPreferences.saveQqPlatformEnabled(enabled)
     }
 
     fun updateKugouClientMode(mode: KugouClientMode) {

@@ -1,5 +1,8 @@
 package com.lin0721.linmusic.feature.player
 
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.datastore.preferences.core.Preferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -9,6 +12,9 @@ import com.lin0721.linmusic.core.auth.UserProfile
 import com.lin0721.linmusic.core.comment.data.CommentRepository
 import com.lin0721.linmusic.core.download.SongDownloader
 import com.lin0721.linmusic.core.model.Track
+import com.lin0721.linmusic.core.model.Artist
+import com.lin0721.linmusic.core.model.ArtistAlbum
+import com.lin0721.linmusic.core.model.ArtistInfo
 import com.lin0721.linmusic.core.network.NetworkStateProvider
 import com.lin0721.linmusic.core.network.ResourceProvider
 import com.lin0721.linmusic.core.platform.TrackId
@@ -20,7 +26,6 @@ import com.lin0721.linmusic.core.player.PlaySource
 import com.lin0721.linmusic.core.player.PlaybackController
 import com.lin0721.linmusic.core.player.QueueItem
 import com.lin0721.linmusic.core.player.data.PlaybackRepository
-import com.lin0721.linmusic.core.preferences.PreferencesStores
 import com.lin0721.linmusic.core.preferences.SettingsPreferences
 import com.lin0721.linmusic.core.songlike.LoadLikedSongIdsUseCase
 import com.lin0721.linmusic.core.songlike.SongLikeRepository
@@ -28,6 +33,7 @@ import com.lin0721.linmusic.core.source.ExternalTrack
 import com.lin0721.linmusic.core.source.MusicPlatform
 import com.lin0721.linmusic.core.source.QQSongIdResolver
 import com.lin0721.linmusic.feature.artist.data.ArtistRepository
+import com.lin0721.linmusic.feature.artist.domain.ArtistAlbumPage
 import com.lin0721.linmusic.feature.player.data.MvUrlData
 import com.lin0721.linmusic.feature.player.data.MvUrlRequest
 import com.lin0721.linmusic.feature.player.data.MvUrlResponse
@@ -74,6 +80,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -82,9 +91,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -111,20 +118,220 @@ class PlayerDynamicCoverTest {
     private val testDispatcher = StandardTestDispatcher(scheduler)
     private var vmStore = ViewModelStore()
     private var vmSeq = 0
+    private lateinit var storeScope: CoroutineScope
 
     @Before
     fun setUp() {
         tempDir = Files.createTempDirectory("melodia-dynamic-cover-test").toFile()
         vmStore = ViewModelStore()
         vmSeq = 0
+        storeScope = CoroutineScope(testDispatcher + SupervisorJob())
         Dispatchers.setMain(testDispatcher)
     }
 
     @After
     fun tearDown() {
         vmStore.clear()
+        storeScope.cancel()
         Dispatchers.resetMain()
         tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun `清空播放后重播同一首歌重新获取歌词且连续更新不重复请求`() = runTest(scheduler) {
+        val settings = SettingsPreferences(testStore("settings_restart.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_restart.preferences_pb"))
+        val controller = FakeController()
+        var requests = 0
+        var firstRequestCancelled = false
+        val resolver = LyricsResolver(
+            playbackRepository = unsupportedProxy<PlaybackRepository>(),
+            readLocalLyrics = {
+                requests++
+                if (requests == 1) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        firstRequestCancelled = true
+                    }
+                } else {
+                    "[00:00.00]synthetic replay line"
+                }
+            },
+            localUriOf = { "local" },
+            processingDispatcher = testDispatcher
+        )
+        val vm = createViewModel(settings, userPrefs, controller, unsupportedProxy<PlayerRepository>(), lyricsResolverOverride = resolver)
+        val item = QueueItem(-5L, "Local", "Artist", "")
+        controller.play(item)
+        advanceUntilIdle()
+        assertEquals(1, requests)
+        assertTrue(vm.songDetailState.value.isLyricsLoading)
+
+        // 同一曲目更新元数据时不应取消正在进行的歌词加载。
+        controller.play(item.copy(title = "Local updated"))
+        advanceUntilIdle()
+        assertEquals(1, requests)
+        assertFalse(firstRequestCancelled)
+
+        controller.stopAndClearQueue()
+        advanceUntilIdle()
+        assertTrue(firstRequestCancelled)
+        assertEquals(-1L, vm.songDetailState.value.songId)
+        assertFalse(vm.songDetailState.value.isLyricsLoading)
+        assertFalse(vm.songDetailState.value.isMiniLyricLoading)
+        assertTrue(vm.songDetailState.value.lyrics.isEmpty())
+        assertEquals(-1, vm.primaryLyricIndex.value)
+
+        controller.play(item)
+        advanceUntilIdle()
+        assertEquals(2, requests)
+        assertEquals(item.songId, vm.songDetailState.value.songId)
+        assertTrue(vm.songDetailState.value.lyrics.any { it.text == "synthetic replay line" })
+        assertFalse(vm.songDetailState.value.isLyricsLoading)
+        assertFalse(vm.songDetailState.value.isMiniLyricLoading)
+
+        controller.play(item.copy(title = "Local again"))
+        advanceUntilIdle()
+        assertEquals(2, requests)
+    }
+
+    @Test
+    fun `切换聚焦艺人或歌曲取消旧专辑和相似艺人请求`() = runTest(scheduler) {
+        val settings = SettingsPreferences(testStore("settings_artist.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_artist.preferences_pb"))
+        val controller = FakeController()
+        data class Pending(
+            val albums: CompletableDeferred<Result<ArtistAlbumPage>> = CompletableDeferred(),
+            val similar: CompletableDeferred<Result<List<ArtistInfo>>> = CompletableDeferred(),
+            var albumsCancelled: Boolean = false,
+            var similarCancelled: Boolean = false
+        )
+        val pendingById = mutableMapOf(1L to Pending(), 2L to Pending(), 3L to Pending())
+        val artistRepo = object : ArtistRepository by unsupportedProxy<ArtistRepository>() {
+            override fun getArtistAlbums(artistId: Long, limit: Int, offset: Int): Flow<Result<ArtistAlbumPage>> {
+                val pending = pendingById.getValue(artistId)
+                return flow {
+                    try {
+                        emit(pending.albums.await())
+                    } finally {
+                        pending.albumsCancelled = !pending.albums.isCompleted
+                    }
+                }
+            }
+            override fun getSimilarArtists(artistId: Long): Flow<Result<List<ArtistInfo>>> {
+                val pending = pendingById.getValue(artistId)
+                return flow {
+                    try {
+                        emit(pending.similar.await())
+                    } finally {
+                        pending.similarCancelled = !pending.similar.isCompleted
+                    }
+                }
+            }
+        }
+        val playerRepo = object : PlayerRepository by unsupportedProxy<PlayerRepository>() {
+            override fun getSongDetail(songId: Long): Flow<Result<Track>> = flowOf(
+                Result.success(Track(id = songId, ar = if (songId == 10L) {
+                    listOf(Artist(1L, "A"), Artist(2L, "B"))
+                } else {
+                    listOf(Artist(3L, "C"))
+                }))
+            )
+        }
+        fun complete(pending: Pending, id: Long) {
+            pending.albums.complete(Result.success(ArtistAlbumPage(listOf(ArtistAlbum(id = id)), false)))
+            pending.similar.complete(Result.success(listOf(ArtistInfo(id, "Similar", ""))))
+        }
+        val vm = createViewModel(settings, userPrefs, controller, playerRepo, artistRepo = artistRepo)
+        controller.play(QueueItem(10L, "Song10", "Artist", ""))
+        advanceUntilIdle()
+        val initialA = pendingById.getValue(1L)
+        assertEquals(1L, vm.songDetailState.value.currentArtistItem?.artistId)
+        assertTrue(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertTrue(vm.songDetailState.value.isSimilarArtistsLoading)
+
+        // 初始 A 尚未返回，手动选择 B，B 比 A 更早得到结果。
+        vm.selectArtist(1)
+        advanceUntilIdle()
+        complete(pendingById.getValue(2L), 2L)
+        advanceUntilIdle()
+        assertEquals(2L, vm.songDetailState.value.currentArtistItem?.artistId)
+        assertEquals(listOf(2L), vm.songDetailState.value.artistAlbums.map { it.id })
+        assertEquals(listOf(2L), vm.songDetailState.value.similarArtists.map { it.id })
+        initialA.albums.complete(Result.success(ArtistAlbumPage(listOf(ArtistAlbum(id = 1L)), false)))
+        initialA.similar.complete(Result.failure(IllegalStateException("old result")))
+        advanceUntilIdle()
+        assertEquals(listOf(2L), vm.songDetailState.value.artistAlbums.map { it.id })
+        assertEquals(listOf(2L), vm.songDetailState.value.similarArtists.map { it.id })
+        assertFalse(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertFalse(vm.songDetailState.value.isSimilarArtistsLoading)
+        assertTrue(initialA.albumsCancelled)
+        assertTrue(initialA.similarCancelled)
+
+        // 手动发起第二次 A 请求后切歌，旧请求也不能覆盖新歌曲 C。
+        val manualA = Pending()
+        pendingById[1L] = manualA
+        vm.selectArtist(0)
+        advanceUntilIdle()
+        assertTrue(vm.songDetailState.value.isArtistAlbumsLoading)
+        controller.play(QueueItem(20L, "Song20", "Artist", ""))
+        advanceUntilIdle()
+        complete(pendingById.getValue(3L), 3L)
+        advanceUntilIdle()
+        manualA.albums.complete(Result.failure(IllegalStateException("old result")))
+        manualA.similar.complete(Result.success(listOf(ArtistInfo(1L, "A", ""))))
+        advanceUntilIdle()
+        assertEquals(20L, vm.songDetailState.value.songId)
+        assertEquals(3L, vm.songDetailState.value.currentArtistItem?.artistId)
+        assertEquals(listOf(3L), vm.songDetailState.value.artistAlbums.map { it.id })
+        assertEquals(listOf(3L), vm.songDetailState.value.similarArtists.map { it.id })
+        assertFalse(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertFalse(vm.songDetailState.value.isSimilarArtistsLoading)
+        assertTrue(manualA.albumsCancelled)
+        assertTrue(manualA.similarCancelled)
+
+        // 重新播放歌曲 10，手选 B 尚未返回时停止，随后重播同一首歌曲。
+        pendingById[1L] = Pending()
+        val stoppingB = Pending()
+        pendingById[2L] = stoppingB
+        val song10 = QueueItem(10L, "Song10", "Artist", "")
+        controller.play(song10)
+        advanceUntilIdle()
+        vm.selectArtist(1)
+        advanceUntilIdle()
+        assertEquals(2L, vm.songDetailState.value.currentArtistItem?.artistId)
+        assertTrue(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertTrue(vm.songDetailState.value.isSimilarArtistsLoading)
+
+        controller.stopAndClearQueue()
+        advanceUntilIdle()
+        assertTrue(stoppingB.albumsCancelled)
+        assertTrue(stoppingB.similarCancelled)
+        assertEquals(-1L, vm.songDetailState.value.songId)
+        assertTrue(vm.songDetailState.value.artists.isEmpty())
+        assertTrue(vm.songDetailState.value.artistAlbums.isEmpty())
+        assertTrue(vm.songDetailState.value.similarArtists.isEmpty())
+        assertFalse(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertFalse(vm.songDetailState.value.isSimilarArtistsLoading)
+
+        val replayA = Pending()
+        pendingById[1L] = replayA
+        controller.play(song10)
+        advanceUntilIdle()
+        assertEquals(1L, vm.songDetailState.value.currentArtistItem?.artistId)
+        assertTrue(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertTrue(vm.songDetailState.value.isSimilarArtistsLoading)
+        complete(replayA, 1L)
+        advanceUntilIdle()
+        stoppingB.albums.complete(Result.success(ArtistAlbumPage(listOf(ArtistAlbum(id = 2L)), false)))
+        stoppingB.similar.complete(Result.failure(IllegalStateException("old stop result")))
+        advanceUntilIdle()
+        assertEquals(10L, vm.songDetailState.value.songId)
+        assertEquals(listOf(1L), vm.songDetailState.value.artistAlbums.map { it.id })
+        assertEquals(listOf(1L), vm.songDetailState.value.similarArtists.map { it.id })
+        assertFalse(vm.songDetailState.value.isArtistAlbumsLoading)
+        assertFalse(vm.songDetailState.value.isSimilarArtistsLoading)
     }
 
     @Test
@@ -190,8 +397,8 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `PlayerViewModel开关关闭时不请求且切歌保留旧视频并缓存结果`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
 
         val controller = FakeController()
@@ -233,7 +440,7 @@ class PlayerDynamicCoverTest {
 
         // 2. 打开开关：立即为当前歌曲请求
         vm.toggleDynamicCover(true)
-        settleSetting(settings, true)
+        advanceUntilIdle()
         assertEquals("https://vod.example.com/10.mp4", vm.dynamicCoverUrl.value)
         assertEquals(listOf(10L), calls)
 
@@ -289,7 +496,7 @@ class PlayerDynamicCoverTest {
         advanceUntilIdle()
         assertEquals("https://vod.example.com/10.mp4", vm.dynamicCoverUrl.value)
         vm.toggleDynamicCover(false)
-        settleSetting(settings, false)
+        advanceUntilIdle()
         assertNull(vm.dynamicCoverUrl.value)
 
         collectJob.cancel()
@@ -297,8 +504,8 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `视频播放失败时淘汰缓存并在切回时重新请求`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
 
         val controller = FakeController()
@@ -323,7 +530,7 @@ class PlayerDynamicCoverTest {
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         advanceUntilIdle()
         vm.toggleDynamicCover(true)
-        settleSetting(settings, true)
+        advanceUntilIdle()
         assertEquals("https://vod.example.com/10-v1.mp4", vm.dynamicCoverUrl.value)
 
         // 播放失败：当前地址立即撤下，缓存同步淘汰
@@ -347,10 +554,9 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `切歌请求超过1500ms未返回先置空且连切重置超时`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_timeout.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_timeout.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_timeout.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_timeout.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val deferred2 = CompletableDeferred<Result<String?>>()
@@ -381,7 +587,7 @@ class PlayerDynamicCoverTest {
         advanceUntilIdle()
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleDynamicCover(true)
-        settleSetting(settings, true)
+        advanceUntilIdle()
         assertEquals("https://vod.example.com/10.mp4", vm.dynamicCoverUrl.value)
 
         // 切到歌曲 20，1499ms 内仍保留旧视频，满 1500ms 后置空
@@ -421,10 +627,9 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `账号切换与外部平台及开关关闭立即置空`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_guard.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_guard.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_guard.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_guard.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "UserA", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val calls = mutableListOf<Long>()
@@ -443,7 +648,7 @@ class PlayerDynamicCoverTest {
         val vm = createViewModel(settings, userPrefs, controller, playerRepo)
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleDynamicCover(true)
-        settleSetting(settings, true)
+        advanceUntilIdle()
         assertEquals("https://vod.example.com/10.mp4", vm.dynamicCoverUrl.value)
 
         // 切到外部平台歌曲立即置空
@@ -464,8 +669,6 @@ class PlayerDynamicCoverTest {
         advanceUntilIdle()
         assertEquals("https://vod.example.com/10.mp4", vm.dynamicCoverUrl.value)
         userPrefs.saveUserProfile(UserProfile(uid = 2002L, nickname = "UserB", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 2002L } }
-        scheduler.runCurrent()
         // 新账号重新请求歌曲 10（说明缓存已清空），且未命中缓存不会保留旧账号结果
         advanceUntilIdle()
         assertEquals(listOf(10L, 10L), calls)
@@ -488,7 +691,6 @@ class PlayerDynamicCoverTest {
         assertEquals("https://vod.example.com/10.mp4", vmSlow.dynamicCoverUrl.value)
 
         vmSlow.toggleDynamicCover(false)
-        withContext(Dispatchers.Default) { settings.dynamicCoverEnabled.first { !it } }
         scheduler.runCurrent()
         assertNull(vmSlow.dynamicCoverUrl.value)
         pendingDeferred.complete(Result.success("https://vod.example.com/99.mp4"))
@@ -527,10 +729,9 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `MV开关开启但无MV时动态封面可独立回退且两路互不阻塞`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_mv_fallback.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_mv_fallback.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_mv_fallback.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_mv_fallback.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val playerRepo = object : PlayerRepository {
@@ -550,10 +751,6 @@ class PlayerDynamicCoverTest {
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleDynamicCover(true)
         vm.toggleMvBackground(true)
-        withContext(Dispatchers.Default) {
-            settings.dynamicCoverEnabled.first { it }
-            settings.mvBackgroundEnabled.first { it }
-        }
         advanceUntilIdle()
 
         // 有 MV 的曲目：MV 地址与动态封面各自就绪，UI 按 MV > 动态封面优先展示 MV
@@ -568,16 +765,15 @@ class PlayerDynamicCoverTest {
 
         // 关闭动态封面开关后，只保留静态封面兜底
         vm.toggleDynamicCover(false)
-        settleSetting(settings, false)
+        advanceUntilIdle()
         assertNull(vm.dynamicCoverUrl.value)
     }
 
     @Test
     fun `MV清晰度改变后重新请求且按清晰度隔离缓存`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_mv_res.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_mv_res.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_mv_res.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_mv_res.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val mvCalls = mutableListOf<Pair<Long, Int>>()
@@ -596,7 +792,6 @@ class PlayerDynamicCoverTest {
         val vm = createViewModel(settings, userPrefs, controller, playerRepo)
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleMvBackground(true)
-        withContext(Dispatchers.Default) { settings.mvBackgroundEnabled.first { it } }
         advanceUntilIdle()
 
         assertEquals("https://mv.example.com/10-720.mp4", vm.mvUrl.value)
@@ -604,14 +799,12 @@ class PlayerDynamicCoverTest {
 
         // 切换到 1080 应重新请求
         settings.saveMvBackgroundResolution(1080)
-        withContext(Dispatchers.Default) { settings.mvBackgroundResolution.first { it == 1080 } }
         advanceUntilIdle()
         assertEquals("https://mv.example.com/10-1080.mp4", vm.mvUrl.value)
         assertEquals(listOf(10L to 720, 10L to 1080), mvCalls)
 
         // 切回 720 命中缓存，不再发请求
         settings.saveMvBackgroundResolution(720)
-        withContext(Dispatchers.Default) { settings.mvBackgroundResolution.first { it == 720 } }
         advanceUntilIdle()
         assertEquals("https://mv.example.com/10-720.mp4", vm.mvUrl.value)
         assertEquals(listOf(10L to 720, 10L to 1080), mvCalls)
@@ -619,10 +812,9 @@ class PlayerDynamicCoverTest {
 
     @Test
     fun `MV播放失败时淘汰缓存并在切回时重新请求`() = runTest(scheduler) {
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_mv_fail.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_mv_fail.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_mv_fail.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_mv_fail.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val mvCalls = mutableListOf<Long>()
@@ -642,7 +834,6 @@ class PlayerDynamicCoverTest {
         val vm = createViewModel(settings, userPrefs, controller, playerRepo)
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleMvBackground(true)
-        withContext(Dispatchers.Default) { settings.mvBackgroundEnabled.first { it } }
         advanceUntilIdle()
         assertEquals("https://mv.example.com/10-v1.mp4", vm.mvUrl.value)
 
@@ -666,10 +857,9 @@ class PlayerDynamicCoverTest {
         assertEquals("dcover_10", dynamicCoverCacheKey(10L))
         assertNull(dynamicCoverCacheKey(-1L))
 
-        val settings = SettingsPreferences(PreferencesStores.get(File(tempDir, "settings_cache_key.preferences_pb")))
-        val userPrefs = UserPreferences(PreferencesStores.get(File(tempDir, "user_cache_key.preferences_pb")))
+        val settings = SettingsPreferences(testStore("settings_cache_key.preferences_pb"))
+        val userPrefs = UserPreferences(testStore("user_cache_key.preferences_pb"))
         userPrefs.saveUserProfile(UserProfile(uid = 1001L, nickname = "Tester", avatarUrl = ""))
-        withContext(Dispatchers.Default) { userPrefs.userProfile.first { it?.uid == 1001L } }
 
         val controller = FakeController()
         val playerRepo = object : PlayerRepository {
@@ -689,10 +879,6 @@ class PlayerDynamicCoverTest {
         controller.play(QueueItem(10L, "Song10", "Artist", ""))
         vm.toggleDynamicCover(true)
         vm.toggleMvBackground(true)
-        withContext(Dispatchers.Default) {
-            settings.dynamicCoverEnabled.first { it }
-            settings.mvBackgroundEnabled.first { it }
-        }
         advanceUntilIdle()
 
         assertEquals("dcover_10", vm.dynamicCoverCacheKey.value)
@@ -745,23 +931,23 @@ class PlayerDynamicCoverTest {
         assertFalse(mvCacheKeyMatchesSong(null, 10L))
     }
 
-    // DataStore 在真实线程落盘，需先等写入可见再推进测试调度器
-    private suspend fun TestScope.settleSetting(settings: SettingsPreferences, enabled: Boolean) {
-        withContext(Dispatchers.Default) { settings.dynamicCoverEnabled.first { it == enabled } }
-        advanceUntilIdle()
-    }
+    // DataStore 跑在测试调度器上消除竞态；不用 backgroundScope，advanceUntilIdle 不执行其中的任务
+    private fun testStore(name: String): DataStore<Preferences> =
+        PreferenceDataStoreFactory.create(scope = storeScope, produceFile = { File(tempDir, name) })
 
     private fun createViewModel(
         settings: SettingsPreferences,
         userPrefs: UserPreferences,
         controller: PlaybackController,
-        playerRepo: PlayerRepository
+        playerRepo: PlayerRepository,
+        lyricsResolverOverride: LyricsResolver? = null,
+        artistRepo: ArtistRepository = unsupportedProxy<ArtistRepository>()
     ): PlayerViewModel {
         val likeRepo = FakeSongLikeRepository()
         val resourceProvider = testResourceProvider
         val playbackRepo = unsupportedProxy<PlaybackRepository>()
         val playlistRepo = FakePlaylistRepository()
-        val externalStore = PlaylistExternalTrackStore(PreferencesStores.get(File(tempDir, "ext.preferences_pb")))
+        val externalStore = PlaylistExternalTrackStore(testStore("ext.preferences_pb"))
         val collectDelegate = SongCollectDelegate(
             userPlaylistRepository = FakeUserPlaylistRepository(),
             playlistRepository = playlistRepo,
@@ -777,7 +963,7 @@ class PlayerDynamicCoverTest {
             externalSongLikes = ExternalSongLikes(externalStore, userPrefs) { emptyList() },
             settingsPreferences = settings
         )
-        val lyricsResolver = LyricsResolver(
+        val lyricsResolver = lyricsResolverOverride ?: LyricsResolver(
             playbackRepository = playbackRepo,
             readLocalLyrics = { null },
             localUriOf = { null },
@@ -797,7 +983,7 @@ class PlayerDynamicCoverTest {
                 networkStateProvider = NetworkStateProvider { true },
                 playerRepository = playerRepo,
                 playbackRepository = playbackRepo,
-                artistRepository = unsupportedProxy<ArtistRepository>(),
+                artistRepository = artistRepo,
                 commentRepository = unsupportedProxy<CommentRepository>(),
                 songLikeRepository = likeRepo,
                 songCollectDelegate = collectDelegate,
@@ -868,7 +1054,11 @@ class PlayerDynamicCoverTest {
         override fun removeFromQueue(index: Int) = Unit
         override fun moveInQueue(from: Int, to: Int) = Unit
         override fun clearQueue() = Unit
-        override fun stopAndClearQueue() = Unit
+        override fun stopAndClearQueue() {
+            _queue.value = emptyList()
+            _currentItem.value = null
+            _nowPlaying.value = null
+        }
         override fun toggleShuffle() = Unit
         override fun toggleRepeat() = Unit
         override fun rotatePlayMode() = Unit

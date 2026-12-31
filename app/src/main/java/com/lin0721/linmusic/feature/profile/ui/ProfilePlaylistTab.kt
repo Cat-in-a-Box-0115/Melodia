@@ -21,15 +21,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
 import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.i18n.strings.ProfileStrings
+import com.lin0721.linmusic.core.ui.components.AntiFlickerCoverImage
 import com.lin0721.linmusic.core.ui.components.EmptyState
+import com.lin0721.linmusic.core.ui.components.LoadMoreError
 import com.lin0721.linmusic.core.ui.theme.MelodiaColors
 import com.lin0721.linmusic.core.ui.theme.MelodiaSpacing
 import com.lin0721.linmusic.core.ui.theme.RadiusCompact
@@ -40,6 +40,8 @@ import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
 fun LazyListScope.profilePlaylistItems(
     playlists: List<ProfilePlaylistInfo>,
     isLoading: Boolean,
+    loadMoreError: String?,
+    onRetryLoadMore: () -> Unit,
     strings: ProfileStrings,
     onPlaylistClick: (id: Long) -> Unit
 ) {
@@ -70,6 +72,9 @@ fun LazyListScope.profilePlaylistItems(
         )
     }
 
+    loadMoreError?.let { message ->
+        item(key = "playlist_load_more_error") { LoadMoreError(message, onRetryLoadMore) }
+    }
     if (isLoading) {
         item(key = "playlist_loading_more") {
             Box(
@@ -96,13 +101,11 @@ internal fun ProfilePlaylistRow(
             .padding(horizontal = 20.dp, vertical = MelodiaSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = coverImgUrl.ifBlank { null },
-            contentDescription = name,
+        AntiFlickerCoverImage(
+            url = coverImgUrl,
             modifier = Modifier
                 .size(48.dp)
-                .clip(RoundedCornerShape(RadiusCompact)),
-            contentScale = ContentScale.Crop
+                .clip(RoundedCornerShape(RadiusCompact))
         )
 
         Spacer(modifier = Modifier.width(MelodiaSpacing.md))

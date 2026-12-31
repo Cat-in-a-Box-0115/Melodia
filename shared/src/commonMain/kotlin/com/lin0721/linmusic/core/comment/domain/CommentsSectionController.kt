@@ -3,6 +3,7 @@ package com.lin0721.linmusic.core.comment.domain
 import com.lin0721.linmusic.core.comment.data.CommentRepository
 import com.lin0721.linmusic.core.comment.data.CommentSortType
 import com.lin0721.linmusic.core.comment.data.isQQThread
+import com.lin0721.linmusic.core.comment.data.qqSongIdOfThread
 import com.lin0721.linmusic.core.comment.ui.CommentsState
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.model.BeRepliedComment
@@ -10,6 +11,7 @@ import com.lin0721.linmusic.core.model.CommentItem
 import com.lin0721.linmusic.core.model.CommentUser
 import com.lin0721.linmusic.core.network.ResourceProvider
 import com.lin0721.linmusic.core.network.toUserMessage
+import com.lin0721.linmusic.core.platform.TrackId
 import com.lin0721.linmusic.core.platform.UnifiedComment
 import com.lin0721.linmusic.core.platform.repository.CommentTarget
 import com.lin0721.linmusic.core.platform.repository.PlatformCommentRouter
@@ -22,6 +24,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.absoluteValue
 
 private const val PAGE_SIZE = 20
+
+// 评论交互与可浏览清单解耦
+private val COMMENT_INTERACTIVE_PLATFORMS = setOf(MusicPlatform.NETEASE, MusicPlatform.KUGOU, MusicPlatform.QQ)
+
+// 这两个平台按页码或偏移自行换算游标，其余评论取自 QQ，须回传上一页的 SeqNo
+private val PAGE_CURSOR_PLATFORMS = setOf(MusicPlatform.NETEASE, MusicPlatform.KUGOU)
 
 sealed interface CommentComposerState {
     data object Idle : CommentComposerState
@@ -37,9 +45,10 @@ sealed interface CommentFloorState {
         val ownerComment: CommentItem,
         val replies: List<CommentItem>,
         val hasMore: Boolean,
-        val isLoadingMore: Boolean = false
+        val isLoadingMore: Boolean = false,
+        val loadMoreError: String? = null
     ) : CommentFloorState
-    data class Error(val message: String) : CommentFloorState
+    data class Error(val message: String, val ownerComment: CommentItem) : CommentFloorState
 }
 
 private data class TabCacheEntry(
@@ -66,12 +75,21 @@ class CommentsSectionController(
     private val _floorState = MutableStateFlow<CommentFloorState>(CommentFloorState.Idle)
     val floorState: StateFlow<CommentFloorState> = _floorState.asStateFlow()
 
+    // 每次更换评论对象时递增，界面据此清掉指向旧评论的回复对象
+    private val _targetVersion = MutableStateFlow(0)
+    val targetVersion: StateFlow<Int> = _targetVersion.asStateFlow()
+
     private var threadId: String = ""
     private var currentTarget: CommentTarget? = null
     private var currentKugouSpecialId: String? = null
     private var currentSortType: CommentSortType = CommentSortType.RECOMMEND
     private var currentPageNo: Int = 1
+    // 楼层打开、关闭或复位后，旧请求不能覆盖当前楼层与分页游标。
+    private var floorRequestToken: Long = 0L
     private var currentFloorPageNo: Int = 1
+    private var currentFloorCursor: Long? = null
+    private var currentFloorTotal: Int = 0
+    private var currentFloorLoaded: Int = 0
     private val sortCache = mutableMapOf<CommentSortType, TabCacheEntry>()
 
     val activePlatform: MusicPlatform
@@ -80,6 +98,9 @@ class CommentsSectionController(
     fun load(threadId: String) {
         if (this.currentTarget == null && this.threadId == threadId && _commentsState.value is CommentsState.Success) {
             return
+        }
+        if (this.currentTarget != null || this.threadId != threadId) {
+            onTargetChanged()
         }
         this.currentTarget = null
         this.currentKugouSpecialId = null
@@ -100,6 +121,9 @@ class CommentsSectionController(
         if (this.currentTarget == target && _commentsState.value is CommentsState.Success) {
             return
         }
+        if (this.currentTarget != target) {
+            onTargetChanged()
+        }
         this.currentTarget = target
         this.currentKugouSpecialId = null
         this.threadId = ""
@@ -107,6 +131,11 @@ class CommentsSectionController(
         this.currentPageNo = 1
         _commentsState.value = CommentsState.Loading(sortType = currentSortType)
         fetchPage(pageNo = 1, sortType = currentSortType, previousCursor = null, append = false)
+    }
+
+    private fun onTargetChanged() {
+        _targetVersion.value++
+        resetTransientUi()
     }
 
     fun retry() {
@@ -118,7 +147,7 @@ class CommentsSectionController(
     fun loadMore() {
         val state = _commentsState.value as? CommentsState.Success ?: return
         if (!state.hasMore || state.isLoadingMore) return
-        _commentsState.value = state.copy(isLoadingMore = true)
+        _commentsState.value = state.copy(isLoadingMore = true, loadMoreError = null)
         fetchPage(pageNo = currentPageNo + 1, sortType = currentSortType, previousCursor = state.cursor, append = true)
     }
 
@@ -144,7 +173,11 @@ class CommentsSectionController(
                 ?: _commentsState.value.totalCount
             _commentsState.value = CommentsState.Loading(sortType = sortType, totalCount = lastTotal)
         }
-        val cursor = sortType.cursorFor(pageNo, PAGE_SIZE, previousCursor)
+        val cursor = if (activePlatform in PAGE_CURSOR_PLATFORMS) {
+            sortType.cursorFor(pageNo, PAGE_SIZE, previousCursor)
+        } else {
+            previousCursor.orEmpty()
+        }
         val requestThreadId = threadId
         val requestTarget = currentTarget
         val router = platformCommentRouter
@@ -163,7 +196,9 @@ class CommentsSectionController(
                         val mappedHot = if (append) previous?.hotComments.orEmpty() else data.hotComments.map { it.toCommentItem() }
                         val mergedComments = if (append && previous != null) previous.comments + mappedNormal else mappedNormal
                         val platform = requestTarget.platform
-                        val readOnly = platform != MusicPlatform.NETEASE && platform != MusicPlatform.KUGOU
+                        val interactive = platform in COMMENT_INTERACTIVE_PLATFORMS
+                        val readOnly = !interactive || data.readOnly
+                        val writable = !readOnly
                         val newState = CommentsState.Success(
                             hotComments = mappedHot,
                             comments = mergedComments,
@@ -174,19 +209,24 @@ class CommentsSectionController(
                             isLoadingMore = false,
                             readOnly = readOnly,
                             platform = platform,
-                            canLike = platform == MusicPlatform.NETEASE,
-                            canReply = platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU,
-                            canDelete = platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU,
-                            supportsFloor = platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU,
-                            supportsSort = platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU
+                            canLike = platform == MusicPlatform.NETEASE ||
+                                (platform == MusicPlatform.QQ && writable),
+                            canReply = writable,
+                            canDelete = writable,
+                            supportsFloor = interactive,
+                            supportsSort = interactive
                         )
                         _commentsState.value = newState
                         sortCache[sortType] = TabCacheEntry(state = newState, pageNo = pageNo)
                     }.onFailure { error ->
                         if (append) {
                             val previous = _commentsState.value as? CommentsState.Success
-                            if (previous != null) _commentsState.value = previous.copy(isLoadingMore = false)
-                            scope.launch { onToast(error.toUserMessage(resourceProvider)) }
+                            if (previous != null) {
+                                _commentsState.value = previous.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = error.toUserMessage(resourceProvider)
+                                )
+                            }
                         } else {
                             val lastTotal = _commentsState.value.totalCount
                             _commentsState.value = CommentsState.Error(
@@ -219,15 +259,21 @@ class CommentsSectionController(
                         hasMore = data.hasMore,
                         isLoadingMore = false,
                         readOnly = readOnly,
-                        platform = if (readOnly) MusicPlatform.QQ else MusicPlatform.NETEASE
+                        platform = if (readOnly) MusicPlatform.QQ else MusicPlatform.NETEASE,
+                        // QQ 线程的楼层经平台路由读取
+                        supportsFloor = !readOnly || platformCommentRouter != null
                     )
                     _commentsState.value = newState
                     sortCache[sortType] = TabCacheEntry(state = newState, pageNo = pageNo)
                 }.onFailure { error ->
                     if (append) {
                         val previous = _commentsState.value as? CommentsState.Success
-                        if (previous != null) _commentsState.value = previous.copy(isLoadingMore = false)
-                        scope.launch { onToast(error.toUserMessage(resourceProvider)) }
+                        if (previous != null) {
+                            _commentsState.value = previous.copy(
+                                isLoadingMore = false,
+                                loadMoreError = error.toUserMessage(resourceProvider)
+                            )
+                        }
                     } else {
                         val lastTotal = _commentsState.value.totalCount
                         _commentsState.value = CommentsState.Error(
@@ -297,7 +343,7 @@ class CommentsSectionController(
 
     // author 用于服务端未按预期返回新评论对象时，本地兜底构造一条乐观展示的评论——
     fun submitComment(content: String, author: CommentUser) {
-        if (content.isBlank()) return
+        if (content.isBlank() || !hasActiveSource()) return
         _composerState.value = CommentComposerState.Submitting
         val requestTarget = currentTarget
         val requestThreadId = threadId
@@ -340,7 +386,7 @@ class CommentsSectionController(
     }
 
     fun submitReply(parentCommentId: Long, content: String, author: CommentUser) {
-        if (content.isBlank()) return
+        if (content.isBlank() || !hasActiveSource()) return
         _composerState.value = CommentComposerState.Submitting
         val requestTarget = currentTarget
         val requestThreadId = threadId
@@ -385,17 +431,7 @@ class CommentsSectionController(
 
                     // 楼主评论的"展开 N 条回复"计数同步 +1，不管当前有没有打开楼层页都要更新
                     val topLevelCommentId = currentFloor?.ownerComment?.commentId ?: parentCommentId
-                    val listState = _commentsState.value as? CommentsState.Success
-                    if (listState != null) {
-                        fun bumpReplyCount(item: CommentItem) =
-                            if (item.commentId == topLevelCommentId) item.copy(replyCount = item.replyCount + 1) else item
-                        val updated = listState.copy(
-                            comments = listState.comments.map(::bumpReplyCount),
-                            hotComments = listState.hotComments.map(::bumpReplyCount)
-                        )
-                        _commentsState.value = updated
-                        sortCache[listState.sortType] = TabCacheEntry(state = updated, pageNo = currentPageNo)
-                    }
+                    adjustReplyCount(topLevelCommentId, 1)
                 }.onFailure { error ->
                     _composerState.value = CommentComposerState.Failed
                     onToast(error.toUserMessage(resourceProvider))
@@ -404,8 +440,53 @@ class CommentsSectionController(
         }
     }
 
+    private fun adjustReplyCount(commentId: Long, delta: Int) {
+        val listState = _commentsState.value as? CommentsState.Success ?: return
+        fun CommentItem.adjusted() =
+            if (this.commentId == commentId) copy(replyCount = (replyCount + delta).coerceAtLeast(0)) else this
+        val updated = listState.copy(
+            comments = listState.comments.map { it.adjusted() },
+            hotComments = listState.hotComments.map { it.adjusted() }
+        )
+        _commentsState.value = updated
+        sortCache[listState.sortType] = TabCacheEntry(state = updated, pageNo = currentPageNo)
+    }
+
+    // 楼层回复不计入主列表总数，只改楼层与楼主的回复数
+    private fun deleteQqReply(comment: CommentItem, floor: CommentFloorState.Success) {
+        val requestTarget = currentTarget ?: return
+        val router = platformCommentRouter ?: return
+        val index = floor.replies.indexOfFirst { it.commentKey == comment.commentKey }
+        val ownerId = floor.ownerComment.commentId
+        _floorState.value = floor.copy(replies = floor.replies.filterNot { it.commentKey == comment.commentKey })
+        adjustReplyCount(ownerId, -1)
+        scope.launch {
+            router.deleteComment(requestTarget, comment.commentKey).collect { result ->
+                if (requestTarget != currentTarget) return@collect
+                result.onFailure { error ->
+                    val current = _floorState.value as? CommentFloorState.Success
+                    if (current != null && current.ownerComment.commentId == ownerId) {
+                        val replies = current.replies.toMutableList()
+                        replies.add(index.coerceIn(0, replies.size), comment)
+                        _floorState.value = current.copy(replies = replies)
+                    }
+                    adjustReplyCount(ownerId, 1)
+                    onToast(error.toUserMessage(resourceProvider))
+                }
+            }
+        }
+    }
+
     fun deleteComment(comment: CommentItem) {
         val currentState = _commentsState.value as? CommentsState.Success ?: return
+        if (currentState.platform == MusicPlatform.QQ) {
+            if (!comment.isSelf) return
+            val floor = _floorState.value as? CommentFloorState.Success
+            if (floor != null && floor.replies.any { it.commentKey == comment.commentKey }) {
+                deleteQqReply(comment, floor)
+                return
+            }
+        }
         val newTotal = (currentState.total - 1).coerceAtLeast(0)
         fun isSameComment(item: CommentItem): Boolean =
             if (comment.commentKey.isNotBlank() && item.commentKey.isNotBlank()) {
@@ -462,63 +543,114 @@ class CommentsSectionController(
     }
 
     fun openFloor(comment: CommentItem) {
+        floorRequestToken++
         currentFloorPageNo = 1
+        currentFloorCursor = null
         _floorState.value = CommentFloorState.Loading
         fetchFloor(comment, time = -1, pageNo = 1, append = false)
+    }
+
+    fun retryFloor() {
+        val state = _floorState.value as? CommentFloorState.Error ?: return
+        openFloor(state.ownerComment)
     }
 
     fun loadMoreFloor() {
         val state = _floorState.value as? CommentFloorState.Success ?: return
         if (!state.hasMore || state.isLoadingMore) return
-        val lastTime = state.replies.lastOrNull()?.time ?: -1
-        _floorState.value = state.copy(isLoadingMore = true)
+        val lastTime = currentFloorCursor ?: state.replies.lastOrNull()?.time ?: -1
+        _floorState.value = state.copy(isLoadingMore = true, loadMoreError = null)
         fetchFloor(state.ownerComment, time = lastTime, pageNo = currentFloorPageNo + 1, append = true)
     }
 
     fun closeFloor() {
+        floorRequestToken++
         _floorState.value = CommentFloorState.Idle
     }
 
+    // 仅重置楼层与输入态，不动已加载列表
+    fun resetTransientUi() {
+        closeFloor()
+        _composerState.value = CommentComposerState.Idle
+    }
+
+    // 切歌或关闭弹层时复位状态，避免异步解析期间残留上一首的列表、错误或楼层
+    fun reset() {
+        threadId = ""
+        currentTarget = null
+        currentKugouSpecialId = null
+        currentSortType = CommentSortType.RECOMMEND
+        currentPageNo = 1
+        currentFloorPageNo = 1
+        currentFloorCursor = null
+        currentFloorTotal = 0
+        currentFloorLoaded = 0
+        sortCache.clear()
+        closeFloor()
+        _composerState.value = CommentComposerState.Idle
+        _commentsState.value = CommentsState.Loading(sortType = CommentSortType.RECOMMEND)
+    }
+
+    fun hasActiveSource(): Boolean = currentTarget != null || threadId.isNotEmpty()
+
     private fun fetchFloor(ownerComment: CommentItem, time: Long, pageNo: Int, append: Boolean) {
+        val requestToken = floorRequestToken
         val requestTarget = currentTarget
         val requestThreadId = threadId
         val router = platformCommentRouter
+        val floorTarget = requestTarget ?: qqSongIdOfThread(requestThreadId)?.let {
+            CommentTarget.TrackTarget(TrackId.qq(it.toString()), qqSongId = it)
+        }
         scope.launch {
-            if (requestTarget != null && router != null) {
+            if (floorTarget != null && router != null) {
                 val parentId = ownerComment.commentKey.ifBlank { ownerComment.commentId.toString() }
                 router.getFloorComments(
-                    target = requestTarget,
+                    target = floorTarget,
                     parentCommentId = parentId,
                     cursorOrTime = time,
                     pageNo = pageNo,
                     limit = PAGE_SIZE,
                     kugouSpecialId = currentKugouSpecialId
                 ).collect { result ->
-                    if (requestTarget != currentTarget || requestThreadId != threadId) return@collect
+                    if (requestToken != floorRequestToken || requestTarget != currentTarget || requestThreadId != threadId) return@collect
                     result.onSuccess { data ->
                         currentFloorPageNo = pageNo
                         val previous = _floorState.value as? CommentFloorState.Success
                         val mapped = data.comments.map { it.toCommentItem() }
-                        val merged = if (append && previous != null) previous.replies + mapped else mapped
+                        var merged = if (append && previous != null) previous.replies + mapped else mapped
+                        var hasMore = data.hasMore
+                        if (floorTarget.platform == MusicPlatform.QQ) {
+                            // 本地插入的新回复翻页时会再次出现
+                            merged = merged.distinctBy { it.commentKey }
+                            currentFloorCursor = data.nextCursor
+                            if (!append) currentFloorTotal = data.totalCount
+                            currentFloorLoaded = (if (append) currentFloorLoaded else 0) + mapped.size
+                            // 末页 HasMore 可能仍为 1
+                            if (currentFloorTotal > 0 && currentFloorLoaded >= currentFloorTotal) hasMore = false
+                        }
                         _floorState.value = CommentFloorState.Success(
                             ownerComment = ownerComment,
                             replies = merged,
-                            hasMore = data.hasMore,
+                            hasMore = hasMore,
                             isLoadingMore = false
                         )
                     }.onFailure { error ->
                         if (append) {
                             val previous = _floorState.value as? CommentFloorState.Success
-                            if (previous != null) _floorState.value = previous.copy(isLoadingMore = false)
-                            onToast(error.toUserMessage(resourceProvider))
+                            if (previous != null) {
+                                _floorState.value = previous.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = error.toUserMessage(resourceProvider)
+                                )
+                            }
                         } else {
-                            _floorState.value = CommentFloorState.Error(error.toUserMessage(resourceProvider))
+                            _floorState.value = CommentFloorState.Error(error.toUserMessage(resourceProvider), ownerComment)
                         }
                     }
                 }
             } else {
                 repository.getFloorComments(requestThreadId, ownerComment.commentId, time, PAGE_SIZE).collect { result ->
-                    if (requestTarget != currentTarget || requestThreadId != threadId) return@collect
+                    if (requestToken != floorRequestToken || requestTarget != currentTarget || requestThreadId != threadId) return@collect
                     result.onSuccess { data ->
                         currentFloorPageNo = pageNo
                         val previous = _floorState.value as? CommentFloorState.Success
@@ -532,10 +664,14 @@ class CommentsSectionController(
                     }.onFailure { error ->
                         if (append) {
                             val previous = _floorState.value as? CommentFloorState.Success
-                            if (previous != null) _floorState.value = previous.copy(isLoadingMore = false)
-                            onToast(error.toUserMessage(resourceProvider))
+                            if (previous != null) {
+                                _floorState.value = previous.copy(
+                                    isLoadingMore = false,
+                                    loadMoreError = error.toUserMessage(resourceProvider)
+                                )
+                            }
                         } else {
-                            _floorState.value = CommentFloorState.Error(error.toUserMessage(resourceProvider))
+                            _floorState.value = CommentFloorState.Error(error.toUserMessage(resourceProvider), ownerComment)
                         }
                     }
                 }
@@ -593,7 +729,8 @@ class CommentsSectionController(
             replyCount = replyCount,
             parentCommentId = parentCommentId?.toLongOrNull() ?: 0L,
             commentKey = id,
-            parentCommentKey = parentCommentId.orEmpty()
+            parentCommentKey = parentCommentId.orEmpty(),
+            isSelf = isSelf
         )
     }
 

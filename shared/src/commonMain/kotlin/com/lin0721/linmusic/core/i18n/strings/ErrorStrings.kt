@@ -10,4 +10,6 @@ interface ErrorStrings {
     val unauthorized: String
     val parse: String
     val bizDefault: String
+    val kugouVerifyRequired: String
+    val playlistWriteDenied: String
 }

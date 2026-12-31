@@ -1,5 +1,6 @@
 package com.lin0721.linmusic.core.lanlink
 
+import com.lin0721.linmusic.core.aiguide.AiGuideRepository
 import com.lin0721.linmusic.core.auth.UserPreferences
 import com.lin0721.linmusic.core.i18n.AppI18n
 import com.lin0721.linmusic.core.i18n.strings.ConnectivityStrings
@@ -86,6 +87,7 @@ class LanLinkAndroidClient(
     private val userPreferences: UserPreferences,
     private val discoveryLock: LanDiscoveryLock,
     private val deviceNameProvider: () -> String,
+    private val aiGuideRepository: AiGuideRepository? = null,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 ) : LanLinkTransport {
     private val sessionLock = Any()
@@ -141,12 +143,15 @@ class LanLinkAndroidClient(
 
     private val knownEndpoints = ConcurrentHashMap<String, Pair<String, Int>>()
 
+    @Volatile
     private var started = false
     private var lifecycleJob: Job? = null
     private var i18nJob: Job? = null
     private var reconnectJob: Job? = null
+    @Volatile
+    private var foregroundProbeJob: Job? = null
     private val wifiDebouncer = LanLinkWifiReconnectDebouncer(scope) {
-        if (enabled.value && pairedDevices.value.isNotEmpty()) {
+        if (started && enabled.value && pairedDevices.value.isNotEmpty()) {
             triggerReconnectNow()
         }
     }
@@ -206,6 +211,7 @@ class LanLinkAndroidClient(
     fun stop() {
         started = false
         wifiDebouncer.cancel()
+        cancelForegroundProbe()
         i18nJob?.cancel()
         i18nJob = null
         lifecycleJob?.cancel()
@@ -218,6 +224,7 @@ class LanLinkAndroidClient(
         synchronized(this) {
             started = false
             wifiDebouncer.cancel()
+            cancelForegroundProbe()
             i18nJob?.cancel()
             i18nJob = null
             lifecycleJob?.cancel()
@@ -414,6 +421,7 @@ class LanLinkAndroidClient(
     // 网络断开后立即中止待触发重连并关闭活跃会话，避免等待 45s 心跳超时
     fun onNetworkLost() {
         wifiDebouncer.cancel()
+        cancelForegroundProbe()
         reconnectJob?.cancel()
         reconnectJob = null
         val previous = synchronized(sessionLock) {
@@ -427,6 +435,51 @@ class LanLinkAndroidClient(
             s
         }
         previous?.close()
+    }
+
+    // 回到前台时主动探测活跃会话或打破退避立即重连，避免长时间依赖心跳超时发现假连接
+    fun onAppForeground() {
+        if (!started || !enabled.value || pairedDevices.value.isEmpty()) return
+        val session = synchronized(sessionLock) {
+            val current = activeSession
+            if (current == null) {
+                null
+            } else {
+                if (foregroundProbeJob?.isActive == true) return
+                foregroundProbeJob = scope.launch(Dispatchers.IO) {
+                    val alive = current.probeAlive()
+                    if (alive) return@launch
+                    val shouldReconnect = synchronized(sessionLock) {
+                        if (activeSession === current) {
+                            activeSession = null
+                            activeSessionJob = null
+                            _connectedDevice.value = null
+                            _syncState.value = LanLinkSyncState.IDLE
+                            _connectionState.value = if (enabled.value) LanLinkConnectionState.IDLE else LanLinkConnectionState.DISABLED
+                            setSyncStatus { if (enabled.value) it.lanLinkDisconnectedReconnecting else it.lanLinkDisabled }
+                        }
+                        started && activeSession == null && enabled.value && pairedDevices.value.isNotEmpty()
+                    }
+                    if (shouldReconnect) {
+                        ensureReconnectLoop(restart = true)
+                    }
+                }
+                current
+            }
+        }
+        if (session == null) {
+            val state = _connectionState.value
+            if (state != LanLinkConnectionState.CONNECTING && state != LanLinkConnectionState.DISCOVERING) {
+                triggerReconnectNow()
+            }
+        }
+    }
+
+    private fun cancelForegroundProbe() {
+        val job = synchronized(sessionLock) {
+            foregroundProbeJob.also { foregroundProbeJob = null }
+        }
+        job?.cancel()
     }
 
     fun triggerReconnectNow() {
@@ -658,6 +711,7 @@ class LanLinkAndroidClient(
             store = playlistExternalTrackStore,
             userPreferences = userPreferences,
             peerProtocolVersion = peerProtocolVersion,
+            aiGuideRepository = aiGuideRepository,
             onUnpairedByPeer = {
                 knownEndpoints.remove(peerDeviceId)
                 lanLinkPreferences.removePairedDevice(peerDeviceId)
@@ -725,6 +779,7 @@ class LanLinkAndroidClient(
         reason: String = "normal_disconnect"
     ) {
         wifiDebouncer.cancel()
+        cancelForegroundProbe()
         reconnectJob?.cancel()
         reconnectJob = null
         val previous = synchronized(sessionLock) {
