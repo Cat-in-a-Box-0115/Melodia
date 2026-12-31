@@ -1,35 +1,25 @@
-# Melodia port (macOS · hideable panels · English UI)
+# Melodia port (hideable panels · Windows in-place port upgrades · multi-platform CI)
 
-This fork adds the following to [rinchao0721/Melodia](https://github.com/rinchao0721/Melodia) on top of upstream `dev`:
+This fork builds on [ShuiGongYU/Melodia](https://github.com/ShuiGongYU/Melodia) (`main`), adding:
 
-- **macOS (Apple Silicon):**
-  - native window with system traffic lights
-  - Dock menu with playback controls
-  - Melodia › Settings… (⌘,)
-- **Hideable side panels:** the fold buttons hide the library and Now Playing completely. A tab appears when the pointer nears the window edge.
-- **English UI:** Settings › System › 语言 / Language (restart to apply). Works on Windows too.
+- **Hideable side panels:** the fold buttons hide the library and Now Playing completely. An edge tab appears when the pointer nears the window edge.
+- **Windows in-place port upgrades:** `setup.exe` tracks the full port display version (`version+ahead-sha`), so newer port builds on the same upstream tag upgrade cleanly instead of reporting "already installed".
+- **Signed Android port APK:** installs alongside the official app under `com.lin0721.linmusic.port` and resolves `port-v*` tags for update checks.
+
+Upstream now ships official macOS support, English UI, and borderless Windows fullscreen directly, so those are inherited from `upstream/main`.
 
 ## Downloads
 
-See [Releases](../../releases). A workflow runs every day. It replays this branch onto the latest upstream `dev`, builds the macOS DMG and the Windows installer/zip, and publishes a release when anything changed. If upstream changes conflict with the port, it opens an issue instead.
+See [Releases](../../releases). A workflow runs weekly (and on pushes to `feat/macos-desktop`). It merges the latest upstream `main` in CI, builds Android, macOS (arm64 DMG), and Windows (installer + zip), and publishes a release when anything changed or an asset is missing. If upstream changes conflict with the port, it opens an issue for a manual merge.
 
 ## How it stays merge-friendly
 
-- Port code lives in new files. Upstream files only get small hooks.
-- **The English UI doesn't touch upstream source.** `buildSrc/src/main/kotlin/MelodiaI18n.kt` rewrites the compiled jars so that strings listed in `desktopApp/src/main/resources/i18n/en.tsv` go through a lookup. New upstream text simply shows in Chinese until it's added to the dictionary.
-- Log messages stay in Chinese. Data-layer classes (API, repositories, parsers, preferences) and strings used in comparisons are never rewritten.
-
-## Updating translations
-
-```bash
-./gradlew :desktopApp:extractI18nStrings   # writes desktopApp/build/i18n/strings.tsv
-```
-
-Each line has the Chinese text, a usage flag (`ui` / `log` / `logic`) and the classes that use it. Add `中文<TAB>English` lines to `en.tsv`. Placeholders `{0}`, `{1}` can be reordered.
+- Port UI lives in `desktopApp/src/main/kotlin/com/lin0721/linmusic/desktop/ui/shell/SidePanes.kt` with minimal hooks in upstream shell files.
+- CI merges `upstream/main` rather than rebasing so conflict resolutions stay recorded in history.
 
 ## Building locally (macOS)
 
 ```bash
-brew install mpv dylibbundler openjdk@21
-JAVA_HOME=$(brew --prefix openjdk@21) ./gradlew :desktopApp:packageReleaseDmg
+JAVA_HOME=$(brew --prefix openjdk@21)/libexec/openjdk.jdk/Contents/Home \
+  ./gradlew :desktopApp:createReleaseDistributable --configure-on-demand
 ```

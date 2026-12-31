@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.onPointerEvent
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.unit.dp
+import com.lin0721.linmusic.core.i18n.S
 import com.lin0721.linmusic.core.ui.icons.ChevronLeft
 import com.lin0721.linmusic.core.ui.icons.ChevronRight
 import com.lin0721.linmusic.core.ui.icons.MelodiaIcons
@@ -123,11 +124,12 @@ internal fun BoxScope.EdgeRevealTabs(
     onShowLeft: () -> Unit,
     onShowRight: () -> Unit
 ) {
+    val desktop = S.desktop
     EdgeTab(
         left = true,
         hidden = leftHidden,
         near = hover.nearLeft,
-        hint = "显示音乐库",
+        hint = desktop.expandLibraryDesc,
         onClick = onShowLeft,
         modifier = Modifier.align(Alignment.CenterStart)
     )
@@ -135,7 +137,7 @@ internal fun BoxScope.EdgeRevealTabs(
         left = false,
         hidden = rightHidden,
         near = hover.nearRight,
-        hint = "显示“正在播放”",
+        hint = desktop.showNowPlayingTooltip,
         onClick = onShowRight,
         modifier = Modifier.align(Alignment.CenterEnd)
     )

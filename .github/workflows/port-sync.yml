@@ -1,12 +1,12 @@
 name: Port sync & release
 
-# 每天把上游 dev 最新代码合并进本分支（macOS 适配、侧栏隐藏、英文界面），
+# 每周把上游 main 最新代码合并进本分支（侧栏完全隐藏、Windows 同版本覆盖升级、Android 独立包名），
 # 打 Android、macOS 与 Windows 安装包并发布 Release。分支本身不被改写：合并只发生在 CI 工作区里，
 # 上游变化与本分支冲突时开 issue 等人工合并，不发布。人工合并后推送即可，无需改写历史。
 on:
   schedule:
-    # Once a week (Sunday); use Run workflow on the Actions tab for anything sooner
-    - cron: '30 3 * * 0'
+    # Once a week (Sunday off-peak); use Run workflow on the Actions tab for anything sooner
+    - cron: '17 6 * * 0'
   push:
     branches: [feat/macos-desktop]
   workflow_dispatch:
@@ -81,6 +81,13 @@ jobs:
               gh api "repos/$GITHUB_REPOSITORY/issues" -f title="$TITLE" -f body="$BODY" > /dev/null || true
             fi
             exit 1
+          fi
+          # Close any stale manual-merge issue once upstream merges cleanly again
+          CONFLICT_TITLE="Upstream sync needs a manual merge"
+          CONFLICT_ISSUE=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+            --jq "[.[] | select(.title == \"$CONFLICT_TITLE\")][0].number // empty" || true)
+          if [ -n "$CONFLICT_ISSUE" ]; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$CONFLICT_ISSUE" -f state=closed > /dev/null || true
           fi
           git branch -f port HEAD
           git bundle create port.bundle port
@@ -164,6 +171,7 @@ jobs:
           esac
           ./gradlew :shared:desktopTest --tests '*VersionCodeResolverTest*' --tests '*UpdateRepositoryTest*' --no-daemon
           ./gradlew :app:assembleRelease \
+            -PreleaseAbi=arm64-v8a \
             -PreleaseVersionName="$V" \
             -PreleaseVersionCode=$(( (MAJOR * 10000 + MINOR * 100 + PATCH) * 100 + SUB )) \
             -PreleaseApplicationId=com.lin0721.linmusic.port \
@@ -172,7 +180,7 @@ jobs:
       - name: Check signature
         run: |
           APK=$(ls src/app/build/outputs/apk/release/*.apk | head -1)
-          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -maxdepth 1 -type d | sort -V | tail -1)/apksigner
+          APKSIGNER=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -maxdepth 1 -type d | sort -V | tail -1)/apksigner
           DN=$("$APKSIGNER" verify --print-certs "$APK" | grep -m1 'certificate DN')
           echo "$DN"
           if echo "$DN" | grep -qi "Android Debug"; then exit 1; fi
@@ -206,13 +214,33 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v6
-      - name: Build DMG
+      - name: Build distributable
         working-directory: src
-        run: ./gradlew :desktopApp:packageReleaseDmg -PreleaseVersionName=${{ needs.sync.outputs.version }} --no-daemon
-      - name: Collect
         run: |
-          mkdir dist
-          cp src/desktopApp/build/compose/binaries/main-release/dmg/*.dmg "dist/Melodia-${{ needs.sync.outputs.tag }}-macos-arm64.dmg"
+          ./gradlew :desktopApp:createReleaseDistributable \
+            -PreleaseVersionName=${{ needs.sync.outputs.version }} \
+            --configure-on-demand \
+            --no-daemon
+      - name: Sign and build DMG
+        run: |
+          APP="src/desktopApp/build/compose/binaries/main-release/app/Melodia.app"
+          if [ ! -d "$APP" ]; then
+            echo "Missing $APP" >&2
+            exit 1
+          fi
+          chmod -R u+w "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+          STAGE="$RUNNER_TEMP/dmg"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE" dist
+          cp -Rp "$APP" "$STAGE/"
+          JAVA_TOOL_OPTIONS="-XX:AOTMode=on" "$STAGE/Melodia.app/Contents/MacOS/Melodia" --aot-probe
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname Melodia -srcfolder "$STAGE" -ov -format UDZO \
+            "dist/Melodia-${{ needs.sync.outputs.tag }}-macos-arm64.dmg"
+          ls -lh dist
       - uses: actions/upload-artifact@v7
         with:
           name: macos
@@ -244,6 +272,9 @@ jobs:
             -PreleaseVersionName=${{ needs.sync.outputs.version }} \
             -PinstallerDisplayVersion=${{ needs.sync.outputs.installer_version }} \
             -PrequireSmtc=true -PrequireUninstaller=true --no-daemon
+      - name: Dump jpackage logs on failure
+        if: failure()
+        run: find src/desktopApp/build/compose/logs -name '*.txt' -print -exec cat {} \; || true
       - name: Collect
         run: |
           OUT=src/desktopApp/build/compose/binaries/main-release
@@ -288,3 +319,16 @@ jobs:
           prerelease: ${{ contains(needs.sync.outputs.version, '-') }}
           make_latest: ${{ !contains(needs.sync.outputs.version, '-') }}
           files: dist/*
+      - name: Close missing-DMG issue when DMG is published
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ls dist/*-macos-arm64.dmg >/dev/null 2>&1; then
+            TITLE="macOS package missing for three weeks"
+            ISSUE=$(gh api "repos/$GITHUB_REPOSITORY/issues?state=open&per_page=100" \
+              --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty" || true)
+            if [ -n "$ISSUE" ]; then
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/issues/$ISSUE" -f state=closed > /dev/null || true
+            fi
+          fi
